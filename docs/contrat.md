@@ -7,18 +7,20 @@ d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
 |---|---|---|
 | 1 | La vie d'un module | accepté le 2026-12-29 |
 | 1 bis | Les pièces d'un module | accepté le 2026-12-29 |
-| 2 | Le dessin et l'accélération graphique | à écrire |
-| 3 | Les gestes et le clavier | à écrire |
-| 4 | Les fenêtres : Full flow, Free flow, plein écran | à écrire |
-| 5 | Les pannes | à écrire |
+| 2 | Les surfaces d'un module (subflow) | accepté le 2026-12-29 |
+| 3 | L'interface commune : boutons, textes, curseurs | à écrire |
+| 4 | La surface graphique et l'accélération matérielle | à écrire |
+| 5 | Les gestes : TnT, pièce du système | à écrire |
+| 6 | Les fenêtres : Full flow, Free flow, plein écran | à écrire |
+| 7 | Les pannes | à écrire |
 
 ## 1. La vie d'un module
 
 ### Les mots
 
 - **Module** : un programme compilé par Reflow, en Rust, en C ou en C++. Il a un nom.
-- **Exemplaire** : un module ouvert dans une fenêtre. Un module ouvert deux fois a deux
-  exemplaires, qui ne partagent que le code.
+- **Exemplaire** : un module en marche, avec une fenêtre ou sans (point 2). Un module ouvert
+  deux fois a deux exemplaires, qui ne partagent que le code.
 - **État** : ce qu'un exemplaire veut retrouver plus tard (page affichée, zoom, choix en
   cours). Les données volumineuses vont dans des fichiers du module, pas dans l'état.
 
@@ -26,9 +28,9 @@ d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
 
 1. **Charger.** Le noyau ouvre la bibliothèque et lit la fiche du module : numéro de
    contrat, nom, titre, version. Un autre numéro de contrat est refusé.
-2. **Créer.** Une fenêtre s'ouvre : le noyau demande un exemplaire et lui donne son
-   dernier état, ou un état vide. Le module peut refuser.
-3. **Vivre.** Dessin, gestes, fenêtre : points 2 à 4.
+2. **Créer.** Le noyau demande un exemplaire et lui donne son dernier état, ou un état
+   vide. Le module peut refuser.
+3. **Vivre.** Dessin, gestes, fenêtre : points 2 à 6.
 4. **Sauver.** Le noyau demande l'état et l'écrit lui-même sur le disque : quand Reflow
    passe à l'arrière-plan (Android peut ensuite l'arrêter sans prévenir) et avant un
    remplacement.
@@ -72,7 +74,7 @@ typedef struct { const char *debut; size_t taille; } ReflowTexte;
 /* À l'exemplaire du module : le noyau n'en connaît que l'adresse */
 typedef struct ReflowExemplaire ReflowExemplaire;
 
-/* Ce que le noyau offre ; complété par les points 1 bis à 4 */
+/* Ce que le noyau offre ; complété par les points suivants */
 typedef struct ReflowNoyau ReflowNoyau;
 struct ReflowNoyau {
     uint32_t contrat, taille;
@@ -102,6 +104,7 @@ const ReflowModule *reflow_module(void);
   une nouvelle version relit l'état de l'ancienne.
 - **Fermer une fenêtre oublie son état.** Quitter Reflow, au contraire, garde les fenêtres
   ouvertes et leurs états.
+- **Un exemplaire sans fenêtre** se voit et s'arrête depuis le panneau Modules.
 
 ## 1 bis. Les pièces d'un module
 
@@ -178,3 +181,60 @@ Et, à la fin de `ReflowNoyau` :
 - **Ce qui sert à plusieurs modules est une pièce du système**, fournie par Reflow :
   l'interface commune, les surfaces, les gestes TnT. Un module la demande au noyau par son
   nom, comme les siennes ; ces noms commencent par `reflow.`.
+
+## 2. Les surfaces d'un module (subflow)
+
+Un module n'a pas d'affichage par lui-même : il peut travailler sans fenêtre. Pour se
+montrer, il demande des surfaces à une pièce du système, `reflow.surfaces` : sa fenêtre
+s'ouvre alors.
+
+### Le découpage
+
+- Une fenêtre est découpée en **surfaces** qui se touchent sans jamais se recouvrir : le
+  comportement Full flow, à l'intérieur de la fenêtre.
+- Le module décrit ce découpage par un arbre. Pour chaque surface il donne son nom, sa
+  nature, sa part de l'espace et si elle est redimensionnable.
+- Le noyau calcule les rectangles et les refait quand la fenêtre change de taille.
+
+### Les natures
+
+- **Interface** : boutons, textes, curseurs, listes, dessinés par Reflow dans le thème
+  commun (point 3).
+- **Graphique** : une image calculée par le processeur graphique (point 4).
+- D'autres pourront s'ajouter sans changer les modules existants.
+
+Toutes reçoivent les gestes TnT, en coordonnées de la surface (point 5).
+
+### L'arbre
+
+Un texte, le même en Rust, en C et en C++, donné à `reflow.surfaces` :
+
+```
+colonnes(
+  monde graphique 3,
+  lignes(
+    vie interface 1 fixe,
+    reglages interface 2
+  ) 1
+)
+```
+
+- `colonnes` place les surfaces côte à côte, `lignes` l'une sous l'autre. Elles peuvent en
+  contenir plus de deux, et s'emboîter.
+- **Le nombre est la part**, comparée à celles des voisines : ici le monde prend trois
+  quarts de la largeur, et `reglages` deux tiers de la hauteur restante.
+- **Une surface est redimensionnable**, sauf si elle porte le mot `fixe`. La limite entre
+  deux voisines se déplace du doigt si les deux sont redimensionnables. Ici, celle du monde
+  se déplace, celle entre `vie` et `reglages` non.
+- Les parts du module sont celles de départ. Celles que l'utilisateur a changées sont
+  retenues par le noyau, sous le nom de la surface, avec l'état.
+- **Une taille peut remplacer la part** : `barre interface 56dp` garde sa hauteur quelle que
+  soit la fenêtre. Une telle surface n'est pas redimensionnable.
+- Le module peut donner un autre arbre à tout moment : une surface de même nom et de même
+  nature est gardée. Un arbre illisible est refusé et laisse l'ancien en place.
+
+### Le calque d'interface
+
+Une surface graphique peut porter un calque d'interface : des boutons et des textes posés
+par-dessus l'image, au style commun. Le doigt va d'abord aux éléments du calque ; partout
+ailleurs, il va à la surface graphique. Les surfaces, elles, ne se recouvrent pas.
