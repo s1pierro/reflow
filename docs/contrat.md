@@ -495,3 +495,21 @@ son état** (s'il est la cause), **Fermer**. Compiler une version corrigée rela
   laisserait tourner une mémoire peut-être abîmée, au risque d'écrire des fichiers faux.
 - **La version précédente de chaque module et de chaque pièce est gardée** : une seule, la
   dernière qui a marché, avec un bouton « Revenir à la version précédente ».
+
+## L'ordre d'écriture
+
+Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
+contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir.
+
+| Version | Points | Contenu | Ce qu'on essaie |
+|---|---|---|---|
+| 0.4 | 1, 1 bis, début du 7 | fiche, créer, sauver, détruire, remplacer ; pièces ; erreurs de Rust et de C++ rattrapées | un compteur et sa pièce, dans le panneau Modules |
+| 0.5 | 2, 3 | fenêtres en Full flow, arbre des surfaces, éléments déjà dessinés | un module avec sa fenêtre, ses boutons et ses curseurs |
+| 0.6 | 5 | TnT au cœur, limites déplacées du doigt, potentiomètre rond | les gestes, partout |
+| 0.7 | 4 | surface graphique, trois nuanceurs, calque d'interface | un petit jeu en pièces : déplacement, monde, affichage |
+| 0.8 | 7 | coupable noté, surveillant, fenêtre de panne, version précédente | des pannes provoquées exprès |
+| 0.9 | 6 | espace.txt, Free flow, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |
+| 1.0 | reste du 3 et du 6 | champ de texte, menus, molettes, rubriques, rangées ; applets ; guide pour écrire un module | écrire un module sans aide |
+
+Les pannes (0.8) passent avant la réouverture des fenêtres au lancement (0.9) : sinon un
+module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.
