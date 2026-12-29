@@ -8,7 +8,7 @@ d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
 | 1 | La vie d'un module | accepté le 2026-12-29 |
 | 1 bis | Les pièces d'un module | accepté le 2026-12-29 |
 | 2 | Les surfaces d'un module (subflow) | accepté le 2026-12-29 |
-| 3 | L'interface commune : boutons, textes, curseurs | à écrire |
+| 3 | L'interface commune : boutons, textes, curseurs | accepté le 2026-12-29, un choix ouvert |
 | 4 | La surface graphique et l'accélération matérielle | à écrire |
 | 5 | Les gestes : TnT, pièce du système | à écrire |
 | 6 | Les fenêtres : Full flow, Free flow, plein écran | à écrire |
@@ -238,3 +238,71 @@ colonnes(
 Une surface graphique peut porter un calque d'interface : des boutons et des textes posés
 par-dessus l'image, au style commun. Le doigt va d'abord aux éléments du calque ; partout
 ailleurs, il va à la surface graphique. Les surfaces, elles, ne se recouvrent pas.
+
+## 3. L'interface commune
+
+La pièce du système `reflow.interface` remplit les surfaces d'interface et les calques :
+l'équivalent de GTK pour Reflow.
+
+### Un seul style
+
+Un module dit **quoi** montrer, jamais de quelle couleur ni de quelle taille. Reflow dessine
+avec le thème, l'accent, l'échelle du texte et l'arrondi choisis par l'utilisateur : les
+changer change toutes les fenêtres d'un coup. Un dessin personnel se fait dans une surface
+graphique.
+
+### Décrire, et recevoir la réponse aussitôt
+
+Quand une surface est à dessiner, le noyau appelle le module, qui énumère ses éléments. Chacun
+répond sur place : le bouton dit s'il vient d'être touché, le curseur change la valeur qu'on
+lui a prêtée.
+
+```c
+ui->section(s, T("Déplacement"));
+ui->curseur(s, T("Vitesse"), &jeu->vitesse, 1, 10);
+if (ui->bouton(s, T("Recommencer"))) recommencer(jeu);
+```
+
+GTK fait autrement : le module crée des objets une fois, puis y attache des fonctions à
+rappeler. Ces adresses de fonctions resteraient celles de l'ancienne version après un
+remplacement à chaud, ce qu'interdit le point 1 bis.
+
+Le noyau n'appelle le module que s'il y a une raison : un doigt, un changement de taille, un
+réveil demandé par le module. Sinon, rien ne se calcule.
+
+### La disposition
+
+- Dans une surface d'interface, les éléments s'empilent et la surface défile d'elle-même s'ils
+  dépassent. Une **rangée** en met plusieurs côte à côte.
+- Dans un calque, un groupe d'éléments se pose dans un coin ou contre un bord.
+
+### Les éléments
+
+- **Déjà dessinés dans Reflow** : titre de section, paragraphe, bouton, bouton à icône,
+  interrupteur, curseur, ligne de liste, onglets.
+- **À écrire, d'après Flow** : rubrique repliable, molettes pour une valeur précise.
+- **À écrire, d'après Forg** : potentiomètre rond (ci-dessous).
+- **À écrire** : rangée, champ de texte (Reflow a déjà son clavier), menu, message de
+  confirmation.
+
+### Le potentiomètre rond
+
+Il règle une valeur sur plusieurs ordres de grandeur d'un seul geste.
+
+1. Au repos, un bouton rond montre la valeur.
+2. Le doigt le **saisit au centre** : des anneaux apparaissent autour. Au centre, rien ne
+   change.
+3. Le doigt s'éloigne : le **rayon choisit le palier**, un anneau par puissance de dix (10, 1,
+   0,1…). Le chiffre réglé est mis en évidence.
+4. Le doigt **tourne autour du centre** : un tour vaut dix crans, soit un cran du palier
+   au-dessus. Dans le sens des aiguilles d'une montre, la valeur monte.
+5. On change d'anneau sans lever le doigt ; les chiffres déjà réglés sont gardés. Lever le
+   doigt garde la valeur.
+
+Le module donne le plus petit palier, leur nombre, et les bornes s'il y en a.
+
+### À trancher
+
+- **I. Quel palier près du centre ?** Proposé : le plus grand. De petits cercles rapides
+  changent beaucoup la valeur ; en s'éloignant, le doigt parcourt plus de chemin par cran, et
+  règle plus finement. Dans Forg, c'était l'inverse : précis d'abord, rapide au bord.
