@@ -6,6 +6,7 @@ d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
 | Point | Sujet | État |
 |---|---|---|
 | 1 | La vie d'un module | accepté le 2026-12-29 |
+| 1 bis | Les pièces d'un module | accepté le 2026-12-29 |
 | 2 | Le dessin et l'accélération graphique | à écrire |
 | 3 | Les gestes et le clavier | à écrire |
 | 4 | Les fenêtres : Full flow, Free flow, plein écran | à écrire |
@@ -71,12 +72,13 @@ typedef struct { const char *debut; size_t taille; } ReflowTexte;
 /* À l'exemplaire du module : le noyau n'en connaît que l'adresse */
 typedef struct ReflowExemplaire ReflowExemplaire;
 
-/* Ce que le noyau offre ; complété par les points 2 à 4 */
-typedef struct {
+/* Ce que le noyau offre ; complété par les points 1 bis à 4 */
+typedef struct ReflowNoyau ReflowNoyau;
+struct ReflowNoyau {
     uint32_t contrat, taille;
     /* Demande une nouvelle image ; permise depuis n'importe quel fil */
     void (*reveiller)(void);
-} ReflowNoyau;
+};
 
 typedef struct {
     uint32_t contrat, taille;
@@ -100,3 +102,79 @@ const ReflowModule *reflow_module(void);
   une nouvelle version relit l'état de l'ancienne.
 - **Fermer une fenêtre oublie son état.** Quitter Reflow, au contraire, garde les fenêtres
   ouvertes et leurs états.
+
+## 1 bis. Les pièces d'un module
+
+Une **pièce** est un morceau de module compilé à part et remplacé à chaud sans toucher au
+reste. Un module en a zéro, une ou plusieurs : on ne découpe que ce qu'on retouche souvent.
+
+### L'exemple du jeu
+
+```
+modules/jeu/
+  commun.h              la forme des données et des fonctions partagées
+  module.c              la fenêtre et toutes les données : joueur, vitesse, monde
+  pieces/deplacement.c  calcule la nouvelle position du joueur
+  pieces/monde.c        répond aux questions de collision
+  pieces/affichage.c    prépare l'image
+```
+
+À chaque image, le module appelle `deplacement`, qui interroge `monde`, puis `affichage`.
+En Rust, les fichiers finissent en `.rs`.
+
+### Les règles
+
+- **Une pièce ne garde aucune donnée.** Tout appartient à l'exemplaire du module, qui le
+  prête le temps d'un appel. Pour remplir une liste, la pièce écrit dans la mémoire que le
+  module lui donne.
+- **Une pièce se demande au noyau, par son nom, à chaque image** (ou au début de chaque
+  travail, dans un fil). Garder la réponse, ou une adresse de fonction dans les données,
+  ferait continuer l'ancienne version.
+- **Tout ce qui est partagé est décrit dans `commun`** : les données et les fonctions de
+  chaque pièce. Un module et ses pièces écrits dans des langages différents tiennent un
+  `commun` par langage, à garder identiques.
+- **Les grandes boucles restent dans une pièce.** Quelques milliers d'appels d'une pièce à
+  l'autre par image ne coûtent rien de sensible ; un appel par triangle, si.
+
+### Charger et remplacer
+
+- Un module ne s'ouvre que si toutes ses pièces sont compilées et chargées.
+- **Une pièce a changé** : Reflow ne compile qu'elle et l'échange entre deux images. Les
+  données ne bougent pas : aucun état à sauver ni à relire.
+- **Plusieurs pièces ont changé** : elles sont échangées ensemble. Si l'une ne compile pas,
+  aucune n'est échangée.
+- **`commun` a changé** : la forme des données n'est plus la même. Reflow recompile le module
+  et toutes ses pièces, puis suit le remplacement complet du point 1, par l'état sauvé. Ce
+  qui n'est pas dans l'état repart à neuf.
+- **Le module lui-même a changé** : remplacement du point 1 ; les pièces restent en place.
+
+### La forme en C
+
+Ce que le contrat ajoute :
+
+```c
+/* Rendue par une pièce, avec la table de fonctions décrite dans `commun` */
+typedef struct {
+    uint32_t contrat, taille;
+    ReflowTexte nom;
+    const void *fonctions;
+} ReflowPiece;
+
+/* Le seul symbole que le noyau cherche dans une pièce */
+const ReflowPiece *reflow_piece(void);
+```
+
+Et, à la fin de `ReflowNoyau` :
+
+```c
+    /* La table de fonctions de la pièce en place, ou NULL si ce module n'a pas de pièce de
+     * ce nom. `noyau` est celui que l'exemplaire a reçu à sa création. */
+    const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
+```
+
+### Décidé
+
+- **Les pièces d'un module sont à lui seul**, rangées dans son dossier.
+- **Ce qui sert à plusieurs modules est une pièce du système**, fournie par Reflow :
+  l'interface commune, les surfaces, les gestes TnT. Un module la demande au noyau par son
+  nom, comme les siennes ; ces noms commencent par `reflow.`.
