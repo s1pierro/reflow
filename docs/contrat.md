@@ -10,7 +10,7 @@ d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
 | 2 | Les surfaces d'un module (subflow) | accepté le 2026-12-29 |
 | 3 | L'interface commune : boutons, textes, curseurs | accepté le 2026-12-29 |
 | 4 | La surface graphique et l'accélération matérielle | accepté le 2026-12-29 |
-| 5 | Les gestes : TnT, pièce du système | à écrire |
+| 5 | Les gestes : TnT, pièce du système | accepté le 2026-12-29 |
 | 6 | Les fenêtres : Full flow, Free flow, plein écran | à écrire |
 | 7 | Les pannes | à écrire |
 
@@ -351,3 +351,56 @@ plus libérer ce que le module oublie.
 
 Décidé : les commandes d'abord. L'accès direct est prévu, mais ne sera écrit que lorsqu'un
 module en aura besoin.
+
+## 5. Les gestes : TnT
+
+La pièce du système `reflow.tnt` transforme les doigts en gestes. Reflow s'en sert elle-même
+pour l'interface commune, les limites entre surfaces et les fenêtres : partout, le même geste
+se fait de la même façon. Point de départ : `src/gestes.rs` de Flow, porté de tnt.js.
+
+### Les zones
+
+- Une surface graphique est une **zone** à elle seule. Le module peut en déclarer plusieurs,
+  par exemple la moitié gauche pour marcher et la droite pour regarder.
+- Chaque zone suit ses propres doigts : deux zones servent en même temps, une par pouce.
+- Un doigt appartient à la zone où il s'est posé jusqu'à ce qu'il se lève, même s'il en sort.
+- Les éléments du calque d'interface passent avant les zones.
+
+### Les gestes
+
+| Geste | Quand | Ce qu'il dit |
+|---|---|---|
+| tap, appui, appui long | au lever, selon la durée | la place, l'intensité, la précision |
+| saisie | le doigt glisse | début, déplacement, fin : la place, le chemin, la vitesse |
+| pincement | deux doigts | l'échelle, l'angle, le centre et son déplacement |
+| annulation | cinq doigts, ou remplacement du module | le geste en cours ne compte pas |
+
+La vitesse vient de Forg : elle permet de lancer un objet ou de laisser glisser une carte.
+L'angle est nouveau : tourner une carte ou un modèle à deux doigts.
+
+### Les lire
+
+Au moment de dessiner, le module lit les gestes reçus depuis la fois précédente, dans l'ordre :
+
+```c
+ReflowGeste q;
+while (t->suivant(s, REGARDER, &q))
+    if (q.nature == GESTE_SAISIE) tourner(&jeu->camera, q.dx, q.dy);
+```
+
+Aucune fonction à rappeler : une pièce échangée pendant un geste le continue.
+
+### Les réglages
+
+Les durées et les distances sont celles de l'utilisateur, communes à toutes les fenêtres et
+gardées dans `interface.txt`. Le retour visuel (contact, durée, curseur) est dessiné par
+Reflow.
+
+### Au choix de chaque zone
+
+- **Le curseur déporté** : utile pour dessiner ou placer un point, que le doigt ne cache
+  plus ; gênant pour tourner une caméra. Une zone le demande ; sinon la saisie reste sous le
+  doigt.
+- **Les doigts bruts** : la place de chaque doigt posé, sans interprétation, pour un clavier
+  de piano ou un manche tactile. Une telle zone ne reçoit pas de gestes, et cinq doigts n'y
+  annulent rien.
