@@ -12,7 +12,7 @@ d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
 | 4 | La surface graphique et l'accélération matérielle | accepté le 2026-12-29 |
 | 5 | Les gestes : TnT, pièce du système | accepté le 2026-12-29 |
 | 6 | Les fenêtres : Full flow, Free flow, plein écran | accepté le 2026-12-29 |
-| 7 | Les pannes | à écrire |
+| 7 | Les pannes | accepté le 2026-12-29 |
 
 ## 1. La vie d'un module
 
@@ -449,3 +449,49 @@ peut pas l'empêcher.
 Un module, même sans fenêtre, peut montrer une icône et un mot dans la barre du bas (lecture
 en cours, avancement d'une copie). La toucher ouvre un petit volet, qui est une surface
 d'interface.
+
+## 7. Les pannes
+
+Le noyau et les modules vivent dans le même programme : c'est ce qui rend les échanges
+rapides, et c'est aussi pourquoi une faute grave d'un module peut arrêter tout Reflow.
+
+### Ce qui n'arrête rien
+
+- **Une erreur de compilation**, un contrat refusé, un état refusé : l'ancienne version
+  continue (point 1).
+- **Une erreur que le langage signale** : `panic` en Rust (indice hors d'un tableau, valeur
+  absente), exception en C++. Le code que Reflow ajoute à chaque module la rattrape avant
+  qu'elle n'atteigne le noyau. L'exemplaire est abandonné, sa fenêtre montre la panne ; les
+  autres continuent.
+
+### Ce qui arrête Reflow
+
+- **Une faute de mémoire** : adresse fausse en C, en C++, ou dans du Rust `unsafe`. Android
+  arrête le programme entier.
+
+Pour que cela coûte peu :
+
+- **L'état est sauvé régulièrement**, au plus toutes les 30 secondes s'il a changé : on ne
+  perd que les derniers instants.
+- **Le coupable est connu.** Au moment de la faute, Reflow note dans un fichier de quel module
+  ou de quelle pièce elle vient, et à quel endroit.
+- **Pas de panne en boucle.** Au lancement suivant, toutes les fenêtres se rouvrent, sauf que
+  le module en cause n'est pas relancé : sa fenêtre montre la panne.
+
+### Un module qui ne rend plus la main
+
+Une boucle sans fin fige l'affichage de toutes les fenêtres, et rien ne permet d'arrêter sans
+danger le code en cours. Un surveillant, dans un autre fil, le remarque au bout de quelques
+secondes ; un message d'Android propose alors d'attendre, ou de relancer Reflow sans ce module.
+
+### La fenêtre d'une panne
+
+Le nom du module ou de la pièce, le message ou l'endroit, puis : **Relancer**, **Relancer sans
+son état** (s'il est la cause), **Fermer**. Compiler une version corrigée relance le module.
+
+### Décidé
+
+- **Après une faute de mémoire, Reflow s'arrête et repart proprement.** Essayer de survivre
+  laisserait tourner une mémoire peut-être abîmée, au risque d'écrire des fichiers faux.
+- **La version précédente de chaque module et de chaque pièce est gardée** : une seule, la
+  dernière qui a marché, avec un bouton « Revenir à la version précédente ».
