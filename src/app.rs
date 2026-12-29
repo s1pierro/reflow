@@ -5,6 +5,7 @@
 //! son icône), puis son contenu dans `App::contenu_panneau`. La barre lui donne sa
 //! pastille, la coque (`shell`) l'ouvre, le referme et partage l'écran.
 
+use crate::atelier::{Atelier, Lieux};
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
@@ -17,15 +18,17 @@ use std::path::PathBuf;
 /// Les panneaux de l'application.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Panneau {
+    /// L'atelier : compiler les modules et les charger.
+    Modules,
     /// Les réglages de l'interface : apparence, clavier, fichiers.
     Interface,
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, compiler, modules, decharger";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
-pub const PANNEAUX: [(Panneau, Side, Icon, &str); 1] = [(Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
+pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
 
 const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
@@ -81,6 +84,9 @@ pub struct App {
     /// Où les réglages sont enregistrés, et leur dossier (celui du pilote aussi).
     pub fichier_reglages: Option<String>,
     pub dossier: Option<PathBuf>,
+    /// Le dossier privé de l'application, et l'atelier qui y compile les modules.
+    pub interne: Option<PathBuf>,
+    pub atelier: Atelier,
     /// Le pilotage garde son armement d'un lancement à l'autre ; il était armé.
     pub pilote_memorise: bool,
     pub pilote_arme: bool,
@@ -113,6 +119,8 @@ impl App {
             racine: None,
             fichier_reglages: None,
             dossier: None,
+            interne: None,
+            atelier: Atelier::default(),
             pilote_memorise: false,
             pilote_arme: false,
             heure: None,
@@ -301,8 +309,69 @@ impl App {
     /// Le contenu de chaque panneau.
     fn contenu_panneau(&mut self, cx: &mut Cx, p: Panneau, onglets: Rect, corps: Rect) {
         match p {
+            Panneau::Modules => self.modules(cx, onglets, corps),
             Panneau::Interface => self.interface(cx, onglets, corps),
         }
+    }
+
+    /// Où l'atelier travaille ; rien tant qu'Android n'a pas donné les dossiers.
+    pub fn lieux(&self) -> Option<Lieux> {
+        Some(Lieux { interne: self.interne.clone()?, programmes: crate::atelier::dossier_programmes()?, partage: self.dossier.clone()? })
+    }
+
+    fn compiler(&self) -> Result<(), String> {
+        let l = self.lieux().ok_or("les dossiers de l'application ne sont pas connus")?;
+        self.atelier.lancer(l, crate::android::reveiller)
+    }
+
+    /// Le panneau Modules : l'état des outils et de chaque module, le bouton qui
+    /// compile et charge, celui qui décharge.
+    fn modules(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
+        let couleur = cx.couleurs().texte;
+        cx.text_at(onglets.x, onglets.cy(), "Modules", 17.0, couleur);
+        let scroll = id("corps-modules");
+        let mut b = cx.body(scroll, corps, &self.scrolls);
+        let s = self.atelier.suivi();
+        let libelle = match &s.etape {
+            Some(e) => format!("En cours : {e}…"),
+            None => "Compiler et charger".to_string(),
+        };
+        if cx.button(&mut b, sub_id(scroll, 0), &libelle) && s.etape.is_none() {
+            if let Err(e) = self.compiler() {
+                crate::android::log(&format!("atelier : {e}"));
+            }
+        }
+        if let Some(e) = &s.erreur {
+            cx.section(&mut b, "ERREUR");
+            cx.paragraph(&mut b, e);
+        }
+        for m in &s.modules {
+            cx.section(&mut b, &m.nom.to_uppercase());
+            if !m.reponse.is_empty() {
+                cx.paragraph(&mut b, &format!("« {} »", m.reponse));
+            }
+            let etat = match (m.charge, m.compile) {
+                (true, Some((ms, o))) => format!("Chargé ; compilé en {:.1} s, {} Ko.", ms as f32 / 1000.0, o.div_ceil(1024)),
+                _ => "Pas chargé.".to_string(),
+            };
+            cx.paragraph(&mut b, &etat);
+            if let Some(e) = &m.erreur {
+                for ligne in e.lines() {
+                    cx.paragraph(&mut b, ligne);
+                }
+            }
+        }
+        if s.etape.is_none() && s.modules.iter().any(|m| m.charge) && cx.button(&mut b, sub_id(scroll, 1), "Décharger") {
+            if let Err(e) = self.atelier.decharger() {
+                crate::android::log(&format!("atelier : {e}"));
+            }
+        }
+        cx.section(&mut b, "OUTILS");
+        cx.paragraph(&mut b, s.outils.as_deref().unwrap_or("Pas encore installés : ils le seront à la première compilation."));
+        if let Some(l) = self.dossier.as_ref() {
+            cx.paragraph(&mut b, &format!("Sources des modules : {}", l.join("modules").display()));
+        }
+        cx.body_end(b, &mut self.scrolls);
     }
 
     /// Le panneau Interface : l'apparence et le clavier, appliqués dès l'image suivante
@@ -433,6 +502,7 @@ impl App {
         }
         let c = self.cam;
         r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
+        r += &self.atelier.suivi().texte();
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
         r
     }
@@ -465,6 +535,9 @@ impl App {
                 let c = self.cam;
                 Ok(format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]))
             })(),
+            "compiler" => self.compiler().map(|_| "compilation lancée ; suivre avec « modules »".to_string()),
+            "modules" => Ok(self.atelier.suivi().texte()),
+            "decharger" => self.atelier.decharger().map(|n| format!("modules déchargés : {n}")),
             "recadrer" => {
                 self.cam = HOME;
                 Ok("vue recadrée".into())

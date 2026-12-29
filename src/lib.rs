@@ -8,11 +8,14 @@
 //! - `math` : matrices de la 3D ;
 //! - `reglages` : les réglages de l'interface dans un fichier texte ;
 //! - `pilote` : le pilotage depuis Debian (Termux), par le bus d'Android ;
+//! - `atelier`, `archive` : compiler des modules sur l'appareil et les charger à chaud ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
 pub mod android;
 pub mod app;
+pub mod archive;
+pub mod atelier;
 pub mod clavier;
 pub mod draw;
 pub mod gles;

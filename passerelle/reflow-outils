@@ -1,0 +1,60 @@
+#!/bin/bash
+# reflow-outils — prépare la trousse de compilation de Reflow (rustc, clang, lld, la
+# bibliothèque standard de Rust et les en-têtes d'Android) à partir des paquets de Termux,
+# depuis Debian : /sdcard/Reflow/outils.tar, que Reflow déplie dans son dossier privé.
+# Une fois déplié, l'archive peut être effacée ; Reflow n'a plus besoin de Termux.
+# Usage : reflow-outils [archive]
+set -euo pipefail
+P=/data/data/com.termux/files/usr
+CIBLE=aarch64-linux-android
+SORTIE="${1:-/sdcard/Reflow/outils.tar}"
+D=$(mktemp -d)
+trap 'rm -rf "$D"' EXIT
+mkdir -p "$D"/{bin,lib,lier} "$D/lib/rustlib/$CIBLE/lib" "$(dirname "$SORTIE")"
+lien() { test -e "$1" || { echo "manque : $1" >&2; exit 1; }; ln -s "$(readlink -f "$1")" "$2"; }
+
+# Les programmes
+CLANG=$(readlink -f $P/bin/clang)
+lien $P/bin/rustc "$D/bin/rustc"
+lien "$CLANG" "$D/bin/clang"
+lien $P/bin/lld "$D/bin/lld"
+# Leurs bibliothèques, de proche en proche ; celles du système restent au système
+a_voir=("$D/bin/rustc" "$D/bin/clang" "$D/bin/lld")
+while ((${#a_voir[@]})); do
+  f=${a_voir[0]}; a_voir=("${a_voir[@]:1}")
+  for n in $(readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+    case "$n" in libc.so|libm.so|libdl.so|liblog.so) continue ;; esac
+    test -e "$D/lib/$n" && continue
+    lien "$P/lib/$n" "$D/lib/$n"
+    a_voir+=("$D/lib/$n")
+  done
+done
+# La bibliothèque standard de Rust, sans les pièces du compilateur lui-même
+for n in std core alloc compiler_builtins panic_unwind panic_abort unwind libc hashbrown cfg_if memchr object gimli addr2line \
+         miniz_oxide adler2 rustc_demangle std_detect rustc_std_workspace_core rustc_std_workspace_alloc rustc_std_workspace_std \
+         rustc_literal_escaper proc_macro; do
+  for f in $P/lib/rustlib/$CIBLE/lib/lib$n-*.rlib $P/lib/rustlib/$CIBLE/lib/lib$n-*.rmeta; do
+    lien "$f" "$D/lib/rustlib/$CIBLE/lib/$(basename "$f")"
+  done
+done
+# Ce qui sert à lier les modules
+lien $P/lib/libunwind.a "$D/lier/libunwind.a"
+lien "$(ls $P/lib/clang/*/lib/linux/libclang_rt.builtins-aarch64-android.a | tail -1)" "$D/lier/libbuiltins.a"
+# Les en-têtes : ceux de clang, et ceux d'Android en C (le C++ viendra plus tard)
+mkdir "$D/lib/clang"
+lien "$(ls -d $P/lib/clang/*/include | tail -1)" "$D/lib/clang/include"
+while read -r f; do
+  r=${f#$P/include/}
+  mkdir -p "$D/include/$(dirname "$r")"
+  ln -s "$f" "$D/include/$r"
+done < <(grep "^$P/include/" $P/var/lib/dpkg/info/ndk-sysroot.list | grep -vE "^$P/include/(c\+\+|x86_64-|i686-|riscv64-|arm-)" | while read -r f; do test -f "$f" && echo "$f"; done)
+
+echo "$($P/bin/rustc --version | cut -d' ' -f1,2), clang ${CLANG##*-}, préparés le $(date '+%Y-%m-%d à %H:%M:%S')" > "$D/version.txt"
+# version.txt en premier : Reflow la lit sans parcourir l'archive
+rm -f "$SORTIE.partiel"
+tar --format=ustar --hard-dereference --owner=0 --group=0 -h -C "$D" -cf "$SORTIE.partiel" version.txt bin lib lier include
+mv "$SORTIE.partiel" "$SORTIE"
+echo "ok"
+cat "$D/version.txt"
+echo "$SORTIE : $(du -h --apparent-size "$SORTIE" | cut -f1), $(tar -tf "$SORTIE" | wc -l) entrées"
+df -h /sdcard | tail -1 | awk '{print "libre sur /sdcard : " $4}'

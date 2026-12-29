@@ -111,6 +111,25 @@ pub enum Icon {
     Dossier,
     Fichier,
     Haut,
+    /// Les modules : une miniature de 6 × 6 pixels, entre l'accent et la couleur des
+    /// légendes.
+    Pixels,
+}
+
+/// La miniature des modules : pour chaque pixel, la part de la couleur des légendes, en
+/// neuvièmes (0 : l'accent pur).
+const PIXELS: [[u8; 6]; 6] = [
+    [3, 0, 7, 9, 2, 5],
+    [8, 4, 1, 6, 0, 9],
+    [0, 9, 5, 2, 7, 3],
+    [6, 2, 8, 0, 4, 1],
+    [1, 7, 3, 9, 5, 8],
+    [9, 5, 0, 4, 6, 2],
+];
+
+/// La couleur entre `a` (k = 0) et `b` (k = 1).
+fn melange(a: Color, b: Color, k: f32) -> Color {
+    [0, 1, 2, 3].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * k).round() as u8)
 }
 
 /// Défilement de chaque zone : position et hauteur du contenu.
@@ -314,6 +333,20 @@ impl Cx<'_> {
                 self.dl.line(p(0.0, 8.0), p(0.0, -8.0), t, color);
                 self.dl.line(p(-6.5, -1.5), p(0.0, -8.0), t, color);
                 self.dl.line(p(6.5, -1.5), p(0.0, -8.0), t, color);
+            }
+            Icon::Pixels => {
+                let c = self.couleurs();
+                // Sur une pastille active, le fond est déjà l'accent : les pixels vont
+                // alors de la couleur du dessus vers l'accent, sans s'y fondre
+                let autre = if color == c.sur_accent { melange(color, c.accent, 0.6) } else { c.pale };
+                // Des pixels entiers à l'écran, pour des bords nets
+                let k = (r.w.min(r.h) / 6.0).floor().max(1.0);
+                let (x0, y0) = ((cx - 3.0 * k).round(), (cy - 3.0 * k).round());
+                for (j, rang) in PIXELS.iter().enumerate() {
+                    for (i, part) in rang.iter().enumerate() {
+                        self.dl.rrect(Rect::new(x0 + i as f32 * k, y0 + j as f32 * k, k, k), 0.0, melange(color, autre, *part as f32 / 9.0));
+                    }
+                }
             }
             Icon::Close => {
                 self.dl.line(p(-6.0, -6.0), p(6.0, 6.0), t, color);

@@ -123,6 +123,8 @@ struct Shared {
     /// Le dossier de l'application : les réglages de l'interface y vivent tant que
     /// l'accès à tous les fichiers n'est pas accordé.
     dossier: Option<PathBuf>,
+    /// Le dossier privé : le seul d'où Android charge du code.
+    interne: Option<PathBuf>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     acces: bool,
     racine: Option<PathBuf>,
@@ -136,7 +138,7 @@ struct Shared {
 unsafe impl Send for Shared {}
 
 static SHARED: Mutex<Shared> =
-    Mutex::new(Shared { window: null_mut(), window_changed: false, released: true, redraw: false, events: Vec::new(), dp: 1.0, dossier: None, acces: false, racine: None, relire: true, vm: 0, activite: 0 });
+    Mutex::new(Shared { window: null_mut(), window_changed: false, released: true, redraw: false, events: Vec::new(), dp: 1.0, dossier: None, interne: None, acces: false, racine: None, relire: true, vm: 0, activite: 0 });
 static WAKE: Condvar = Condvar::new();
 static START: OnceLock<Instant> = OnceLock::new();
 
@@ -183,7 +185,7 @@ fn render_loop() -> Result<(), String> {
     let mut relire = true;
 
     loop {
-        let (window, changed, events, dp, chemin, racine, acces) = {
+        let (window, changed, events, dp, chemin, racine, acces, interne) = {
             let mut s = SHARED.lock().unwrap();
             loop {
                 let drawing = !egl.surface.is_null();
@@ -205,7 +207,7 @@ fn render_loop() -> Result<(), String> {
                 _ => s.dossier.as_ref().map(|d| d.join(NOM)),
             };
             let racine = s.racine.clone();
-            (s.window, changed, std::mem::take(&mut s.events), s.dp, chemin, racine, s.acces)
+            (s.window, changed, std::mem::take(&mut s.events), s.dp, chemin, racine, s.acces, s.interne.clone())
         };
         if fichier.as_ref().map(|f| &f.chemin) != chemin.as_ref() {
             // Le nouveau fichier part des réglages actuels s'il n'existe pas encore
@@ -251,6 +253,10 @@ fn render_loop() -> Result<(), String> {
             app.acces = acces;
             app.racine = racine.clone();
             app.dossier = fichier.as_ref().and_then(|f| f.chemin.parent()).map(|d| d.to_path_buf());
+            app.interne = interne;
+            if let Some(l) = app.lieux() {
+                app.atelier.relever(&l);
+            }
             // Une fois par lancement : le pilotage armé de nouveau, s'il l'était et que
             // son armement est mémorisé
             static PILOTE: Once = Once::new();
@@ -455,6 +461,7 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(activity: *mut ANativeActivity
     // fichiers ; à défaut, le dossier interne
     let dossier = |p: *const i8| (!p.is_null()).then(|| PathBuf::from(CStr::from_ptr(p as *const _).to_string_lossy().into_owned()));
     s.dossier = dossier((*activity).external_data_path).or_else(|| dossier((*activity).internal_data_path));
+    s.interne = dossier((*activity).internal_data_path);
     drop(s);
     let cb = &mut *(*activity).callbacks;
     cb.on_resume = Some(on_resume);

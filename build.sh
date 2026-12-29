@@ -79,9 +79,12 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/rust-apk/$APP}"
 cargo build --release
 SO="$CARGO_TARGET_DIR/release/lib$APP.so"
 [ -f "$SO" ] || fail "$SO n'a pas été produit."
+RELAIS="$CARGO_TARGET_DIR/release/relais"
+[ -f "$RELAIS" ] || fail "$RELAIS n'a pas été produit."
 # Chaque compilation laisse une copie de la bibliothèque dans
-# release/build/$APP ; seule la plus récente sert : on efface les autres.
-( cd "${CARGO_TARGET_DIR:-target}/release/build/$APP" 2>/dev/null && ls -t | tail -n +2 | xargs -r rm -rf )
+# release/build/$APP ; seules les deux plus récentes servent (la bibliothèque et le
+# relais) : on efface les autres.
+( cd "${CARGO_TARGET_DIR:-target}/release/build/$APP" 2>/dev/null && ls -t | tail -n +3 | xargs -r rm -rf )
 
 # --- 2. APK de base (manifeste) ---------------------------------------------
 say "Empaquetage ($PACKER, $ANDROID_JAR)…"
@@ -109,6 +112,9 @@ fi
 
 # --- 3. Ajout de la bibliothèque native -------------------------------------
 cp "$SO" "$OUT/tmp/lib/$ABI/"
+# Le relais est un programme : Android n'extrait que les fichiers nommés lib*.so, et
+# ne permet d'exécuter que ceux-là.
+cp "$RELAIS" "$OUT/tmp/lib/$ABI/librelais.so"
 ( cd "$OUT/tmp" && zip -q -r base.apk lib $DEX )
 
 # --- 4. Alignement ----------------------------------------------------------
