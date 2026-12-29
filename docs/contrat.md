@@ -11,7 +11,7 @@ d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
 | 3 | L'interface commune : boutons, textes, curseurs | accepté le 2026-12-29 |
 | 4 | La surface graphique et l'accélération matérielle | accepté le 2026-12-29 |
 | 5 | Les gestes : TnT, pièce du système | accepté le 2026-12-29 |
-| 6 | Les fenêtres : Full flow, Free flow, plein écran | à écrire |
+| 6 | Les fenêtres : Full flow, Free flow, plein écran | accepté le 2026-12-29 |
 | 7 | Les pannes | à écrire |
 
 ## 1. La vie d'un module
@@ -404,3 +404,48 @@ Reflow.
 - **Les doigts bruts** : la place de chaque doigt posé, sans interprétation, pour un clavier
   de piano ou un manche tactile. Une telle zone ne reçoit pas de gestes, et cinq doigts n'y
   annulent rien.
+
+## 6. Les fenêtres
+
+Les fenêtres sont au noyau. Un module remplit la sienne par des surfaces (point 2) ; il ne
+sait ni où elle est, ni comment elle est rangée. Un exemplaire a une fenêtre au plus.
+
+### Trois façons d'être à l'écran
+
+- **Full flow** : les fenêtres se partagent tout l'espace, sans se recouvrir.
+- **Free flow** : chacune flotte à sa place, comme sur un bureau, et peut être réduite.
+- **Plein écran** : une seule fenêtre prend tout l'écran, sans sa barre ni celle de Reflow.
+  Les autres restent ouvertes, mais ne sont plus calculées. En sortir remet tout en place.
+
+L'utilisateur choisit entre Full flow et Free flow pour toute l'application. Un module n'a
+rien à faire pour marcher dans les deux.
+
+### Ce que le module dit
+
+- **Une ligne d'état**, montrée dans la barre de sa fenêtre, à côté de son nom.
+- **Une taille minimale**, s'il lui en faut une. C'est un souhait : si la place manque, le
+  noyau fait au mieux.
+- **Une demande de plein écran**, ou de sortie.
+- **« Travail non enregistré »** : fermer une fenêtre oublie son état (point 1), donc Reflow
+  demande confirmation avant de la fermer.
+
+### Ce que le noyau dit
+
+- La fenêtre est visible, cachée, ou en plein écran. Une fenêtre cachée ne dessine plus, mais
+  un travail en cours dans le module continue.
+
+### Sur le disque
+
+`/sdcard/Reflow/espace.txt` retient les fenêtres, leur disposition, les limites déplacées et
+l'état de chaque exemplaire, en texte, comme dans Flow. Reflow les rouvre au lancement.
+
+### Sortir du plein écran
+
+Par le geste Retour d'Android, que le noyau garde pour lui : un module ne le reçoit pas et ne
+peut pas l'empêcher.
+
+### Les applets
+
+Un module, même sans fenêtre, peut montrer une icône et un mot dans la barre du bas (lecture
+en cours, avancement d'une copie). La toucher ouvre un petit volet, qui est une surface
+d'interface.
