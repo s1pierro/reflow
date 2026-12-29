@@ -9,7 +9,7 @@ d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
 | 1 bis | Les pièces d'un module | accepté le 2026-12-29 |
 | 2 | Les surfaces d'un module (subflow) | accepté le 2026-12-29 |
 | 3 | L'interface commune : boutons, textes, curseurs | accepté le 2026-12-29 |
-| 4 | La surface graphique et l'accélération matérielle | à écrire |
+| 4 | La surface graphique et l'accélération matérielle | accepté le 2026-12-29 |
 | 5 | Les gestes : TnT, pièce du système | à écrire |
 | 6 | Les fenêtres : Full flow, Free flow, plein écran | à écrire |
 | 7 | Les pannes | à écrire |
@@ -300,3 +300,54 @@ Il règle une valeur sur plusieurs ordres de grandeur d'un seul geste.
    doigt garde la valeur.
 
 Le module donne le plus petit palier, leur nombre, et les bornes s'il y en a.
+
+## 4. La surface graphique et l'accélération matérielle
+
+La pièce du système `reflow.graphique` donne au module le processeur graphique, par
+OpenGL ES (3.2 sur la tablette). Le module prépare, le noyau fait exécuter.
+
+### Ce que le module confie au noyau
+
+- **Maillage** : des points et leurs triangles.
+- **Image** : une texture, ou une image calculée qui servira plus loin (ombres, reflets).
+- **Nuanceur** : le petit programme, en texte GLSL, qui place les points et colore les
+  pixels. Reflow en fournit de tout prêts : couleur unie, éclairé, texturé.
+
+Le noyau les garde sur la carte graphique et rend un **numéro** pour chacun. Le module retient
+ce numéro dans ses données, comme n'importe quel nombre.
+
+### Dessiner une image
+
+```c
+g->commencer(s, camera, ciel);
+g->dessiner(s, jeu->terrain, NUANCEUR_TEXTURE, position, jeu->herbe);
+g->dessiner(s, jeu->voiture, NUANCEUR_ECLAIRE, voiture, rouge);
+```
+
+- Chaque surface graphique est calculée dans **une image à elle**, que le noyau pose ensuite
+  dans la fenêtre. Un module ne peut pas déborder chez le voisin, et une surface qui n'a pas
+  changé n'est pas recalculée.
+- Le module peut demander une image **plus petite que la surface**, agrandie à l'affichage :
+  moins nette, mais plus rapide.
+- Il choisit le rythme : à la demande, ou en continu pour un jeu. Le noyau donne le temps
+  écoulé. Une surface cachée n'est jamais calculée.
+
+### Et le remplacement à chaud
+
+- **Pièce échangée** (`affichage`) : les numéros restent valables, rien n'est rechargé.
+- **Module remplacé** : le nouvel exemplaire redonne ses maillages et ses images ; le noyau
+  libère ceux de l'ancien. Un module ne peut donc pas en oublier.
+- **Nuanceur** : c'est du texte. Il se change sans rien compiler dans l'atelier ; s'il est
+  refusé, l'ancien reste et l'erreur s'affiche.
+- **Contexte graphique perdu** (Android peut le reprendre) : le noyau le dit au module, qui
+  redonne ses maillages et ses images.
+
+### L'accès direct
+
+Un moteur déjà écrit pour OpenGL, comme celui de WhiteRoom, ne tient pas dans ces commandes
+sans être réécrit. Une seconde voie lui donnerait les fonctions d'OpenGL et l'image de sa
+surface. En échange, une erreur peut abîmer l'affichage de tout Reflow, et le noyau ne peut
+plus libérer ce que le module oublie.
+
+Décidé : les commandes d'abord. L'accès direct est prévu, mais ne sera écrit que lorsqu'un
+module en aura besoin.
