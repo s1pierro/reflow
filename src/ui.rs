@@ -4,9 +4,13 @@
 //! Les zones touchables sont celles déclarées à l'image précédente, dernière
 //! déclarée au-dessus. Un doigt qui ne touche aucune zone part vers l'espace de
 //! travail, où il devient un geste : un doigt tourne, deux doigts zooment et déplacent.
+//! Une zone à gestes (`zone`) les reçoit élaborés : tap, saisie, pincement (voir `gestes`).
 
+use crate::contrat::Geste;
 use crate::draw::Rect;
-use std::collections::HashMap;
+use crate::gestes::{Apercu, Mode, Moteur, ReglagesGestes, SEUIL};
+use crate::potentiometre::{Anneaux, Tour};
+use std::collections::{HashMap, VecDeque};
 
 pub type Id = u64;
 
@@ -43,6 +47,8 @@ pub enum Sense {
     Scroll,
     /// Absorbe le doigt sans rien faire : le fond d'un panneau.
     Sink,
+    /// Une zone à gestes : ses doigts vont à son moteur.
+    Gestes(Mode),
 }
 
 #[derive(Clone, Copy)]
@@ -57,6 +63,7 @@ struct Region {
 enum Owner {
     Widget(Id),
     Scroll(Id),
+    Gestes(Id),
     Workspace,
     Nobody,
 }
@@ -116,6 +123,13 @@ pub struct Ui {
     pub socle: Option<Rect>,
     /// Où des doigts se sont posés depuis la dernière image.
     appuis: Vec<(f32, f32)>,
+    pub reglages_gestes: ReglagesGestes,
+    /// Un moteur par zone à gestes, et ses gestes en attente d'être lus.
+    moteurs: HashMap<Id, Moteur>,
+    recus: HashMap<Id, VecDeque<Geste>>,
+    /// Les potentiomètres tenus, et leurs anneaux à dessiner par-dessus l'image.
+    pub tours: HashMap<Id, Tour>,
+    pub anneaux: Vec<Anneaux>,
 }
 
 impl Ui {
@@ -136,6 +150,11 @@ impl Ui {
             agite: false,
             socle: None,
             appuis: Vec::new(),
+            reglages_gestes: ReglagesGestes::default(),
+            moteurs: HashMap::new(),
+            recus: HashMap::new(),
+            tours: HashMap::new(),
+            anneaux: Vec::new(),
         }
     }
 
@@ -167,23 +186,82 @@ impl Ui {
                         }
                         Sense::Scroll => Owner::Scroll(r.id),
                         Sense::Sink => Owner::Nobody,
+                        Sense::Gestes(mode) => {
+                            if mode != Mode::Brut {
+                                self.moteurs.entry(r.id).or_default().poser(id, (x, y), t, &self.reglages_gestes);
+                            }
+                            Owner::Gestes(r.id)
+                        }
                     },
                 };
                 self.pointers.retain(|p| p.id != id);
                 self.pointers.push(Pointer { id, x, y, start: (x, y), owner, slid: false });
             }
-            Event::Move { id, x, y } => self.moved(id, x, y),
+            Event::Move { id, x, y } => self.moved(id, x, y, t),
             Event::Up { id } => {
                 if let Some(i) = self.pointers.iter().position(|p| p.id == id) {
                     let p = self.pointers.remove(i);
                     self.released(&p, t);
                 }
             }
-            Event::Cancel => self.pointers.clear(),
+            Event::Cancel => {
+                self.pointers.clear();
+                self.drags.clear();
+                self.moteurs.values_mut().for_each(Moteur::annuler);
+            }
+        }
+        self.recueillir();
+    }
+
+    /// Range les gestes des moteurs, pour les zones qui les liront.
+    fn recueillir(&mut self) {
+        for (id, m) in self.moteurs.iter_mut() {
+            let g = m.prendre();
+            if !g.is_empty() {
+                self.recus.entry(*id).or_default().extend(g);
+            }
         }
     }
 
-    fn moved(&mut self, id: i32, x: f32, y: f32) {
+    /// Le temps passe, à chaque image : un tap tenu devient un appui, puis un appui long, sans
+    /// attendre un mouvement du doigt.
+    pub fn horloge(&mut self, t: f64) {
+        self.moteurs.values_mut().for_each(|m| m.temps(t, &self.reglages_gestes));
+    }
+
+    /// Vrai si un geste en cours change avec le temps : il faut redessiner.
+    pub fn gestes_en_attente(&self) -> bool {
+        self.moteurs.values().any(Moteur::en_attente)
+    }
+
+    pub fn gestes_actifs(&self) -> Vec<Apercu> {
+        self.moteurs.values().filter_map(Moteur::apercu).collect()
+    }
+
+    /// Déclare une zone à gestes.
+    pub fn zone(&mut self, id: Id, rect: Rect, mode: Mode) {
+        self.region_add(id, rect, Sense::Gestes(mode));
+    }
+
+    /// Le geste suivant reçu par la zone `id` depuis l'image précédente.
+    pub fn geste(&mut self, id: Id) -> Option<Geste> {
+        self.recus.get_mut(&id)?.pop_front()
+    }
+
+    /// Les doigts posés sur la zone `id` : leur numéro et leur place.
+    pub fn doigts_de(&self, id: Id) -> Vec<(i32, f32, f32)> {
+        self.pointers.iter().filter(|p| p.owner == Owner::Gestes(id)).map(|p| (p.id, p.x, p.y)).collect()
+    }
+
+    /// Annule le geste en cours dans la zone `id`.
+    pub fn annuler_gestes(&mut self, id: Id) {
+        if let Some(m) = self.moteurs.get_mut(&id) {
+            m.annuler();
+        }
+        self.recueillir();
+    }
+
+    fn moved(&mut self, id: i32, x: f32, y: f32, t: f64) {
         let Some(i) = self.pointers.iter().position(|p| p.id == id) else { return };
         let (ox, oy) = (self.pointers[i].x, self.pointers[i].y);
         let (sx, sy) = self.pointers[i].start;
@@ -202,6 +280,14 @@ impl Ui {
                 _ => {}
             },
             Owner::Scroll(s) if slid => *self.scrolls.entry(s).or_insert(0.0) += y - oy,
+            Owner::Gestes(g) => {
+                let r = self.reglages_gestes;
+                let deporte = self.region(g).is_some_and(|r| r.sense == Sense::Gestes(Mode::Deporte));
+                let (barre, seuil) = if deporte { (r.dist * self.dp, r.dist * self.dp) } else { (0.0, SEUIL * self.dp) };
+                if let Some(m) = self.moteurs.get_mut(&g) {
+                    m.bouger(id, (x, y), t, &r, barre, seuil);
+                }
+            }
             Owner::Workspace => self.workspace_moved(i, ox, oy),
             _ => {}
         }
@@ -230,6 +316,12 @@ impl Ui {
     }
 
     fn released(&mut self, p: &Pointer, t: f64) {
+        if let Owner::Gestes(g) = p.owner {
+            if let Some(m) = self.moteurs.get_mut(&g) {
+                m.lever(p.id, t, &self.reglages_gestes);
+            }
+            return;
+        }
         let Owner::Widget(w) = p.owner else { return };
         if matches!(self.region(w).map(|r| r.sense), Some(Sense::Drag)) {
             self.drags.remove(&w);
@@ -324,6 +416,12 @@ impl Ui {
         self.clicks.clear();
         self.clic_pos.clear();
         self.double_taps.clear();
+        self.anneaux.clear();
+        // Les gestes que personne n'a lus sont perdus ; les moteurs des zones disparues
+        // s'arrêtent au lever du doigt
+        self.recus.clear();
+        let zones = &self.regions;
+        self.moteurs.retain(|id, m| m.apercu().is_some() || zones.iter().any(|r| r.id == *id));
     }
 }
 

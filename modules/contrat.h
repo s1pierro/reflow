@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define REFLOW_CONTRAT 3u
+#define REFLOW_CONTRAT 4u
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,7 +33,7 @@ struct ReflowNoyau {
     void (*reveiller)(void);
     /* La table de fonctions de la pièce en place, ou NULL. À redemander à chaque fois :
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
-     * en `reflow.` ; voir plus bas `reflow_surfaces` et `reflow_interface`. */
+     * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_interface` et `reflow_tnt`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -99,7 +99,66 @@ typedef struct {
     /* Une ligne de liste, mise en évidence si elle est choisie */
     bool (*ligne)(const ReflowSurface *s, ReflowTexte libelle, bool choisie);
     bool (*onglets)(const ReflowSurface *s, const ReflowTexte *noms, size_t nombre, size_t *choisi);
+    /* Un bouton rond qu'on saisit au centre, puis autour duquel on tourne : un anneau par
+     * puissance de dix, dix crans par tour. `palier` est le plus petit (0.1 par exemple),
+     * `nombre` combien il y en a. Sans bornes : -INFINITY, INFINITY (math.h). */
+    bool (*potentiometre)(const ReflowSurface *s, ReflowTexte libelle, double *valeur, double palier, uint32_t nombre, double min, double max);
 } ReflowInterface;
+
+/* `nature` d'un geste. Tap, appui et appui long : au lever, selon la durée du contact.
+ * Annulation : le geste en cours ne compte pas (cinq doigts, ou module remplacé). */
+enum {
+    REFLOW_TAP = 1,
+    REFLOW_APPUI,
+    REFLOW_APPUI_LONG,
+    REFLOW_SAISIE,    /* un doigt glisse */
+    REFLOW_PINCEMENT, /* deux doigts */
+    REFLOW_ANNULATION
+};
+
+/* `phase` d'un geste. Un tap, un appui, une annulation arrivent d'un coup, à leur fin. */
+enum { REFLOW_DEBUT = 1, REFLOW_SUITE, REFLOW_FIN };
+
+/* Les longueurs sont en dp, depuis le coin haut gauche de la surface ; les durées, en
+ * secondes. `dx`, `dy`, `echelle` et `angle` disent ce qui a changé depuis le geste
+ * précédent : il suffit de les ajouter, ou de multiplier. */
+typedef struct {
+    uint32_t nature, phase;
+    float x, y;       /* le doigt, le curseur déporté, ou le milieu des deux doigts */
+    float dx, dy;
+    float vx, vy;     /* la vitesse d'une saisie, par seconde ; à la fin, celle du lancer */
+    float x0, y0;     /* où il a commencé */
+    float duree;
+    float intensite;  /* d'un tap ou d'un appui : de 0 à 1, sa durée entre ses deux seuils */
+    float precision;  /* le plus grand écart à son départ */
+    float echelle;    /* le facteur d'un pincement ; 1 sinon */
+    float angle;      /* en degrés, dans le sens des aiguilles d'une montre */
+} ReflowGeste;
+
+/* Un doigt posé ; `numero` est le même tant qu'il le reste */
+typedef struct {
+    int32_t numero;
+    float x, y;
+} ReflowDoigt;
+
+/* Les options d'une zone : le curseur déporté, que le doigt ne cache pas ; ou les doigts tels
+ * quels, sans gestes */
+#define REFLOW_DEPORTE 1u
+#define REFLOW_BRUTS 2u
+
+/* `reflow.tnt` : les gestes d'une surface graphique, par zone. Chaque zone suit ses propres
+ * doigts, et un doigt reste à celle où il s'est posé. À lire à chaque image : un geste non lu
+ * est perdu. */
+typedef struct {
+    uint32_t contrat, taille;
+    /* Déclare une zone, à chaque image ; la dernière déclarée est au-dessus. Sans aucune
+     * déclaration, la zone 0 est la surface entière. */
+    bool (*zone)(const ReflowSurface *s, uint32_t numero, float x, float y, float largeur, float hauteur, uint32_t options);
+    /* Le geste suivant reçu par cette zone ; false s'il n'y en a plus */
+    bool (*suivant)(const ReflowSurface *s, uint32_t numero, ReflowGeste *geste);
+    /* Les doigts posés sur cette zone, `max` au plus ; rend leur nombre */
+    size_t (*doigts)(const ReflowSurface *s, uint32_t numero, ReflowDoigt *doigts, size_t max);
+} ReflowTnt;
 
 /* Le seul symbole cherché : l'un dans un module, l'autre dans une pièce */
 const ReflowModule *reflow_module(void);
@@ -121,6 +180,10 @@ static inline const ReflowSurfaces *reflow_surfaces(const ReflowNoyau *noyau) {
 
 static inline const ReflowInterface *reflow_interface(const ReflowNoyau *noyau) {
     return (const ReflowInterface *)noyau->piece(noyau, reflow_texte("reflow.interface"));
+}
+
+static inline const ReflowTnt *reflow_tnt(const ReflowNoyau *noyau) {
+    return (const ReflowTnt *)noyau->piece(noyau, reflow_texte("reflow.tnt"));
 }
 
 /* La surface `s` est-elle celle de ce nom ? */

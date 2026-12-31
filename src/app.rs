@@ -10,6 +10,7 @@ use crate::fenetres::{Fenetres, Vue};
 use crate::noyau::Noyau;
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
+use crate::gestes::ReglagesGestes;
 use crate::math::Mat4;
 use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
@@ -64,6 +65,7 @@ pub struct App {
     /// Le clavier virtuel, et le champ d'essai du panneau Interface.
     pub clavier: Clavier,
     essai: Edition,
+    pub gestes: ReglagesGestes,
     onglet_interface: usize,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -105,6 +107,7 @@ impl App {
             theme: Theme::default(),
             clavier: Clavier::default(),
             essai: Edition::default(),
+            gestes: ReglagesGestes::default(),
             onglet_interface: 0,
             acces: false,
             racine: None,
@@ -133,6 +136,7 @@ impl App {
         Reglages {
             theme: self.theme,
             clavier: self.clavier.reglages,
+            gestes: self.gestes,
             pilote_memorise: self.pilote_memorise,
             pilote_arme: self.pilote_memorise && crate::pilote::arme(),
         }
@@ -142,6 +146,7 @@ impl App {
     pub fn appliquer(&mut self, r: Reglages) {
         self.theme = r.theme;
         self.clavier.reglages = r.clavier;
+        self.gestes = r.gestes;
         self.pilote_memorise = r.pilote_memorise;
         self.pilote_arme = r.pilote_arme;
     }
@@ -179,6 +184,7 @@ impl App {
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
         cx.theme = self.theme;
+        cx.ui.reglages_gestes = self.gestes;
         self.mettre_en_place();
         // La barre de l'application, tout en bas
         let hb = cx.commande().min(screen.h / 4.0);
@@ -203,6 +209,8 @@ impl App {
             self.frappes(cx, zone_clavier, dt);
         }
         self.clavier.dessiner(cx);
+        crate::potentiometre::dessus(cx);
+        crate::gestes::dessiner_retour(cx);
         self.noyau.disposition = self.fenetres.ecrire();
         self.relever(cx, dt);
         // Pas encore de 3D : elle viendra avec la surface graphique des modules
@@ -426,7 +434,7 @@ impl App {
     /// et enregistrés dans le fichier des réglages ; l'état de l'accès aux fichiers.
     fn interface(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
         cx.clip(Some(onglets));
-        self.onglet_interface = cx.tabs(id("onglets-interface"), onglets.x, onglets.y, &["Apparence", "Clavier", "Système"], self.onglet_interface);
+        self.onglet_interface = cx.tabs(id("onglets-interface"), onglets.x, onglets.y, &["Apparence", "Toucher", "Système"], self.onglet_interface);
         cx.clip(None);
         let scroll = sub_id(id("corps-interface"), self.onglet_interface);
         let mut b = cx.body(scroll, corps, &self.scrolls);
@@ -474,7 +482,7 @@ impl App {
             }
             1 => {
                 let c = &mut self.clavier.reglages;
-                cx.section(&mut b, "DISPOSITION");
+                cx.section(&mut b, "CLAVIER");
                 for (i, disp) in Disposition::TOUTES.iter().enumerate() {
                     if cx.row(&mut b, sub_id(scroll, 20 + i), disp.nom(), None, *disp == c.disposition) {
                         c.disposition = *disp;
@@ -491,6 +499,20 @@ impl App {
                 cx.toggle(&mut b, sub_id(scroll, 3), "Clavier flottant", &mut c.flottant);
                 cx.section(&mut b, "ESSAI");
                 clavier::champ(cx, &mut b, ESSAI, "Essayer le clavier…", &mut self.essai, &mut self.clavier);
+                let g = &mut self.gestes;
+                cx.section(&mut b, "GESTES");
+                let shown = format!("{:.0} ms", g.appui * 1000.0);
+                cx.slider(&mut b, sub_id(scroll, 30), "Du tap à l'appui", &shown, &mut g.appui, 0.15, 1.5);
+                let shown = format!("{:.0} ms", g.appui_long * 1000.0);
+                cx.slider(&mut b, sub_id(scroll, 31), "Appui long", &shown, &mut g.appui_long, 0.35, 4.0);
+                let shown = format!("{:.0} dp", g.dist);
+                cx.slider(&mut b, sub_id(scroll, 32), "Barre du curseur déporté", &shown, &mut g.dist, 24.0, 160.0);
+                (g.appui, g.appui_long, g.dist) = ((g.appui * 100.0).round() / 100.0, (g.appui_long * 100.0).round() / 100.0, g.dist.round());
+                *g = g.borner();
+                cx.toggle(&mut b, sub_id(scroll, 33), "Montrer le geste en cours", &mut g.retour);
+                if cx.button(&mut b, sub_id(scroll, 34), "Rétablir les gestes") {
+                    *g = ReglagesGestes::default();
+                }
             }
             _ => {
                 cx.section(&mut b, "ACCÈS AUX FICHIERS");

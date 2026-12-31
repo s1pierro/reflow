@@ -14,7 +14,7 @@ use std::fmt::Display;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::str::FromStr;
 
-pub const CONTRAT: u32 = 3;
+pub const CONTRAT: u32 = 4;
 
 // ---- Les formes partagées avec le noyau, les mêmes que dans contrat.h ----
 
@@ -87,6 +87,12 @@ pub struct TableSurface {
     pub hauteur: f32,
 }
 
+impl TableSurface {
+    pub fn de(nom: &str, largeur: f32, hauteur: f32) -> TableSurface {
+        TableSurface { contrat: CONTRAT, taille: std::mem::size_of::<TableSurface>() as u32, nom: Texte::de(nom), largeur, hauteur }
+    }
+}
+
 /// La pièce du système `reflow.surfaces`.
 #[repr(C)]
 pub struct TableSurfaces {
@@ -109,6 +115,87 @@ pub struct TableInterface {
     pub curseur_entier: extern "C" fn(*const TableSurface, Texte, *mut i64, i64, i64) -> bool,
     pub ligne: extern "C" fn(*const TableSurface, Texte, bool) -> bool,
     pub onglets: extern "C" fn(*const TableSurface, *const Texte, usize, *mut usize) -> bool,
+    pub potentiometre: extern "C" fn(*const TableSurface, Texte, *mut f64, f64, u32, f64, f64) -> bool,
+}
+
+/// Ce qu'est un geste.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Nature {
+    /// Au lever, selon la durée du contact.
+    Tap = 1,
+    Appui,
+    AppuiLong,
+    /// Un doigt glisse.
+    Saisie,
+    /// Deux doigts.
+    Pincement,
+    /// Le geste en cours ne compte pas : cinq doigts, ou le module vient d'être remplacé.
+    Annulation,
+}
+
+/// Où il en est. Un tap, un appui, une annulation arrivent d'un coup, à leur fin.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    Debut = 1,
+    Suite,
+    Fin,
+}
+
+/// Un geste. Les longueurs sont en dp, depuis le coin haut gauche de la surface ; les durées,
+/// en secondes. `dx`, `dy`, `echelle` et `angle` disent ce qui a changé depuis le geste
+/// précédent : il suffit de les ajouter, ou de multiplier.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Geste {
+    pub nature: Nature,
+    pub phase: Phase,
+    /// Le doigt, le curseur déporté, ou le milieu des deux doigts.
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    /// La vitesse d'une saisie, par seconde ; à la fin, celle du lancer.
+    pub vx: f32,
+    pub vy: f32,
+    /// Où il a commencé, et depuis combien de temps.
+    pub x0: f32,
+    pub y0: f32,
+    pub duree: f32,
+    /// D'un tap ou d'un appui : de 0 à 1, sa durée entre ses deux seuils.
+    pub intensite: f32,
+    /// Le plus grand écart à son départ.
+    pub precision: f32,
+    /// Le facteur d'un pincement ; 1 sinon.
+    pub echelle: f32,
+    /// En degrés, dans le sens des aiguilles d'une montre.
+    pub angle: f32,
+}
+
+/// Un doigt posé, pour une zone `BRUTS`.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Doigt {
+    /// Le même tant qu'il reste posé.
+    pub numero: i32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Les options d'une zone : le curseur déporté, que le doigt ne cache pas ; ou les doigts tels
+/// quels, sans gestes.
+pub const DEPORTE: u32 = 1;
+pub const BRUTS: u32 = 2;
+
+/// La pièce du système `reflow.tnt`.
+#[repr(C)]
+pub struct TableTnt {
+    pub contrat: u32,
+    pub taille: u32,
+    pub zone: extern "C" fn(*const TableSurface, u32, f32, f32, f32, f32, u32) -> bool,
+    pub suivant: extern "C" fn(*const TableSurface, u32, *mut Geste) -> bool,
+    pub doigts: extern "C" fn(*const TableSurface, u32, *mut Doigt, usize) -> usize,
 }
 
 // ---- Ce dont un module se sert ----
@@ -176,6 +263,42 @@ impl<'a> Surface<'a> {
     pub fn interface(&self) -> Interface<'a> {
         Interface { t: (self.noyau.table().piece)(self.noyau.0, Texte::de("reflow.interface")) as *const TableInterface, s: self.table }
     }
+    /// Les gestes reçus par cette surface graphique.
+    pub fn tnt(&self) -> Tnt<'a> {
+        Tnt { t: (self.noyau.table().piece)(self.noyau.0, Texte::de("reflow.tnt")) as *const TableTnt, s: self.table }
+    }
+}
+
+/// Les gestes d'une surface graphique, par zone. Chaque zone suit ses propres doigts, et un
+/// doigt reste à celle où il s'est posé. À lire à chaque image : un geste non lu est perdu.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Tnt<'a> {
+    t: *const TableTnt,
+    s: &'a TableSurface,
+}
+
+impl Tnt<'_> {
+    fn table(&self) -> &TableTnt {
+        unsafe { &*self.t }
+    }
+    /// Déclare une zone, à chaque image ; la dernière déclarée est au-dessus. `options` : 0,
+    /// `DEPORTE` ou `BRUTS`. Sans aucune déclaration, la zone 0 est la surface entière.
+    pub fn zone(&self, numero: u32, x: f32, y: f32, largeur: f32, hauteur: f32, options: u32) -> bool {
+        (self.table().zone)(self.s, numero, x, y, largeur, hauteur, options)
+    }
+    /// Le geste suivant reçu par cette zone.
+    pub fn suivant(&self, numero: u32) -> Option<Geste> {
+        let mut g = std::mem::MaybeUninit::uninit();
+        // Rempli par le noyau s'il répond oui
+        (self.table().suivant)(self.s, numero, g.as_mut_ptr()).then(|| unsafe { g.assume_init() })
+    }
+    /// Les doigts posés sur cette zone.
+    pub fn doigts(&self, numero: u32) -> Vec<Doigt> {
+        let mut d = [Doigt { numero: 0, x: 0.0, y: 0.0 }; 10];
+        let n = (self.table().doigts)(self.s, numero, d.as_mut_ptr(), d.len());
+        d[..n.min(10)].to_vec()
+    }
 }
 
 /// Les éléments s'empilent de haut en bas ; la surface défile s'ils dépassent. Chacun répond
@@ -222,6 +345,12 @@ impl Interface<'_> {
     pub fn onglets(&self, noms: &[&str], choisi: &mut usize) -> bool {
         let t: Vec<Texte> = noms.iter().map(|n| Texte::de(n)).collect();
         (self.table().onglets)(self.s, t.as_ptr(), t.len(), choisi)
+    }
+    /// Un bouton rond qu'on saisit au centre, puis autour duquel on tourne : un anneau par
+    /// puissance de dix, dix crans par tour. `palier` est le plus petit (0,1 par exemple),
+    /// `nombre` combien il y en a. Sans bornes : `f64::NEG_INFINITY`, `f64::INFINITY`.
+    pub fn potentiometre(&self, libelle: &str, valeur: &mut f64, palier: f64, nombre: u32, min: f64, max: f64) -> bool {
+        (self.table().potentiometre)(self.s, Texte::de(libelle), valeur, palier, nombre, min, max)
     }
 }
 

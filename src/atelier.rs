@@ -51,7 +51,7 @@ const CONTRATS: [(&str, &str); 3] = [
 ];
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
-const EXEMPLES: [(&str, &[(&str, &str)]); 2] = [
+const EXEMPLES: [(&str, &[(&str, &str)]); 3] = [
     (
         "compteur-rust",
         &[
@@ -68,6 +68,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 2] = [
             ("pieces/pas.cpp", include_str!("../modules/compteur-c/pieces/pas.cpp")),
         ],
     ),
+    ("gestes", &[("module.rs", include_str!("../modules/gestes/module.rs"))]),
 ];
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
@@ -636,7 +637,7 @@ mod tests {
         std::fs::write(d.join("module.rs"), "à moi").unwrap();
         std::fs::remove_file(d.join("pieces/pas.rs")).unwrap();
         poser_sources(&l).unwrap();
-        assert!(EXEMPLES.iter().all(|(n, _)| EXEMPLES_PASSES.iter().any(|p| p.0 == *n)));
+        assert!(EXEMPLES_PASSES.iter().all(|(n, _)| EXEMPLES.iter().any(|p| p.0 == *n)));
         assert_eq!(std::fs::read_to_string(d.join("module.rs")).unwrap(), "à moi");
         assert!(!d.join("pieces/pas.rs").exists());
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
@@ -665,7 +666,7 @@ mod tests {
         std::fs::create_dir_all(l.sources().join("essai-c")).unwrap();
         let e = || -> Vec<u64> {
             let p = chercher(&l.sources(), "outils").unwrap();
-            assert_eq!(p.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["compteur-c", "compteur-rust"]);
+            assert_eq!(p.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["compteur-c", "compteur-rust", "gestes"]);
             p[1].1.as_ref().unwrap().iter().map(|s| s.empreinte).collect()
         };
         let ajouter = |f: &str| {
@@ -722,7 +723,9 @@ mod tests {
         };
         let mut b = crate::banc::Banc::new();
         let mut toucher = |n: &mut Noyau, quoi: &str| ["compteur-c", "compteur-rust"].iter().for_each(|m| b.toucher(n, m, 1, quoi));
-        let vu = |n: &Noyau, quoi: &str| assert!(n.vues().iter().all(|m| m.exemplaires[0].ligne == quoi), "{}", n.texte());
+        // L'exemple des gestes ne compte rien
+        let compteurs = |v: Vec<crate::noyau::VueModule>| v.into_iter().filter(|m| m.nom != "gestes").collect::<Vec<_>>();
+        let vu = |n: &Noyau, quoi: &str| assert!(compteurs(n.vues()).iter().all(|m| m.exemplaires[0].ligne == quoi), "{}", n.texte());
 
         dossier(&l.modules()).unwrap();
         std::fs::write(l.modules().join("essai-c-1798300000000.so"), "").unwrap();
@@ -734,14 +737,14 @@ mod tests {
         changer("compteur-rust/pieces/pas.rs", "PAS: i64 = 1", "PAS: i64 = 5");
         changer("compteur-c/pieces/pas.cpp", "PAS = 1", "PAS = 5");
         tour(&mut n);
-        assert!(n.vues().iter().all(|m| m.dit.contains("Pièce « pas » échangée") && !m.dit.contains("module en")));
+        assert!(compteurs(n.vues()).iter().all(|m| m.dit.contains("Pièce « pas » échangée") && !m.dit.contains("module en")));
         toucher(&mut n, "Avancer");
         vu(&n, "Valeur 6 après 2 touches");
         // Le module changé : il reprend de son état, sans recompiler la pièce
         changer("compteur-rust/module.rs", "Valeur {}", "Total {}");
         changer("compteur-c/module.c", "\"Valeur %\" PRId64 \" après", "\"Total %\" PRId64 \" après");
         tour(&mut n);
-        assert!(n.vues().iter().all(|m| m.dit.contains("état repris") && !m.dit.contains("pièce pas en")));
+        assert!(compteurs(n.vues()).iter().all(|m| m.dit.contains("état repris") && !m.dit.contains("pièce pas en")));
         vu(&n, "Total 6 après 2 touches");
         // Une panne dans la pièce : panic en Rust, exception en C++
         changer("compteur-rust/pieces/pas.rs", "// panic!", "panic!");
@@ -749,7 +752,7 @@ mod tests {
         tour(&mut n);
         toucher(&mut n, "Avancer");
         println!("{}", n.texte());
-        assert!(n.vues().iter().all(|m| m.exemplaires[0].panne.as_ref().unwrap().contains("panne essayée à la valeur 6")));
+        assert!(compteurs(n.vues()).iter().all(|m| m.exemplaires[0].panne.as_ref().unwrap().contains("panne essayée à la valeur 6")));
         assert!(n.vues()[1].exemplaires[0].panne.as_ref().unwrap().starts_with("compteur-rust/pieces/pas.rs:"));
         // Une faute de frappe : dite clairement, rien ne change
         changer("compteur-c/pieces/pas.cpp", "combien = PAS", "combien = PAZ");
@@ -767,13 +770,13 @@ mod tests {
         toucher(&mut n, "Avancer");
         vu(&n, "Total 6 après 4 touches");
         n.enregistrer();
-        // Quatre bibliothèques, et rien d'autre ; un autre lancement ne recompile rien
-        assert_eq!(std::fs::read_dir(l.modules()).unwrap().count(), 4);
+        // Cinq bibliothèques, et rien d'autre ; un autre lancement ne recompile rien
+        assert_eq!(std::fs::read_dir(l.modules()).unwrap().count(), 5);
         n.decharger();
         let mut n = Noyau::default();
         n.retrouver(&l.espace());
         tour(&mut n);
-        assert!(n.vues().iter().all(|m| m.dit == "Module chargé."));
+        assert!(compteurs(n.vues()).iter().all(|m| m.dit == "Module chargé."));
         vu(&n, "Total 6 après 4 touches");
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
     }

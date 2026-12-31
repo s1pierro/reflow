@@ -107,7 +107,8 @@ impl Text {
         }
     }
 
-    /// Découpe `s` en lignes de largeur `w` au plus, aux espaces.
+    /// Découpe `s` en lignes de largeur `w` au plus, aux espaces ; un mot trop long, comme un
+    /// chemin, est coupé après une barre oblique, ou n'importe où.
     pub fn wrap(&mut self, s: &str, px: f32, w: f32) -> Vec<String> {
         let mut lines = Vec::new();
         let mut line = String::new();
@@ -117,6 +118,20 @@ impl Text {
                 lines.push(std::mem::replace(&mut line, word.to_string()));
             } else {
                 line = candidate;
+            }
+            if self.measure(&line, px) > w {
+                let mut m = String::new();
+                for c in std::mem::take(&mut line).chars() {
+                    m.push(c);
+                    if self.measure(&m, px) > w && m.chars().nth(1).is_some() {
+                        m.pop();
+                        let coupe = m.rfind('/').map(|i| i + 1).filter(|i| *i > m.len() / 2).unwrap_or(m.len());
+                        let suite = m.split_off(coupe);
+                        lines.push(std::mem::replace(&mut m, suite));
+                        m.push(c);
+                    }
+                }
+                line = m;
             }
         }
         if !line.is_empty() {

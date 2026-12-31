@@ -7,6 +7,7 @@
 
 use crate::contrat::{TableInterface, TableSurface, Texte, CONTRAT};
 use crate::draw::Rect;
+use crate::potentiometre::{self, Echelle};
 use crate::ui::{id, sub_id, Id};
 use crate::widgets::{Body, Cx, Icon, Scrolls};
 use std::cell::Cell;
@@ -189,6 +190,34 @@ extern "C" fn curseur_entier(s: *const TableSurface, libelle: Texte, valeur: *mu
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+extern "C" fn potentiometre(s: *const TableSurface, libelle: Texte, valeur: *mut f64, palier: f64, nombre: u32, min: f64, max: f64) -> bool {
+    if valeur.is_null() {
+        return false;
+    }
+    avec(s, false, |d| {
+        let (l, v) = unsafe { (libelle.lire(), *valeur) };
+        let k = d.id("potentiometre", &l);
+        let (cx, b) = (&mut *d.cx, &mut d.corps);
+        let (cote, dp, col) = (potentiometre::BOUTON * cx.dp, cx.dp, cx.couleurs());
+        // Au milieu si le nom le permet : autour, le doigt a la place de tourner
+        let x = (b.x + cx.measure(&l, 16.0) + 16.0 * dp).max(b.x + (b.w - cote) / 2.0).min(b.x + b.w - cote).max(b.x);
+        let r = Rect::new(x, b.y + 4.0 * dp, cote, cote);
+        cx.text_at(b.x, r.cy(), &l, 16.0, col.texte);
+        let neuf = potentiometre::bouton(cx, k, r, Echelle::de(palier, nombre, min, max), v);
+        b.y += cote + 8.0 * dp;
+        let vu = r.intersect(&b.rect());
+        if vu.h >= 1.0 {
+            d.elements.push(Element { surface: String::new(), sorte: "potentiometre", libelle: l, rect: vu });
+        }
+        if neuf.to_bits() == v.to_bits() {
+            return false;
+        }
+        unsafe { *valeur = neuf };
+        true
+    })
+}
+
 extern "C" fn ligne(s: *const TableSurface, libelle: Texte, choisie: bool) -> bool {
     avec(s, false, |d| {
         let l = unsafe { libelle.lire() };
@@ -232,18 +261,13 @@ pub static TABLE: TableInterface = TableInterface {
     curseur_entier,
     ligne,
     onglets,
+    potentiometre,
 };
 
 /// Dessine la surface `nom` dans `r` : `appel` la prête au module, qui la remplit. Rend ses
 /// éléments, ou l'erreur de cette pièce.
 pub fn dessiner(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, base: Id, nom: &str, appel: impl FnOnce(*const TableSurface)) -> Result<Vec<Element>, String> {
-    let surface = TableSurface {
-        contrat: CONTRAT,
-        taille: std::mem::size_of::<TableSurface>() as u32,
-        nom: Texte::de(nom),
-        largeur: r.w / cx.dp,
-        hauteur: r.h / cx.dp,
-    };
+    let surface = TableSurface::de(nom, r.w / cx.dp, r.h / cx.dp);
     let corps = cx.body(base, r, scrolls);
     let mut d = Dessin { cx, corps, base, vus: Vec::new(), elements: Vec::new(), panne: None };
     let p = &raw mut d;

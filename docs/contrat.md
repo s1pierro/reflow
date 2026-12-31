@@ -1,7 +1,7 @@
 # Le contrat entre le noyau et les modules
 
 Document de travail. Rien n'est codé tant qu'un point n'est pas accepté. Ce qui est écrit se
-lit dans `modules/contrat.h` et `modules/contrat.rs` : contrat 3, depuis la 0.5.
+lit dans `modules/contrat.h` et `modules/contrat.rs` : contrat 4, depuis la 0.6.
 
 | Point | Sujet | État |
 |---|---|---|
@@ -237,7 +237,8 @@ colonnes(
   deux voisines se déplace du doigt si les deux sont redimensionnables. Ici, celle du monde
   se déplace, celle entre `vie` et `reglages` non.
 - Les parts du module sont celles de départ. Celles que l'utilisateur a changées sont
-  retenues par le noyau, sous le nom de la surface, avec l'état.
+  retenues par le noyau, sous le nom de la surface, avec l'état. Deux touches rapides sur la
+  limite rendent les parts du module.
 - **Une taille peut remplacer la part** : `barre interface 56dp` garde sa hauteur quelle que
   soit la fenêtre. Une telle surface n'est pas redimensionnable.
 - Le module peut donner un autre arbre à tout moment : une surface de même nom et de même
@@ -307,8 +308,8 @@ réveil demandé par le module. Sinon, rien ne se calcule.
 
 - **Déjà dessinés dans Reflow** : titre de section, paragraphe, bouton, bouton à icône,
   interrupteur, curseur, ligne de liste, onglets.
+- **D'après Forg** : potentiomètre rond (ci-dessous).
 - **À écrire, d'après Flow** : rubrique repliable, molettes pour une valeur précise.
-- **À écrire, d'après Forg** : potentiomètre rond (ci-dessous).
 - **À écrire** : rangée, champ de texte (Reflow a déjà son clavier), menu, message de
   confirmation.
 
@@ -335,7 +336,11 @@ Il règle une valeur sur plusieurs ordres de grandeur d'un seul geste.
 5. On change d'anneau sans lever le doigt ; les chiffres déjà réglés sont gardés. Lever le
    doigt garde la valeur.
 
-Le module donne le plus petit palier, leur nombre, et les bornes s'il y en a.
+Le module donne le plus petit palier, leur nombre, et les bornes s'il y en a :
+
+```c
+ui->potentiometre(s, T("Échelle"), &jeu->echelle, 0.01, 4, 0.01, 100);
+```
 
 ## 4. La surface graphique et l'accélération matérielle
 
@@ -420,9 +425,14 @@ Au moment de dessiner, le module lit les gestes reçus depuis la fois précéden
 
 ```c
 ReflowGeste q;
+t->zone(s, REGARDER, largeur / 2, 0, largeur / 2, hauteur, 0);
 while (t->suivant(s, REGARDER, &q))
-    if (q.nature == GESTE_SAISIE) tourner(&jeu->camera, q.dx, q.dy);
+    if (q.nature == REFLOW_SAISIE) tourner(&jeu->camera, q.dx, q.dy);
 ```
+
+Les longueurs sont en dp, depuis le coin de la surface. Le déplacement, l'échelle et l'angle
+disent ce qui a changé depuis le geste précédent : le module les ajoute, ou multiplie, sans
+rien retenir de plus. Un geste non lu à une image est perdu.
 
 Aucune fonction à rappeler : une pièce échangée pendant un geste le continue.
 
@@ -543,7 +553,7 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 0.4 | 1, 1 bis, début du 7 | fiche, créer, sauver, détruire, remplacer ; pièces ; erreurs de Rust et de C++ rattrapées | un compteur et sa pièce, dans le panneau Modules |
 | 0.5 | 2, 3 | arbre des surfaces, éléments déjà dessinés | un module avec sa fenêtre, ses boutons et ses curseurs |
 | 0.5.1 | début du 6 | les fenêtres de Flow : Full flow et Free flow, poignées, menu, Accueil, barre des tâches ; leur disposition dans espace.txt | ranger ses fenêtres dans les deux modes |
-| 0.6 | 5 | TnT au cœur, limites déplacées du doigt, potentiomètre rond | les gestes, partout |
+| 0.6 | 5 | TnT dans les surfaces graphiques, encore sans image ; limites déplacées du doigt ; potentiomètre rond | les gestes, avec le module « Gestes » |
 | 0.7 | 4 | surface graphique, trois nuanceurs, calque d'interface | un petit jeu en pièces : déplacement, monde, affichage |
 | 0.8 | 7 | coupable noté, surveillant, fenêtre de panne, version précédente | des pannes provoquées exprès |
 | 0.9 | 6 | modules relancés au lancement, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |

@@ -20,8 +20,9 @@ use crate::contrat::{TableModule, TableNoyau, TablePiece, TableSurface, TableSur
 use crate::draw::Rect;
 use crate::fenetres::{bouton_atelier, id_de, Cle, Modele, Titre};
 use crate::interface::{self, Element};
-use crate::surfaces::{Nature, Noeud};
-use crate::ui::{id, sub_id};
+use crate::surfaces::{Nature, Noeud, Parts};
+use crate::tnt;
+use crate::ui::{id, sub_id, Id};
 use crate::widgets::{Cx, Scrolls};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
@@ -74,6 +75,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
     match nom.as_str() {
         "reflow.surfaces" => return &raw const SURFACES as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
+        "reflow.tnt" => return &raw const tnt::TABLE as *const c_void,
         _ => {}
     }
     let p = s.pieces.read().unwrap_or_else(|p| p.into_inner());
@@ -172,11 +174,22 @@ struct Exemplaire {
     panne: Option<String>,
     /// Il avait une fenêtre : en panne, il la garde pour le dire.
     fenetre: bool,
+    /// Les parts des surfaces que l'utilisateur a changées.
+    parts: Parts,
+    /// La limite tenue du doigt, et l'écart du doigt à elle.
+    tirage: Option<(usize, f32)>,
+    /// Ses zones à gestes à la dernière image, et l'exemplaire qui les avait déclarées.
+    zones: Vec<Id>,
+    dessine: *mut c_void,
 }
+
+/// L'épaisseur touchable d'une limite, et ce que garde chaque voisine, en dp.
+const LIMITE: f32 = 20.0;
+const MINI: f32 = 48.0;
 
 impl Exemplaire {
     fn neuf(numero: u32, etat: String) -> Exemplaire {
-        Exemplaire { numero, vivant: None, etat, panne: None, fenetre: false }
+        Exemplaire { numero, vivant: None, etat, panne: None, fenetre: false, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut() }
     }
     fn a_fenetre(&self) -> bool {
         self.vivant.map_or(self.fenetre && self.panne.is_some(), |v| v.arbre().is_some())
@@ -196,6 +209,7 @@ impl Exemplaire {
     }
     fn lancer(&mut self, c: &Charge) {
         self.panne = None;
+        self.dessine = std::ptr::null_mut();
         match Vivant::creer(c.table, &c.pieces, &self.etat) {
             Ok(v) => self.vivant = Some(v),
             Err(p) => self.panne = Some(p),
@@ -282,12 +296,15 @@ impl Noyau {
                 return false;
             }
         };
-        let debut = t.lines().take_while(|l| !l.starts_with('['));
-        self.disposition = debut.filter_map(|l| l.split_once('=')).find(|(c, _)| c.trim() == "fenetres").map_or(String::new(), |(_, v)| v.trim().to_string());
+        let tete: Vec<(&str, &str)> = t.lines().take_while(|l| !l.starts_with('[')).filter_map(|l| l.split_once('=')).map(|(c, v)| (c.trim(), v.trim())).collect();
+        self.disposition = tete.iter().find(|(c, _)| *c == "fenetres").map_or(String::new(), |(_, v)| v.to_string());
         for (nom, numero, etat) in lire_espace(&t) {
             let m = self.module(&nom);
             if m.exemplaires.iter().all(|e| e.numero != numero) {
-                m.exemplaires.push(Exemplaire::neuf(numero, etat));
+                let mut e = Exemplaire::neuf(numero, etat);
+                let cle = format!("parts {nom}.{numero}");
+                e.parts = tete.iter().find(|(c, _)| *c == cle).map_or(Vec::new(), |(_, v)| lire_parts(v));
+                m.exemplaires.push(e);
             }
         }
         self.espace = Some((fichier.to_path_buf(), t));
@@ -311,7 +328,16 @@ impl Noyau {
     }
 
     fn ecrire_espace(&self) -> String {
-        let mut r = if self.disposition.is_empty() { String::new() } else { format!("fenetres = {}\n\n", self.disposition) };
+        let mut r = if self.disposition.is_empty() { String::new() } else { format!("fenetres = {}\n", self.disposition) };
+        for m in &self.modules {
+            for e in m.exemplaires.iter().filter(|e| !e.parts.is_empty()) {
+                let p: Vec<String> = e.parts.iter().map(|(c, v)| format!("{c} {v:.4}")).collect();
+                r += &format!("parts {}.{} = {}\n", m.nom, e.numero, p.join(", "));
+            }
+        }
+        if !r.is_empty() {
+            r.push('\n');
+        }
         for m in &self.modules {
             for e in &m.exemplaires {
                 r += &format!("[{} {}]\n", m.nom, e.numero);
@@ -498,8 +524,15 @@ impl Noyau {
         let Ok((_, e)) = self.exemplaire(&c.0, c.1) else { return false };
         e.fenetre = true;
         if let (Some(v), Some(arbre)) = (e.vivant, e.vivant.and_then(|v| v.arbre())) {
+            // Un exemplaire remplacé pendant un geste : le nouveau n'en a pas vu le début
+            if e.dessine != v.corps {
+                e.zones.iter().for_each(|z| cx.ui.annuler_gestes(*z));
+                e.dessine = v.corps;
+            }
+            e.zones.clear();
             let (mut elements, col, fil) = (Vec::new(), cx.couleurs(), cx.dp.max(1.0));
-            for p in arbre.placer(r, cx.dp) {
+            let (places, limites) = arbre.placer(r, cx.dp, &e.parts);
+            for p in places {
                 // La séparation avec les voisines de droite et du dessous
                 let mut q = p.rect;
                 if q.right() < r.right() - 0.5 {
@@ -517,13 +550,17 @@ impl Noyau {
                 let base = sub_id(id_de(c), id(&p.nom) as usize);
                 let r = match (p.nature, v.table.dessiner) {
                     (Nature::Interface, Some(f)) => interface::dessiner(cx, scrolls, q, base, &p.nom, |s: *const TableSurface| f(v.corps, s)),
-                    (Nature::Interface, None) => Ok(Vec::new()),
-                    (Nature::Graphique, _) => {
+                    (Nature::Graphique, Some(f)) => {
                         cx.clip(Some(q));
-                        cx.centered(q, "Surface graphique : à venir", 14.0, col.pale);
+                        cx.centered(q, "Surface graphique : les gestes, sans image encore", 14.0, col.pale);
+                        let z = tnt::dessiner(cx.ui, cx.dp, q, base, &p.nom, |s: *const TableSurface| f(v.corps, s));
                         cx.clip(None);
-                        Ok(Vec::new())
+                        z.map(|z| {
+                            e.zones.extend(z);
+                            Vec::new()
+                        })
                     }
+                    (_, None) => Ok(Vec::new()),
                 };
                 match r {
                     Ok(x) => elements.extend(x.into_iter().map(|x| (c.clone(), x))),
@@ -534,6 +571,34 @@ impl Noyau {
                     e.abandonner(p);
                     break;
                 }
+            }
+            // Les limites, par-dessus les surfaces
+            let (demi, mini) = (LIMITE / 2.0 * cx.dp, MINI * cx.dp);
+            let tenue = e.tirage.take();
+            for (i, l) in limites.iter().enumerate().filter(|_| e.vivant.is_some()) {
+                let (t, k) = (l.ligne, sub_id(sub_id(id_de(c), id("limite") as usize), i));
+                let bande = if l.colonnes { Rect::new(t.x - demi, t.y, 2.0 * demi, t.h) } else { Rect::new(t.x, t.y - demi, t.w, 2.0 * demi) };
+                let ici = if l.colonnes { t.x } else { t.y };
+                let mut changer = |parts: Option<[f32; 2]>| {
+                    e.parts.retain(|(c, _)| !l.cles.contains(c));
+                    e.parts.extend(parts.into_iter().flat_map(|p| l.cles.iter().cloned().zip(p)));
+                };
+                if let Some(g) = cx.ui.drag(k, bande) {
+                    let doigt = if l.colonnes { g.x } else { g.y };
+                    let ecart = tenue.filter(|t| t.0 == i).map_or(ici - doigt, |t| t.1);
+                    e.tirage = Some((i, ecart));
+                    if g.moved {
+                        changer(Some(l.tirer(doigt + ecart, mini)));
+                    }
+                } else if cx.ui.double_tapped(k) {
+                    // Deux touches rapides : les parts du module
+                    changer(None);
+                }
+                let (long, large) = (28.0 * cx.dp, 4.0 * cx.dp);
+                let (w, h) = if l.colonnes { (large, long) } else { (long, large) };
+                let teinte = if cx.ui.pressed(k) { col.accent } else { [0x6C, 0x6C, 0x80, 140] };
+                cx.dl.rrect(Rect::new(bande.cx() - w / 2.0, bande.cy() - h / 2.0, w, h), large / 2.0, teinte);
+                elements.push((c.clone(), Element { surface: String::new(), sorte: "limite", libelle: l.cles.join(" | "), rect: bande }));
             }
             self.elements.extend(elements);
         } else if let Some(p) = e.panne.clone() {
@@ -663,6 +728,12 @@ fn montrer_panne(cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, panne: &s
     }
     cx.body_end(b, scrolls);
     choix
+}
+
+/// Les parts changées du doigt, telles qu'`espace.txt` les retient : « monde 2.5, (vie 1 ».
+fn lire_parts(t: &str) -> Parts {
+    let part = |p: &str| p.trim().rsplit_once(' ').and_then(|(c, v)| Some((c.to_string(), v.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0)?)));
+    t.split(',').filter_map(part).collect()
 }
 
 /// Les sections `[module numéro]` et l'état écrit sous chacune.

@@ -11,6 +11,7 @@
 //! - `atelier`, `archive` : compiler des modules sur l'appareil ;
 //! - `noyau`, `contrat` : les charger à chaud, les faire vivre et les remplacer ;
 //! - `fenetres`, `surfaces`, `interface` : leurs fenêtres, leur découpage, leurs éléments ;
+//! - `tnt`, `gestes`, `potentiometre` : leurs gestes, et le bouton rond qui en vient ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
@@ -25,15 +26,18 @@ pub mod clavier;
 pub mod contrat;
 pub mod draw;
 pub mod fenetres;
+pub mod gestes;
 pub mod gles;
 pub mod interface;
 pub mod math;
 pub mod noyau;
 pub mod pilote;
+pub mod potentiometre;
 pub mod reglages;
 pub mod renderer;
 pub mod shell;
 pub mod surfaces;
 pub mod text;
+pub mod tnt;
 pub mod ui;
 pub mod widgets;
