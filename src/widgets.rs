@@ -122,6 +122,10 @@ pub enum Icon {
     ScinderLignes,
     /// Quatre coins qui s'écartent : tout l'écran.
     PleinEcran,
+    /// Pour les applets : un cadran, un son ou un travail en cours, en pause.
+    Horloge,
+    Lecture,
+    Pause,
 }
 
 /// La miniature des modules : pour chaque pixel, la part de la couleur des légendes, en
@@ -164,6 +168,8 @@ pub struct Body {
     pub x: f32,
     pub w: f32,
     pub y: f32,
+    /// De combien les lignes bord à bord dépassent la colonne, de chaque côté.
+    pub bord: f32,
     top: f32,
     id: Id,
     rect: Rect,
@@ -174,6 +180,11 @@ impl Body {
     /// la fasse défiler.
     pub fn id(&self) -> Id {
         self.id
+    }
+
+    /// La ligne suivante, bord à bord.
+    fn bande(&self, h: f32) -> Rect {
+        Rect::new(self.x - self.bord, self.y, self.w + 2.0 * self.bord, h)
     }
 
     /// Le rectangle visible de la zone.
@@ -374,6 +385,28 @@ impl Cx<'_> {
                     self.dl.line(p(-10.0, 0.0), p(10.0, 0.0), 1.8 * u, color);
                 }
             }
+            Icon::Horloge => {
+                let v = |i: usize| {
+                    let (s, c) = (i as f32 * std::f32::consts::TAU / 20.0).sin_cos();
+                    p(9.0 * s, -9.0 * c)
+                };
+                for i in 0..20 {
+                    self.dl.line(v(i), v(i + 1), t, color);
+                }
+                self.dl.line(p(0.0, 0.0), p(0.0, -5.5), t, color);
+                self.dl.line(p(0.0, 0.0), p(4.0, 2.5), t, color);
+            }
+            Icon::Lecture => {
+                let v = [p(-5.5, -8.0), p(8.0, 0.0), p(-5.5, 8.0)];
+                for i in 0..3 {
+                    self.dl.line(v[i], v[(i + 1) % 3], t, color);
+                }
+            }
+            Icon::Pause => {
+                for x in [-6.5, 2.5] {
+                    self.dl.rrect(Rect::new(cx + x * u, cy - 8.0 * u, 4.0 * u, 16.0 * u), 1.2 * u, color);
+                }
+            }
             Icon::PleinEcran => {
                 for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                     self.dl.line(p(9.0 * x, 9.0 * y), p(3.5 * x, 9.0 * y), t, color);
@@ -478,7 +511,7 @@ impl Cx<'_> {
         let off = (off - delta).clamp(0.0, (content - rect.h).max(0.0));
         self.clip(Some(rect));
         let pad = 14.0 * self.dp;
-        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp - off, top: rect.y - off, id, rect }
+        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp - off, bord: pad, top: rect.y - off, id, rect }
     }
 
     /// Un corps posé sur une surface graphique : il ne défile pas, et laisse passer le doigt
@@ -486,7 +519,7 @@ impl Cx<'_> {
     pub fn calque(&mut self, id: Id, rect: Rect) -> Body {
         self.clip(Some(rect));
         let pad = 14.0 * self.dp;
-        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp, top: rect.y, id, rect }
+        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp, bord: 8.0 * self.dp, top: rect.y, id, rect }
     }
 
     pub fn body_end(&mut self, b: Body, scrolls: &mut Scrolls) {
@@ -517,9 +550,93 @@ impl Cx<'_> {
         b.y += 8.0 * self.dp;
     }
 
+    /// Une rubrique : son titre bord à bord, un chevron à droite, vers le bas quand elle est
+    /// dépliée. Vrai à l'appui.
+    pub fn rubrique(&mut self, b: &mut Body, id: Id, titre: &str, ouverte: bool) -> bool {
+        let r = b.bande((self.theme.ligne * self.dp).round());
+        let (c, u) = (self.couleurs(), self.dp);
+        let touche = self.ui.click(id, r, Some(b.id));
+        if self.ui.pressed(id) {
+            self.dl.rrect(r.inset(2.0 * u), self.theme.rayon(r.h) * 0.45, c.puce);
+        }
+        self.label(b.x, r.cy(), titre, 16.0, if ouverte { c.accent } else { c.texte });
+        let (x, y, col) = (b.x + b.w - 10.0 * u, r.cy(), if ouverte { c.accent } else { c.pale });
+        let v = if ouverte { [[-6.0, -3.0], [0.0, 3.0], [6.0, -3.0]] } else { [[-3.0, -6.0], [3.0, 0.0], [-3.0, 6.0]] }.map(|p| [x + p[0] * u, y + p[1] * u]);
+        self.dl.line(v[0], v[1], 2.0 * u, col);
+        self.dl.line(v[1], v[2], 2.0 * u, col);
+        self.dl.rrect(Rect::new(b.x, r.bottom() - 1.0, b.w, 1.0), 0.0, c.ligne);
+        b.y += r.h + if ouverte { 6.0 * u } else { 0.0 };
+        touche
+    }
+
+    /// Une valeur positive réglée chiffre par chiffre, comme un cadenas à code : chacun entre un
+    /// chevron au-dessus (+1) et un au-dessous (−1), et tourne de 9 à 0 sans retenue. Rend la
+    /// nouvelle valeur si elle a changé.
+    pub fn molettes(&mut self, b: &mut Body, id: Id, label: &str, unite: &str, valeur: f64, entiers: usize, decimales: usize) -> Option<f64> {
+        let (c, d) = (self.couleurs(), self.dp);
+        let entiers = entiers.clamp(1, 9);
+        let decimales = decimales.min(9 - entiers);
+        let n = entiers + decimales;
+        let ecart = (2.0 * d).round();
+        let virgule = if decimales > 0 { self.measure(",", 13.0) + 2.0 * ecart } else { 0.0 };
+        let suite = virgule + self.measure(unite, 16.0) + ecart;
+        // Deux fois plus petites qu'une commande ; moins, si la place manque
+        let place = (b.w - suite) / n as f32 - ecart;
+        let col = (self.commande() * 0.5).min(place).max(8.0 * d).round();
+        let hc = (self.commande() * 0.35).round();
+        let largeur = n as f32 * (col + ecart) + suite;
+        let h = hc * 2.0 + col;
+        // L'intitulé à gauche, coupé à la largeur laissée par les molettes
+        let px = self.px(16.0);
+        let lignes = self.text.wrap(label, px, (b.w - largeur - 2.0 * ecart).max(20.0 * d));
+        let pas = (22.0 * d * self.theme.texte).round();
+        let ht = lignes.len() as f32 * pas;
+        let total = h.max(ht);
+        let (y0, yt) = (b.y + ecart + (total - h) / 2.0, b.y + ecart + (total - ht) / 2.0);
+        for (k, l) in lignes.iter().enumerate() {
+            self.label(b.x, yt + (k as f32 + 0.5) * pas, l, 16.0, c.texte);
+        }
+        let m = 10f64.powi(decimales as i32);
+        // Une valeur absurde se montre comme zéro
+        let mut v = (valeur * m).round().clamp(0.0, 10f64.powi(n as i32) - 1.0) as i64;
+        let mut change = false;
+        let mut x = b.x + b.w - largeur;
+        for i in 0..n {
+            if i == entiers {
+                self.centered(Rect::new(x - ecart, y0 + hc, virgule, col), ",", 13.0, c.texte);
+                x += virgule;
+            }
+            let poids = 10i64.pow((n - 1 - i) as u32);
+            let mut chiffre = v / poids % 10;
+            let (haut, bas) = (Rect::new(x, y0, col, hc), Rect::new(x, y0 + hc + col, col, hc));
+            for (r, k, sens) in [(haut, 0, 1i64), (bas, 1, 9)] {
+                let k = sub_id(id, 2 * i + k);
+                if self.ui.click(k, r, Some(b.id)) {
+                    let neuf = (chiffre + sens) % 10;
+                    v += (neuf - chiffre) * poids;
+                    (chiffre, change) = (neuf, true);
+                }
+                if self.ui.pressed(k) {
+                    self.dl.rrect(r, self.theme.rayon(r.h), c.ligne);
+                }
+                let (w2, h2) = (col * 0.22, if sens == 1 { -hc * 0.18 } else { hc * 0.18 });
+                let pointe = [r.cx(), r.cy() + h2];
+                self.dl.line([r.cx() - w2, r.cy() - h2], pointe, 1.5 * d, c.accent);
+                self.dl.line(pointe, [r.cx() + w2, r.cy() - h2], 1.5 * d, c.accent);
+            }
+            let r = Rect::new(x, y0 + hc, col, col);
+            self.dl.rrect(r, self.theme.rayon(col) * 0.5, c.puce);
+            self.centered(r, &chiffre.to_string(), 13.0, c.texte);
+            x += col + ecart;
+        }
+        self.label(x, y0 + hc + col / 2.0, unite, 16.0, c.pale);
+        b.y += total + 2.0 * ecart;
+        change.then(|| v as f64 / m)
+    }
+
     /// Ligne de liste bord à bord. Renvoie vrai à l'appui.
     pub fn row(&mut self, b: &mut Body, id: Id, label: &str, swatch: Option<Color>, selected: bool) -> bool {
-        let r = Rect::new(b.rect.x, b.y, b.rect.w, (self.theme.ligne * self.dp).round());
+        let r = b.bande((self.theme.ligne * self.dp).round());
         let c = self.couleurs();
         let clicked = self.ui.click(id, r, Some(b.id));
         if self.ui.pressed(id) || selected {

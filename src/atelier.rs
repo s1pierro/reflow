@@ -44,6 +44,9 @@ const LIMITE: Duration = Duration::from_secs(180);
 /// La place à garder libre en plus des outils dépliés.
 const RESERVE: u64 = 200 << 20;
 
+/// Le guide pour écrire un module, posé à côté du contrat.
+const GUIDE: (&str, &str) = ("guide.md", include_str!("../modules/guide.md"));
+
 /// Le contrat, dans chaque langage : ces fichiers suivent la version de Reflow.
 const CONTRATS: [(&str, &str); 3] = [
     ("contrat.h", include_str!("../modules/contrat.h")),
@@ -52,7 +55,9 @@ const CONTRATS: [(&str, &str); 3] = [
 ];
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
-const EXEMPLES: [(&str, &[(&str, &str)]); 5] = [
+const EXEMPLES: [(&str, &[(&str, &str)]); 7] = [
+    ("carnet", &[("module.rs", include_str!("../modules/carnet/module.rs"))]),
+    ("minuteur", &[("module.c", include_str!("../modules/minuteur/module.c"))]),
     (
         "compteur-rust",
         &[
@@ -507,7 +512,7 @@ fn poser_sources(l: &Lieux) -> Result<(), String> {
         dossier(p.parent().unwrap_or(Path::new("/")))?;
         std::fs::write(&p, t).map_err(|e| format!("{} : {e}", p.display()))
     };
-    for (n, t) in CONTRATS {
+    for (n, t) in CONTRATS.into_iter().chain([GUIDE]) {
         ecrire(l.sources().join(n), t)?;
     }
     for (nom, fichiers) in EXEMPLES {

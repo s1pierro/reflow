@@ -19,7 +19,7 @@
 //! un exemplaire abandonné, qu'un de ses fils pourrait encore lire.
 
 use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
-use crate::contrat::{TableFenetre, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, CONTRAT};
+use crate::contrat::{TableApplet, TableFenetre, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT};
 use crate::draw::Rect;
 use crate::fenetres::{bouton_atelier, id_de, Cle, Modele, Titre};
 use crate::graphique::{self, Carnet, Nuanceurs};
@@ -29,7 +29,7 @@ use crate::surfaces::{Nature, Noeud, Parts};
 use crate::tnt;
 use crate::ui::{id, sub_id, Id};
 use crate::versions::Registre;
-use crate::widgets::{Cx, Scrolls};
+use crate::widgets::{Cx, Icon, Scrolls};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -57,6 +57,18 @@ unsafe impl Sync for EnPlace {}
 
 type Pieces = Arc<RwLock<Vec<EnPlace>>>;
 
+/// Un applet de la barre du bas.
+pub struct Applet {
+    pub qui: Cle,
+    pub icone: Icon,
+    pub mot: String,
+}
+
+/// La zone défilante du volet d'un applet.
+fn zone_volet(c: &Cle) -> Id {
+    sub_id(id_de(c), id("volet") as usize)
+}
+
 /// Ce que reçoit un exemplaire : la table du contrat, en premier, puis ce qu'il faut au
 /// noyau pour répondre.
 #[repr(C)]
@@ -77,6 +89,8 @@ struct Service {
     plein: AtomicU32,
     /// Comment elle se montre : cachée, visible, en plein écran (`contrat::Vue`).
     vue: AtomicU32,
+    /// Son applet dans la barre du bas : l'icône et le mot.
+    applet: Mutex<Option<(String, String)>>,
     /// Ce qu'il a confié au processeur graphique.
     carnet: Carnet,
 }
@@ -100,6 +114,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
     match nom.as_str() {
         "reflow.surfaces" => return &raw const SURFACES as *const c_void,
         "reflow.fenetre" => return &raw const FENETRE as *const c_void,
+        "reflow.applet" => return &raw const APPLETS as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
         "reflow.graphique" => return &raw const graphique::TABLE as *const c_void,
         "reflow.tnt" => return &raw const tnt::TABLE as *const c_void,
@@ -132,6 +147,26 @@ extern "C" fn decouper(n: *const TableNoyau, arbre: Texte) -> bool {
     }
     reveiller();
     bon
+}
+
+static APPLETS: TableApplet = TableApplet { contrat: CONTRAT, taille: std::mem::size_of::<TableApplet>() as u32, montrer: montrer_applet, retirer: retirer_applet };
+
+fn poser_applet(n: *const TableNoyau, a: Option<(String, String)>) {
+    let s = unsafe { &*(n as *const Service) };
+    let mut place = verrou(&s.applet);
+    if *place != a {
+        *place = a;
+        reveiller();
+    }
+}
+
+extern "C" fn montrer_applet(n: *const TableNoyau, icone: Texte, mot: Texte) {
+    let (icone, mot) = unsafe { (icone.lire(), mot.lire()) };
+    poser_applet(n, Some((icone, mot.replace('\n', " "))));
+}
+
+extern "C" fn retirer_applet(n: *const TableNoyau) {
+    poser_applet(n, None);
 }
 
 static FENETRE: TableFenetre = TableFenetre { contrat: CONTRAT, taille: std::mem::size_of::<TableFenetre>() as u32, minimum, plein_ecran, non_enregistre, vue };
@@ -185,7 +220,7 @@ impl Vivant {
             panne: dire_panne,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), plein: AtomicU32::new(0), vue: AtomicU32::new(0), carnet: Carnet::new(c.nuanceurs.clone()) }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone()) }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -729,6 +764,40 @@ impl Noyau {
     /// Fermer sa fenêtre perdrait un travail.
     pub fn non_enregistre(&self, c: &Cle) -> bool {
         self.vivant(c).is_some_and(|v| v.service().non_enregistre.load(Relaxed))
+    }
+
+    /// Les applets de la barre du bas, dans l'ordre des modules.
+    pub fn applets(&self) -> Vec<Applet> {
+        let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
+        tous.filter_map(|(m, n, v)| {
+            let (icone, mot) = verrou(&v.service().applet).clone()?;
+            let icone = if icone.is_empty() { Icon::Module(id(&m.nom)) } else { interface::icone(&icone) };
+            Some(Applet { qui: (m.nom.clone(), n), icone, mot })
+        })
+        .collect()
+    }
+
+    /// Remplit le volet d'un applet ; rend la hauteur de son contenu, s'il s'est dessiné.
+    pub fn volet(&mut self, cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect) -> Option<f32> {
+        let (_, e) = self.exemplaire(&c.0, c.1).ok()?;
+        let v = e.vivant?;
+        let (f, base) = (v.table.dessiner?, zone_volet(c));
+        let r = interface::dessiner(cx, scrolls, r, base, APPLET, |s: *const TableSurface| v.pendant("le dessin", APPLET, || f(v.corps, s)));
+        let r = match r {
+            Ok(x) => {
+                self.elements.extend(x.into_iter().map(|x| (c.clone(), x)));
+                scrolls.get(&base).map(|s| s.1)
+            }
+            Err(p) => {
+                dire_panne(v.service as *const TableNoyau, Texte::de(&p));
+                None
+            }
+        };
+        if let Some(p) = v.panne() {
+            self.exemplaire(&c.0, c.1).ok()?.1.abandonner(p);
+            return None;
+        }
+        r
     }
 
     /// Les demandes de plein écran depuis la dernière image : vrai pour le prendre, faux pour le

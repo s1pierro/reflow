@@ -6,8 +6,9 @@
 //! pastille, la coque (`shell`) l'ouvre, le referme et partage l'écran.
 
 use crate::atelier::{Atelier, Lieux};
-use crate::fenetres::{Fenetres, Vue};
+use crate::fenetres::{Cle, Fenetres, Vue};
 use crate::noyau::Noyau;
+use crate::contrat::APPLET;
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
 use crate::gestes::ReglagesGestes;
@@ -28,7 +29,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, plein <module> [numéro], retour, decharger";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, applet <module> [numéro], plein <module> [numéro], retour, decharger";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -36,6 +37,8 @@ pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side:
 const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
 const ESSAI: Id = id("essai-clavier");
+const APPLETS: Id = id("applets");
+const VOLET: Id = id("volet");
 
 /// Une vue 3D : son rectangle à l'écran et sa matrice.
 #[derive(Clone, Copy)]
@@ -85,6 +88,16 @@ pub struct App {
     a_livrer: bool,
     /// Le côté du dernier panneau ouvert : Retour le referme en premier.
     dernier: Side,
+    /// L'applet dont le volet est ouvert, où il est dans la barre, et la hauteur de ce qu'il montre.
+    volet: Option<Cle>,
+    ancre: Rect,
+    hauteur_volet: f32,
+    /// Les applets de la dernière image, pour le pilote.
+    applets: Vec<(Cle, String, Rect)>,
+    /// Ce qu'on peut toucher du menu ou de la question d'un module, s'il y en a d'ouvert ; et si
+    /// Retour vient de le refermer.
+    dessus: Vec<(String, Rect)>,
+    replier: bool,
     /// Retour n'avait plus rien à refermer : passer à l'arrière-plan.
     pub arriere_plan: bool,
     /// Le pilotage garde son armement d'un lancement à l'autre ; il était armé.
@@ -126,6 +139,12 @@ impl App {
             releve: 0.0,
             a_livrer: false,
             dernier: Side::Start,
+            volet: None,
+            ancre: Rect::default(),
+            hauteur_volet: 0.0,
+            applets: Vec::new(),
+            dessus: Vec::new(),
+            replier: false,
             arriere_plan: false,
             pilote_memorise: false,
             pilote_arme: false,
@@ -186,11 +205,19 @@ impl App {
     /// Le geste Retour : referme ce qui est ouvert par-dessus, du plus proche au plus lointain,
     /// puis sort du plein écran. Sans rien à refermer, Reflow passe à l'arrière-plan.
     pub fn retour(&mut self) {
+        if !self.dessus.is_empty() {
+            self.dessus.clear();
+            self.replier = true;
+            return;
+        }
         if self.fenetres.refermer() {
             return;
         }
         if self.clavier.ouvert() {
             self.clavier.fermer();
+            return;
+        }
+        if self.volet.take().is_some() {
             return;
         }
         if self.fenetres.quitter_plein() {
@@ -209,10 +236,39 @@ impl App {
     fn frappes(&mut self, cx: &mut Cx, zone: Rect, dt: f32) {
         for f in self.clavier.saisir(cx, zone, dt) {
             // Entrée referme le clavier
-            if self.clavier.cible == Some(ESSAI) && self.essai.appliquer(f) {
+            if self.clavier.cible != Some(ESSAI) {
+                cx.ui.saisie.frappes.push(f);
+            } else if self.essai.appliquer(f) {
                 self.clavier.fermer();
             }
         }
+    }
+
+    /// Dit aux champs des modules lequel a le clavier.
+    fn preter_clavier(&self, cx: &mut Cx) {
+        let (s, cible) = (&mut cx.ui.saisie, self.clavier.cible.filter(|c| *c != ESSAI));
+        if s.cible != cible {
+            s.frappes.clear();
+            s.cible = cible;
+        }
+        (s.vu, s.fini) = (false, false);
+    }
+
+    /// Après le dessin : ouvre le clavier pour le champ qu'on vient de toucher, le ferme si Entrée
+    /// l'a rendu ou si son champ n'est plus là. Un menu ou une question le ferme aussi : flottant,
+    /// il les cacherait.
+    fn suivre_clavier(&mut self, cx: &mut Cx) {
+        let s = &mut cx.ui.saisie;
+        if let Some(k) = s.demande.take() {
+            self.clavier.ouvrir(k);
+        } else if s.cible.is_some() && s.cible == self.clavier.cible && (s.fini || !s.vu) {
+            self.clavier.fermer();
+        } else if self.clavier.ouvert() && (!self.dessus.is_empty() || self.fenetres.menu_ouvert()) {
+            self.clavier.fermer();
+        } else {
+            return;
+        }
+        crate::android::reveiller();
     }
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
@@ -229,6 +285,8 @@ impl App {
         // vont au champ qui a le focus
         let (screen, zone_clavier) = self.clavier.reserver(cx, screen);
         let flottant = self.clavier.reglages.flottant;
+        self.preter_clavier(cx);
+        self.fenetres.couverte = self.volet.is_some() || !self.dessus.is_empty();
         if !flottant {
             self.frappes(cx, zone_clavier, dt);
         }
@@ -241,7 +299,13 @@ impl App {
                 self.panneau(cx, &l, side);
             }
             self.poignees(cx, &l, screen);
+            self.montrer_volet(cx, screen);
+        } else {
+            self.volet = None;
+            self.applets.clear();
         }
+        self.dessus = crate::dessus::montrer(cx, &mut self.scrolls, screen, std::mem::take(&mut self.replier));
+        self.suivre_clavier(cx);
         // Flottant, le clavier déclare ses touches en dernier : elles passent devant tout
         if flottant {
             self.frappes(cx, zone_clavier, dt);
@@ -289,6 +353,13 @@ impl App {
                 self.basculer(p);
             }
         }
+        // Puis l'Accueil : le seul chemin vers les modules quand le bureau est vide
+        let n = PANNEAUX.len();
+        if cx.pastille_plate(sub_id(PASTILLES, n), Rect::new(r.x + n as f32 * r.h, r.y, r.h, r.h), Icon::Maison, false) {
+            self.fenetres.accueil();
+            self.volet = None;
+            crate::android::reveiller();
+        }
         // À droite : la batterie, puis l'heure tout au bord
         let mut x = r.right() - cx.pad();
         if let Some((h, m)) = self.heure {
@@ -306,9 +377,67 @@ impl App {
             cx.icon(Rect::new(x, r.cy() - ic / 2.0, ic, ic), Icon::Batterie { niveau, charge }, col.texte);
             x -= cx.pad();
         }
+        let debut = r.x + (n + 1) as f32 * r.h + cx.pad();
+        // Les applets des modules, dans la moitié droite de ce qui reste
+        let limite = debut + (x - debut) / 2.0;
+        self.applets.clear();
+        for (i, a) in self.noyau.applets().into_iter().enumerate() {
+            let (ic, pad) = ((r.h * 0.45).round(), (cx.pad() * 0.5).round());
+            let mot = cx.measure(&a.mot, 14.0).min(160.0 * d * cx.theme.texte);
+            let w = ic + 2.0 * pad + if a.mot.is_empty() { 0.0 } else { mot + pad };
+            if x - w < limite {
+                break;
+            }
+            x -= w;
+            let (case, k) = (Rect::new(x, r.y, w, r.h), sub_id(APPLETS, i));
+            let ouvert = self.volet.as_ref() == Some(&a.qui);
+            if cx.ui.click(k, case, None) {
+                (self.volet, self.hauteur_volet) = (if ouvert { None } else { Some(a.qui.clone()) }, 0.0);
+                self.clavier.fermer();
+            }
+            if ouvert || cx.ui.pressed(k) {
+                cx.dl.rrect(case.inset(3.0 * d), cx.theme.rayon(r.h) * 0.5, col.puce);
+            }
+            if ouvert {
+                self.ancre = case;
+            }
+            cx.icon(Rect::new(x + pad, r.cy() - ic / 2.0, ic, ic), a.icone, col.accent);
+            cx.clip(Some(Rect::new(x, r.y, w - pad, r.h)));
+            cx.text_at(x + 2.0 * pad + ic, r.cy(), &a.mot, 14.0, col.texte);
+            cx.clip(None);
+            self.applets.push((a.qui, a.mot, case));
+        }
         // Entre les deux, en Free flow, la barre des tâches
-        let debut = r.x + PANNEAUX.len() as f32 * r.h + cx.pad();
         self.fenetres.taches(cx, Rect::new(debut, r.y, (x - debut).max(0.0), r.h));
+    }
+
+    /// Le volet de l'applet ouvert, au-dessus de la barre : aussi haut que ce qu'il montre, dans
+    /// la limite de `r`.
+    fn montrer_volet(&mut self, cx: &mut Cx, r: Rect) {
+        let Some(c) = self.volet.clone() else { return };
+        // L'applet a été retiré, ou son module s'est arrêté ; toucher à côté referme aussi
+        if !self.applets.iter().any(|a| a.0 == c) || cx.ui.click(sub_id(VOLET, 0), r, None) {
+            self.volet = None;
+            crate::android::reveiller();
+            return;
+        }
+        let (d, col) = (cx.dp, cx.couleurs());
+        let marge = 6.0 * d;
+        let w = (320.0 * d * cx.theme.texte).min(r.w - 2.0 * marge);
+        let h = self.hauteur_volet.max(64.0 * d).min(r.h * 0.7);
+        let x = (self.ancre.right() - w).min(r.right() - w - marge).max(r.x + marge);
+        let m = Rect::new(x.round(), (r.bottom() - h - marge).round(), w, h.round());
+        cx.ui.region_add(sub_id(VOLET, 1), m, crate::ui::Sense::Sink);
+        cx.dl.shadow(Rect::new(m.x, m.y + 2.0 * d, m.w, m.h), 10.0 * d, 10.0 * d, col.ombre);
+        cx.dl.rrect(Rect::new(m.x - d, m.y - d, m.w + 2.0 * d, m.h + 2.0 * d), 11.0 * d, col.ligne);
+        cx.dl.rrect(m, 10.0 * d, col.surface);
+        if let Some(h) = self.noyau.volet(cx, &mut self.scrolls, &c, m) {
+            // La hauteur juste, dès l'image suivante
+            if (h - self.hauteur_volet).abs() > 0.5 {
+                self.hauteur_volet = h;
+                crate::android::reveiller();
+            }
+        }
     }
 
     /// Le panneau d'un côté : cadre, en-tête avec ✕, puis son contenu.
@@ -693,12 +822,31 @@ impl App {
                 for p in self.fenetres.placees() {
                     let c = p.cadre;
                     r += &format!("fenetre {} {:?} : {:.0} {:.0} {:.0} {:.0}, titre {:.0} {:.0}\n", p.id, p.vue, c.x, c.y, c.w, c.h, p.barre.x + 20.0, p.barre.cy());
-                    for (_, e) in self.noyau.elements().iter().filter(|(k, _)| matches!(&p.vue, Vue::Module(c) if c == k)) {
+                    for (_, e) in self.noyau.elements().iter().filter(|(k, e)| e.surface != APPLET && matches!(&p.vue, Vue::Module(c) if c == k)) {
                         r += &format!("  {} {:.0} {:.0} {} « {} »\n", e.surface, e.rect.cx(), e.rect.cy(), e.sorte, e.libelle);
                     }
                 }
+                for (c, mot, q) in &self.applets {
+                    r += &format!("applet {} {} : {:.0} {:.0} « {mot} »\n", c.0, c.1, q.cx(), q.cy());
+                }
+                for (_, e) in self.noyau.elements().iter().filter(|(k, e)| e.surface == APPLET && Some(k) == self.volet.as_ref()) {
+                    r += &format!("  volet {:.0} {:.0} {} « {} »\n", e.rect.cx(), e.rect.cy(), e.sorte, e.libelle);
+                }
+                for (nom, q) in &self.dessus {
+                    r += &format!("  dessus {:.0} {:.0} « {nom} »\n", q.cx(), q.cy());
+                }
                 Ok(r)
             }
+            "applet" => (|| {
+                let nom = m.get(1).ok_or("applet <module> [numéro]")?;
+                let n = m.get(2).map_or(Ok(1), |v| v.parse().map_err(|_| format!("« {v} » : un nombre entier")))?;
+                let c = (nom.clone(), n);
+                if !self.applets.iter().any(|a| a.0 == c) {
+                    return Err(format!("{nom} {n} n'a pas d'applet dans la barre"));
+                }
+                (self.volet, self.hauteur_volet) = (if self.volet.as_ref() == Some(&c) { None } else { Some(c) }, 0.0);
+                Ok(if self.volet.is_some() { "volet ouvert" } else { "volet fermé" }.to_string())
+            })(),
             "ouvrir" | "relancer" | "fermer" => (|| {
                 let nom = m.get(1).ok_or(format!("{} <module>", m[0]))?;
                 let entier = |i: usize| m.get(i).map_or(Ok(1), |v| v.parse::<u32>().map_err(|_| format!("« {v} » : un nombre entier")));

@@ -1,7 +1,8 @@
 # Le contrat entre le noyau et les modules
 
 Document de travail. Rien n'est codé tant qu'un point n'est pas accepté. Ce qui est écrit se
-lit dans `modules/contrat.h` et `modules/contrat.rs` : contrat 5, depuis la 0.7.
+lit dans `modules/contrat.h` et `modules/contrat.rs` : contrat 5, depuis la 0.7. Pour écrire un
+module, commencer par `modules/guide.md`.
 
 | Point | Sujet | État |
 |---|---|---|
@@ -310,12 +311,26 @@ réveil demandé par le module. Sinon, rien ne se calcule.
 
 ### Les éléments
 
-- **Déjà dessinés dans Reflow** : titre de section, paragraphe, bouton, bouton à icône,
-  interrupteur, curseur, ligne de liste, onglets.
+- **Depuis la 0.5** : titre de section, paragraphe, bouton, bouton à icône, interrupteur,
+  curseur, ligne de liste, onglets.
 - **D'après Forg** : potentiomètre rond (ci-dessous).
-- **À écrire, d'après Flow** : rubrique repliable, molettes pour une valeur précise.
-- **À écrire** : rangée, champ de texte (Reflow a déjà son clavier), menu, message de
-  confirmation.
+- **D'après Flow** : rubrique repliable, molettes pour une valeur précise.
+- **Depuis la 1.0** : rangée, champ de texte, menu, question à confirmer.
+
+### Ce qui s'ajoute à la 1.0
+
+- **Rangée** : le module donne la part de chaque élément ; le suivant de la dernière revient à
+  la ligne. Un libellé trop long est coupé, il ne passe pas chez le voisin.
+- **Champ de texte** : une seule ligne. Le module garde son texte ; le curseur et le clavier
+  sont au noyau. Vide, il montre son libellé. Entrée ferme le clavier et le dit au module. Si
+  le clavier le cache, la surface défile jusqu'à lui ; un calque, qui ne défile pas, non.
+- **Menu** : une ligne qui montre le choix en cours et déplie la liste par-dessus tout. Le même
+  élément sert aux actions, où rien ne reste choisi.
+- **Molettes** : une valeur positive, neuf chiffres au plus. Chaque chiffre tourne de 9 à 0 sans
+  toucher aux autres.
+- **Rubrique** : c'est le module qui retient si elle est dépliée, donc son état peut le garder.
+- **Question** : elle se montre tant que le module la demande. Toucher à côté, ou Retour, c'est
+  non. Une seule liste ou question se montre à la fois, et l'ouvrir ferme le clavier.
 
 ### Se faire reconnaître
 
@@ -531,7 +546,8 @@ Le plein écran n'est pas retenu : Reflow démarre toujours dans la disposition 
 Par le geste Retour d'Android, que le noyau garde pour lui : un module ne le reçoit pas et ne
 peut pas l'empêcher.
 
-Hors du plein écran, Retour ferme ce qui est ouvert par-dessus : question, menu, clavier, panneau.
+Hors du plein écran, Retour ferme ce qui est ouvert par-dessus : question, menu, clavier, volet
+d'un applet, panneau.
 S'il n'y a rien à fermer, Reflow passe à l'arrière-plan, comme avec le bouton Accueil, sans
 s'arrêter.
 
@@ -540,6 +556,12 @@ s'arrêter.
 Un module, même sans fenêtre, peut montrer une icône et un mot dans la barre du bas (lecture
 en cours, avancement d'une copie). La toucher ouvre un petit volet, qui est une surface
 d'interface.
+
+La pièce du système `reflow.applet` a deux fonctions, permises depuis n'importe quel fil :
+`montrer`, avec une icône et un mot, et `retirer`. Le volet est une surface nommée `applet`,
+donnée à `dessiner` comme les autres ; Reflow lui donne la hauteur de son contenu. Un exemplaire
+a un applet au plus. Fermer sa fenêtre l'arrête, et retire l'applet ; la réduire, non. En plein
+écran, la barre et ses applets sont cachés.
 
 ## 7. Les pannes
 
@@ -620,5 +642,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 0.8 | 7 | coupable noté, surveillant, fenêtre de panne, version précédente | des pannes provoquées exprès, avec le module « Pannes » |
 | 0.9 | 6 | modules relancés au lancement, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |
 | 1.0 | reste du 3 et du 6 | champ de texte, menus, molettes, rubriques, rangées ; applets ; guide pour écrire un module | écrire un module sans aide |
+| 1.1 | suite du 6 | le bureau peut rester vide ; l'Accueil s'ouvre depuis la barre du bas | fermer toutes ses fenêtres |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

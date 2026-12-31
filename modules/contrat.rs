@@ -1,7 +1,8 @@
 //! Le contrat entre le noyau de Reflow et un module, en Rust (docs/contrat.md).
 //!
-//! Reflow réécrit ce fichier ; vos sources, jamais. Jusqu'à la version 1.0 de Reflow, le
-//! contrat peut encore changer : les modules sont alors recompilés d'eux-mêmes.
+//! Reflow réécrit ce fichier ; vos sources, jamais. Depuis la version 1.0 de Reflow, le
+//! contrat ne fait que grandir : ce qui marche continue de marcher. Pour commencer :
+//! guide.md, à côté de ce fichier.
 //!
 //! Un module réalise `Module`, puis écrit `module!(SonType);`. Une pièce écrit ses
 //! fonctions, puis `piece!(SaTable { fonction(argument: Type) -> Type });`. Les deux macros
@@ -112,6 +113,18 @@ pub struct TableFenetre {
     pub vue: extern "C" fn(*const TableNoyau) -> u32,
 }
 
+/// La pièce du système `reflow.applet`.
+#[repr(C)]
+pub struct TableApplet {
+    pub contrat: u32,
+    pub taille: u32,
+    pub montrer: extern "C" fn(*const TableNoyau, Texte, Texte),
+    pub retirer: extern "C" fn(*const TableNoyau),
+}
+
+/// La surface d'interface du volet d'un applet. Ce nom lui est réservé.
+pub const APPLET: &str = "applet";
+
 /// Comment se montre la fenêtre d'un exemplaire.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Vue {
@@ -137,6 +150,22 @@ pub struct TableInterface {
     pub onglets: extern "C" fn(*const TableSurface, *const Texte, usize, *mut usize) -> bool,
     pub potentiometre: extern "C" fn(*const TableSurface, Texte, *mut f64, f64, u32, f64, f64) -> bool,
     pub placer: extern "C" fn(*const TableSurface, f32, f32, f32),
+    pub rangee: extern "C" fn(*const TableSurface, *const f32, usize),
+    pub champ: extern "C" fn(*const TableSurface, Texte, Texte, Option<Ecrire>, *mut c_void) -> u32,
+    pub menu: extern "C" fn(*const TableSurface, Texte, *const Texte, usize, *mut usize) -> bool,
+    pub molettes: extern "C" fn(*const TableSurface, Texte, Texte, *mut f64, u32, u32) -> bool,
+    pub rubrique: extern "C" fn(*const TableSurface, Texte, *mut bool) -> bool,
+    pub confirmer: extern "C" fn(*const TableSurface, Texte, Texte, *mut bool) -> bool,
+}
+
+/// Ce que rend un champ de texte.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Champ {
+    Rien,
+    /// Le texte vient de changer.
+    Change,
+    /// La touche Entrée : le clavier se ferme.
+    Valide,
 }
 
 /// Ce qu'est un geste.
@@ -336,6 +365,24 @@ impl Noyau {
             0 => Vue::Cachee,
             2 => Vue::PleinEcran,
             _ => Vue::Visible,
+        }
+    }
+    fn table_applet(&self) -> Option<&TableApplet> {
+        unsafe { ((self.table().piece)(self.0, Texte::de("reflow.applet")) as *const TableApplet).as_ref() }
+    }
+    /// Montre une icône et un mot dans la barre du bas, ou les change ; même sans fenêtre, et
+    /// depuis n'importe quel fil. Les toucher ouvre un volet : la surface `APPLET`, que
+    /// `dessiner` remplit comme les autres. Les icônes sont celles de `Interface::bouton_icone` ;
+    /// sans nom d'icône, c'est celle du module.
+    pub fn applet(&self, icone: &str, mot: &str) {
+        if let Some(a) = self.table_applet() {
+            (a.montrer)(self.0, Texte::de(icone), Texte::de(mot))
+        }
+    }
+    /// Retire l'applet de la barre du bas.
+    pub fn sans_applet(&self) {
+        if let Some(a) = self.table_applet() {
+            (a.retirer)(self.0)
         }
     }
     /// De quoi confier maillages, images et nuanceurs au processeur graphique.
@@ -574,7 +621,7 @@ impl Interface<'_> {
         (self.table().bouton)(self.s, Texte::de(libelle))
     }
     /// Les icônes : `liste`, `reglages`, `aide`, `fermer`, `menu`, `plus`, `dossier`,
-    /// `fichier`, `haut`, `modules`.
+    /// `fichier`, `haut`, `modules`, `horloge`, `lecture`, `pause`.
     pub fn bouton_icone(&self, icone: &str, libelle: &str) -> bool {
         (self.table().bouton_icone)(self.s, Texte::de(icone), Texte::de(libelle))
     }
@@ -605,6 +652,50 @@ impl Interface<'_> {
     /// l'endroit des suivants, en dp, et leur largeur.
     pub fn placer(&self, x: f32, y: f32, largeur: f32) {
         (self.table().placer)(self.s, x, y, largeur)
+    }
+    /// Met les éléments suivants côte à côte, un par part : `&[3.0, 1.0]`, deux éléments dont le
+    /// premier est trois fois plus large.
+    pub fn rangee(&self, parts: &[f32]) {
+        (self.table().rangee)(self.s, parts.as_ptr(), parts.len())
+    }
+    /// Un champ de texte d'une ligne. Le toucher ouvre le clavier ; vide, il montre son libellé.
+    pub fn champ(&self, libelle: &str, texte: &mut String) -> Champ {
+        extern "C" fn recevoir(sortie: *mut c_void, t: Texte) {
+            // Le noyau a fini de lire l'ancien texte
+            unsafe { *(sortie as *mut String) = t.lire() }
+        }
+        let avant = Texte::de(texte);
+        match (self.table().champ)(self.s, Texte::de(libelle), avant, Some(recevoir), texte as *mut String as *mut c_void) {
+            0 => Champ::Rien,
+            1 => Champ::Change,
+            _ => Champ::Valide,
+        }
+    }
+    /// Un choix dans une liste qui se déplie ; la ligne montre celui en cours.
+    pub fn menu(&self, libelle: &str, noms: &[&str], choisi: &mut usize) -> bool {
+        let t: Vec<Texte> = noms.iter().map(|n| Texte::de(n)).collect();
+        (self.table().menu)(self.s, Texte::de(libelle), t.as_ptr(), t.len(), choisi)
+    }
+    /// Le même, pour des actions : rien n'y reste choisi. Rend celle qu'on vient de toucher.
+    pub fn menu_actions(&self, libelle: &str, noms: &[&str]) -> Option<usize> {
+        let mut i = usize::MAX;
+        self.menu(libelle, noms, &mut i).then_some(i)
+    }
+    /// Une valeur positive réglée chiffre par chiffre, comme un cadenas à code. Chaque chiffre
+    /// tourne de 9 à 0 sans toucher aux autres. Neuf chiffres au plus.
+    pub fn molettes(&self, libelle: &str, unite: &str, valeur: &mut f64, entiers: u32, decimales: u32) -> bool {
+        (self.table().molettes)(self.s, Texte::de(libelle), Texte::de(unite), valeur, entiers, decimales)
+    }
+    /// Un titre qui se déplie. Rend `true` tant qu'il est déplié, pas seulement à la touche :
+    /// `if ui.rubrique("Avancé", &mut self.avance) { … }`.
+    pub fn rubrique(&self, titre: &str, ouverte: &mut bool) -> bool {
+        (self.table().rubrique)(self.s, Texte::de(titre), ouverte)
+    }
+    /// Pose une question par-dessus tout tant que `demandee` est vrai, avec « Annuler » et
+    /// `oui`. Une réponse remet `demandee` à faux ; rend `true` si c'est oui. À appeler à chaque
+    /// image, hors d'une rubrique repliée.
+    pub fn confirmer(&self, question: &str, oui: &str, demandee: &mut bool) -> bool {
+        (self.table().confirmer)(self.s, Texte::de(question), Texte::de(oui), demandee)
     }
 }
 

@@ -6,6 +6,7 @@
 //! travail, où il devient un geste : un doigt tourne, deux doigts zooment et déplacent.
 //! Une zone à gestes (`zone`) les reçoit élaborés : tap, saisie, pincement (voir `gestes`).
 
+use crate::clavier::Frappe;
 use crate::contrat::Geste;
 use crate::draw::Rect;
 use crate::gestes::{Apercu, Mode, Moteur, ReglagesGestes, SEUIL};
@@ -103,6 +104,25 @@ impl Default for Gesture {
 
 const DOUBLE_TAP_S: f64 = 0.35;
 
+/// Le clavier, prêté au champ de texte d'un module. L'application dit qui l'a et ce qui s'est
+/// tapé ; le champ le demande, le suit ou le rend.
+#[derive(Default)]
+pub struct Saisie {
+    /// Le champ qui a le clavier.
+    pub cible: Option<Id>,
+    pub frappes: Vec<Frappe>,
+    /// Où en est son curseur, en caractères.
+    pub curseur: usize,
+    /// La hauteur de sa zone la dernière fois qu'on l'y a amené.
+    pub hauteur: f32,
+    /// Un champ vient d'être touché.
+    pub demande: Option<Id>,
+    /// Il a été dessiné à cette image : sinon, il n'existe plus.
+    pub vu: bool,
+    /// Entrée : il rend le clavier.
+    pub fini: bool,
+}
+
 pub struct Ui {
     pub dp: f32,
     regions: Vec<Region>,
@@ -119,6 +139,9 @@ pub struct Ui {
     gesture: Gesture,
     /// Un événement vient d'être traité : voir `a_redessiner`.
     agite: bool,
+    /// Le clavier des champs de module, et ce que leurs éléments ouvrent par-dessus tout.
+    pub saisie: Saisie,
+    pub dessus: crate::dessus::Etat,
     /// Le cadre de la fenêtre qui se dessine, en Free flow : rien n'en sort (`Cx::clip`).
     pub socle: Option<Rect>,
     /// Où des doigts se sont posés depuis la dernière image.
@@ -148,6 +171,8 @@ impl Ui {
             scrolls: HashMap::new(),
             gesture: Gesture::default(),
             agite: false,
+            saisie: Saisie::default(),
+            dessus: Default::default(),
             socle: None,
             appuis: Vec::new(),
             reglages_gestes: ReglagesGestes::default(),
@@ -408,6 +433,11 @@ impl Ui {
 
     pub fn take_scroll(&mut self, id: Id) -> f32 {
         self.scrolls.remove(&id).unwrap_or(0.0)
+    }
+
+    /// Fait défiler la zone `id` à la prochaine image ; `dy` positif remonte vers le début.
+    pub fn defiler(&mut self, id: Id, dy: f32) {
+        *self.scrolls.entry(id).or_insert(0.0) += dy;
     }
 
     pub fn take_gesture(&mut self) -> Gesture {

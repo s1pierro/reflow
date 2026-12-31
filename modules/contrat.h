@@ -1,7 +1,8 @@
 /* Le contrat entre le noyau de Reflow et un module, en C et en C++ (docs/contrat.md).
  *
- * Reflow réécrit ce fichier ; vos sources, jamais. Jusqu'à la version 1.0 de Reflow, le
- * contrat peut encore changer : les modules sont alors recompilés d'eux-mêmes. */
+ * Reflow réécrit ce fichier ; vos sources, jamais. Depuis la version 1.0 de Reflow, le
+ * contrat ne fait que grandir : ce qui marche continue de marcher. Pour commencer :
+ * guide.md, à côté de ce fichier. */
 #ifndef REFLOW_CONTRAT_H
 #define REFLOW_CONTRAT_H
 #include <math.h>
@@ -34,8 +35,8 @@ struct ReflowNoyau {
     void (*reveiller)(void);
     /* La table de fonctions de la pièce en place, ou NULL. À redemander à chaque fois :
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
-     * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_interface`,
-     * `reflow_tnt` et `reflow_graphique`. */
+     * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_applet`,
+     * `reflow_interface`, `reflow_tnt` et `reflow_graphique`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -104,6 +105,21 @@ typedef struct {
     uint32_t (*vue)(const ReflowNoyau *noyau);
 } ReflowFenetre;
 
+/* `reflow.applet` : une icône et un mot dans la barre du bas, même sans fenêtre, et depuis
+ * n'importe quel fil. Les toucher ouvre un volet : la surface REFLOW_APPLET, que `dessiner`
+ * remplit comme les autres. */
+#define REFLOW_APPLET "applet"
+typedef struct {
+    uint32_t contrat, taille;
+    /* Montre l'applet, ou le change. Les icônes sont celles de `bouton_icone` ; sans nom
+     * d'icône, c'est celle du module. */
+    void (*montrer)(const ReflowNoyau *noyau, ReflowTexte icone, ReflowTexte mot);
+    void (*retirer)(const ReflowNoyau *noyau);
+} ReflowApplet;
+
+/* Ce que rend un champ de texte : rien, le texte vient de changer, la touche Entrée */
+enum { REFLOW_RIEN = 0, REFLOW_CHANGE, REFLOW_VALIDE };
+
 /* `reflow.interface` : les éléments s'empilent de haut en bas, la surface défile s'ils
  * dépassent. Chacun répond sur place : true s'il vient d'être touché, ou si sa valeur vient
  * de changer. Il se reconnaît à son libellé, d'une image à l'autre. */
@@ -112,7 +128,8 @@ typedef struct {
     void (*section)(const ReflowSurface *s, ReflowTexte titre);
     void (*paragraphe)(const ReflowSurface *s, ReflowTexte texte);
     bool (*bouton)(const ReflowSurface *s, ReflowTexte libelle);
-    /* Les icônes : liste, reglages, aide, fermer, menu, plus, dossier, fichier, haut, modules */
+    /* Les icônes : liste, reglages, aide, fermer, menu, plus, dossier, fichier, haut, modules,
+     * horloge, lecture, pause */
     bool (*bouton_icone)(const ReflowSurface *s, ReflowTexte icone, ReflowTexte libelle);
     bool (*interrupteur)(const ReflowSurface *s, ReflowTexte libelle, bool *valeur);
     bool (*curseur)(const ReflowSurface *s, ReflowTexte libelle, double *valeur, double min, double max);
@@ -127,6 +144,23 @@ typedef struct {
     /* Dans une surface graphique seulement, où les éléments se posent par-dessus l'image :
      * l'endroit des suivants, en dp, et leur largeur. */
     void (*placer)(const ReflowSurface *s, float x, float y, float largeur);
+    /* Met les `nombre` éléments suivants côte à côte. `parts` : la largeur de chacun par rapport
+     * aux autres ; NULL, toutes égales. */
+    void (*rangee)(const ReflowSurface *s, const float *parts, size_t nombre);
+    /* Un champ de texte d'une ligne ; voir `reflow_champ`, plus simple */
+    uint32_t (*champ)(const ReflowSurface *s, ReflowTexte libelle, ReflowTexte texte, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Un choix dans une liste qui se déplie. Pour des actions, où rien ne reste choisi, mettre
+     * SIZE_MAX dans `choisi` à chaque appel ; true, il dit laquelle vient d'être touchée. */
+    bool (*menu)(const ReflowSurface *s, ReflowTexte libelle, const ReflowTexte *noms, size_t nombre, size_t *choisi);
+    /* Une valeur positive réglée chiffre par chiffre, comme un cadenas à code : `entiers`
+     * chiffres, puis `decimales` après la virgule, neuf en tout au plus */
+    bool (*molettes)(const ReflowSurface *s, ReflowTexte libelle, ReflowTexte unite, double *valeur, uint32_t entiers, uint32_t decimales);
+    /* Un titre qui se déplie. Rend true tant qu'il est déplié, pas seulement à la touche */
+    bool (*rubrique)(const ReflowSurface *s, ReflowTexte titre, bool *ouverte);
+    /* Pose une question par-dessus tout tant que `demandee` est vrai, avec « Annuler » et `oui`.
+     * Une réponse remet `demandee` à faux ; rend true si c'est oui. À appeler à chaque image,
+     * hors d'une rubrique repliée. */
+    bool (*confirmer)(const ReflowSurface *s, ReflowTexte question, ReflowTexte oui, bool *demandee);
 } ReflowInterface;
 
 /* `nature` d'un geste. Tap, appui et appui long : au lever, selon la durée du contact.
@@ -261,6 +295,10 @@ static inline const ReflowFenetre *reflow_fenetre(const ReflowNoyau *noyau) {
     return (const ReflowFenetre *)noyau->piece(noyau, reflow_texte("reflow.fenetre"));
 }
 
+static inline const ReflowApplet *reflow_applet(const ReflowNoyau *noyau) {
+    return (const ReflowApplet *)noyau->piece(noyau, reflow_texte("reflow.applet"));
+}
+
 static inline const ReflowInterface *reflow_interface(const ReflowNoyau *noyau) {
     return (const ReflowInterface *)noyau->piece(noyau, reflow_texte("reflow.interface"));
 }
@@ -271,6 +309,33 @@ static inline const ReflowTnt *reflow_tnt(const ReflowNoyau *noyau) {
 
 static inline const ReflowGraphique *reflow_graphique(const ReflowNoyau *noyau) {
     return (const ReflowGraphique *)noyau->piece(noyau, reflow_texte("reflow.graphique"));
+}
+
+/* Copie un texte dans `tampon`, avec un zéro final ; trop long, il est coupé entre deux
+ * caractères */
+static inline void reflow_copier(ReflowTexte t, char *tampon, size_t capacite) {
+    if (!capacite) return;
+    size_t n = t.taille < capacite ? t.taille : capacite - 1;
+    while (n && n < t.taille && ((unsigned char)t.debut[n] & 0xC0) == 0x80) n--;
+    if (n) memcpy(tampon, t.debut, n);
+    tampon[n] = 0;
+}
+
+typedef struct {
+    char *debut;
+    size_t capacite;
+} ReflowTampon;
+
+static inline void reflow_recevoir(void *sortie, ReflowTexte t) {
+    const ReflowTampon *b = (const ReflowTampon *)sortie;
+    reflow_copier(t, b->debut, b->capacite);
+}
+
+/* Un champ de texte d'une ligne, gardé dans `tampon` : char nom[80]. Le toucher ouvre le
+ * clavier ; vide, il montre son libellé. Rend REFLOW_RIEN, REFLOW_CHANGE ou REFLOW_VALIDE. */
+static inline uint32_t reflow_champ(const ReflowInterface *ui, const ReflowSurface *s, ReflowTexte libelle, char *tampon, size_t capacite) {
+    ReflowTampon b = { tampon, capacite };
+    return ui->champ(s, libelle, reflow_texte(tampon), reflow_recevoir, &b);
 }
 
 /* Les places et les caméras : seize nombres, colonne par colonne. On part de l'origine, puis
@@ -347,8 +412,8 @@ static inline bool reflow_est(const ReflowSurface *s, const char *nom) {
     return s->nom.taille == strlen(nom) && memcmp(s->nom.debut, nom, s->nom.taille) == 0;
 }
 
-/* La valeur entière de la ligne `cle = valeur` d'un état, ou `defaut` */
-static inline long long reflow_lire_entier(ReflowTexte etat, const char *cle, long long defaut) {
+/* La valeur de la ligne `cle = valeur` d'un état ; `debut` est NULL si la clé manque */
+static inline ReflowTexte reflow_lire(ReflowTexte etat, const char *cle) {
     const char *p = etat.debut, *fin = etat.debut + etat.taille;
     size_t n = strlen(cle);
     while (p < fin) {
@@ -358,19 +423,26 @@ static inline long long reflow_lire_entier(ReflowTexte etat, const char *cle, lo
             const char *q = p + n;
             while (q < bout && *q == ' ') q++;
             if (q < bout && *q == '=') {
-                char nombre[32];
-                size_t k = (size_t)(bout - q - 1);
-                if (k >= sizeof nombre) k = sizeof nombre - 1;
-                memcpy(nombre, q + 1, k);
-                nombre[k] = 0;
-                char *apres;
-                long long v = strtoll(nombre, &apres, 10);
-                return apres == nombre ? defaut : v;
+                q++;
+                while (q < bout && *q == ' ') q++;
+                ReflowTexte v = { q, (size_t)(bout - q) };
+                return v;
             }
         }
         p = bout + 1;
     }
-    return defaut;
+    ReflowTexte rien = { NULL, 0 };
+    return rien;
+}
+
+/* La même, en nombre entier, ou `defaut` */
+static inline long long reflow_lire_entier(ReflowTexte etat, const char *cle, long long defaut) {
+    char nombre[32], *apres;
+    const ReflowTexte v = reflow_lire(etat, cle);
+    if (!v.debut) return defaut;
+    reflow_copier(v, nombre, sizeof nombre);
+    const long long n = strtoll(nombre, &apres, 10);
+    return apres == nombre ? defaut : n;
 }
 
 #ifdef __cplusplus

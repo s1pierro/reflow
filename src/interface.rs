@@ -5,12 +5,15 @@
 //! répond aussitôt. Une surface gardée au-delà, ou prêtée à un autre fil, est ignorée :
 //! seule celle en train d'être dessinée, dans ce fil, donne accès à l'écran (`ACTIVE`).
 
-use crate::contrat::{TableInterface, TableSurface, Texte, CONTRAT};
+use crate::clavier;
+use crate::contrat::{Ecrire, TableInterface, TableSurface, Texte, CONTRAT};
+use crate::dessus::{self, Dessus};
 use crate::draw::Rect;
 use crate::potentiometre::{self, Echelle};
 use crate::ui::{id, sub_id, Id};
 use crate::widgets::{Body, Cx, Icon, Scrolls};
 use std::cell::Cell;
+use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Un élément touchable à l'écran, pour le pilote et les tests.
@@ -32,24 +35,47 @@ struct Dessin<'a, 'b> {
     /// Les éléments déjà vus : deux libellés égaux se distinguent par leur rang.
     vus: Vec<Id>,
     elements: Vec<Element>,
+    rangee: Option<Rangee>,
     panne: Option<String>,
 }
+
+/// Des éléments côte à côte : la colonne d'avant, et ce qui est déjà posé.
+struct Rangee {
+    x: f32,
+    w: f32,
+    bord: f32,
+    y: f32,
+    bas: f32,
+    parts: Vec<f32>,
+    posees: usize,
+}
+
+/// L'écart entre deux éléments d'une rangée, en dp.
+const ECART: f32 = 12.0;
 
 type Active = (*const TableSurface, *mut Dessin<'static, 'static>);
 thread_local!(static ACTIVE: Cell<Active> = const { Cell::new((std::ptr::null(), std::ptr::null_mut())) });
 
-/// Dessine un élément de la surface `s`. Dans un calque, un voile le sépare de l'image.
+/// Dessine un élément de la surface `s`, à sa place dans la rangée s'il y en a une.
 fn avec<R>(s: *const TableSurface, defaut: R, f: impl FnOnce(&mut Dessin) -> R) -> R {
     prise(s, defaut, |d| {
-        if !d.calque {
-            return f(d);
-        }
-        let (place, y, marge) = (d.cx.dl.reserver(), d.corps.y, 8.0 * d.cx.dp);
-        let r = f(d);
-        let [a, b, c, _] = d.cx.couleurs().surface;
-        d.cx.dl.remplir(place, Rect::new(d.corps.x - marge, y, d.corps.w + 2.0 * marge, d.corps.y - y), [a, b, c, 190]);
+        d.colonne();
+        let r = voiler(d, f);
+        d.posee();
         r
     })
+}
+
+/// Dans un calque, un voile sépare l'élément de l'image.
+fn voiler<R>(d: &mut Dessin, f: impl FnOnce(&mut Dessin) -> R) -> R {
+    if !d.calque {
+        return f(d);
+    }
+    let (place, y, marge) = (d.cx.dl.reserver(), d.corps.y, 8.0 * d.cx.dp);
+    let r = f(d);
+    let [a, b, c, _] = d.cx.couleurs().surface;
+    d.cx.dl.remplir(place, Rect::new(d.corps.x - marge, y, d.corps.w + 2.0 * marge, d.corps.y - y), [a, b, c, 190]);
+    r
 }
 
 /// Fait `f` sur la surface `s`, si c'est bien celle qu'on dessine.
@@ -71,6 +97,34 @@ fn prise<R>(s: *const TableSurface, defaut: R, f: impl FnOnce(&mut Dessin) -> R)
 }
 
 impl Dessin<'_, '_> {
+    /// Met la colonne à la place du prochain élément de la rangée.
+    fn colonne(&mut self) {
+        let Some(r) = &self.rangee else { return };
+        let (ecart, dp) = (ECART * self.cx.dp, self.cx.dp);
+        let utile = (r.w - ecart * (r.parts.len() - 1) as f32).max(0.0) / r.parts.iter().sum::<f32>();
+        let x = r.x + utile * r.parts[..r.posees].iter().sum::<f32>() + ecart * r.posees as f32;
+        (self.corps.x, self.corps.w, self.corps.y, self.corps.bord) = (x, utile * r.parts[r.posees], r.y, 4.0 * dp);
+        // Un libellé trop long ne passe pas chez le voisin
+        let z = self.corps.rect();
+        self.cx.clip(Some(Rect::new(x - 5.0 * dp, z.y, self.corps.w + 10.0 * dp, z.h).intersect(&z)));
+    }
+
+    /// L'élément est posé ; le dernier ferme la rangée.
+    fn posee(&mut self) {
+        let Some(r) = &mut self.rangee else { return };
+        r.bas = r.bas.max(self.corps.y);
+        r.posees += 1;
+        if r.posees == r.parts.len() {
+            self.finir_rangee();
+        }
+    }
+
+    fn finir_rangee(&mut self) {
+        let Some(r) = self.rangee.take() else { return };
+        (self.corps.x, self.corps.w, self.corps.bord, self.corps.y) = (r.x, r.w, r.bord, r.bas);
+        self.cx.clip(Some(self.corps.rect()));
+    }
+
     /// L'identifiant d'un élément : sa sorte, son libellé, son rang parmi ses semblables.
     fn id(&mut self, sorte: &'static str, libelle: &str) -> Id {
         let k = sub_id(self.base, sub_id(id(sorte), id(libelle) as usize) as usize);
@@ -88,7 +142,7 @@ impl Dessin<'_, '_> {
     }
 }
 
-fn icone(nom: &str) -> Icon {
+pub fn icone(nom: &str) -> Icon {
     match nom {
         "liste" => Icon::List,
         "reglages" => Icon::Sliders,
@@ -99,6 +153,9 @@ fn icone(nom: &str) -> Icon {
         "fichier" => Icon::Fichier,
         "haut" => Icon::Haut,
         "modules" => Icon::Pixels,
+        "horloge" => Icon::Horloge,
+        "lecture" => Icon::Lecture,
+        "pause" => Icon::Pause,
         _ => Icon::Help,
     }
 }
@@ -112,6 +169,7 @@ fn decimales(min: f64, max: f64) -> usize {
 /// Où vont les éléments suivants d'un calque, en dp depuis le coin de la surface.
 extern "C" fn placer(s: *const TableSurface, x: f32, y: f32, largeur: f32) {
     prise(s, (), |d| {
+        d.finir_rangee();
         if d.calque && [x, y, largeur].iter().all(|v| v.is_finite()) {
             let (r, dp) = (d.corps.rect(), d.cx.dp);
             (d.corps.x, d.corps.y, d.corps.w) = (r.x + x * dp, r.y + y * dp, largeur.max(24.0) * dp);
@@ -275,6 +333,117 @@ extern "C" fn onglets(s: *const TableSurface, noms: *const Texte, nombre: usize,
     })
 }
 
+extern "C" fn rangee(s: *const TableSurface, parts: *const f32, nombre: usize) {
+    prise(s, (), |d| {
+        d.finir_rangee();
+        // Au-delà, chaque élément serait trop étroit
+        let n = nombre.min(16);
+        if n == 0 {
+            return;
+        }
+        let parts = if parts.is_null() { vec![1.0; n] } else { unsafe { std::slice::from_raw_parts(parts, n) }.iter().map(|p| if p.is_finite() { p.clamp(0.01, 100.0) } else { 1.0 }).collect() };
+        let c = &d.corps;
+        d.rangee = Some(Rangee { x: c.x, w: c.w, bord: c.bord, y: c.y, bas: c.y, parts, posees: 0 });
+    })
+}
+
+extern "C" fn champ(s: *const TableSurface, libelle: Texte, texte: Texte, ecrire: Option<Ecrire>, sortie: *mut c_void) -> u32 {
+    let Some(ecrire) = ecrire else { return 0 };
+    let (neuf, valide) = avec(s, (None, false), |d| {
+        // Une seule ligne : un retour à la ligne se montre comme une espace
+        let (l, t) = unsafe { (libelle.lire(), texte.lire().replace(['\n', '\r'], " ")) };
+        let (k, y) = (d.id("champ", &l), d.corps.y);
+        let r = clavier::champ_prete(d.cx, &mut d.corps, k, &l, &t);
+        d.noter("champ", &l, y);
+        r
+    });
+    // Ce que la frappe change a pu être dessiné avant le champ
+    if valide || neuf.is_some() {
+        crate::android::reveiller();
+    }
+    // Hors du dessin : ceci appelle le module
+    if let Some(t) = &neuf {
+        ecrire(sortie, Texte::de(t));
+    }
+    if valide { 2 } else { neuf.is_some() as u32 }
+}
+
+extern "C" fn menu(s: *const TableSurface, libelle: Texte, noms: *const Texte, nombre: usize, choisi: *mut usize) -> bool {
+    if noms.is_null() || choisi.is_null() || nombre == 0 {
+        return false;
+    }
+    avec(s, false, |d| {
+        let v: Vec<String> = unsafe { std::slice::from_raw_parts(noms, nombre) }.iter().map(|t| unsafe { t.lire() }).collect();
+        let l = unsafe { libelle.lire() };
+        let (k, y) = (d.id("menu", &l), d.corps.y);
+        let choix = dessus::menu(d.cx, &mut d.corps, k, &l, v, unsafe { *choisi });
+        d.noter("menu", &l, y);
+        // La liste a pu raccourcir entre-temps
+        match choix.filter(|i| *i < nombre) {
+            Some(i) => {
+                unsafe { *choisi = i };
+                true
+            }
+            None => false,
+        }
+    })
+}
+
+extern "C" fn molettes(s: *const TableSurface, libelle: Texte, unite: Texte, valeur: *mut f64, entiers: u32, decimales: u32) -> bool {
+    if valeur.is_null() {
+        return false;
+    }
+    avec(s, false, |d| {
+        let (l, u, v) = unsafe { (libelle.lire(), unite.lire(), *valeur) };
+        let (k, y) = (d.id("molettes", &l), d.corps.y);
+        let neuf = d.cx.molettes(&mut d.corps, k, &l, &u, v, entiers as usize, decimales as usize);
+        d.noter("molettes", &l, y);
+        if let Some(n) = neuf {
+            unsafe { *valeur = n };
+        }
+        neuf.is_some()
+    })
+}
+
+extern "C" fn rubrique(s: *const TableSurface, titre: Texte, ouverte: *mut bool) -> bool {
+    if ouverte.is_null() {
+        return false;
+    }
+    avec(s, false, |d| {
+        let l = unsafe { titre.lire() };
+        let avant = unsafe { *(ouverte as *const u8) } != 0;
+        let (k, y) = (d.id("rubrique", &l), d.corps.y);
+        let neuf = avant != d.cx.rubrique(&mut d.corps, k, &l, avant);
+        d.noter("rubrique", &l, y);
+        unsafe { *ouverte = neuf };
+        neuf
+    })
+}
+
+extern "C" fn confirmer(s: *const TableSurface, question: Texte, oui: Texte, demandee: *mut bool) -> bool {
+    if demandee.is_null() {
+        return false;
+    }
+    // Elle ne prend pas de place dans la colonne
+    prise(s, false, |d| {
+        if unsafe { *(demandee as *const u8) } == 0 {
+            return false;
+        }
+        let (texte, oui) = unsafe { (question.lire(), oui.lire()) };
+        let k = d.id("question", &texte);
+        match d.cx.ui.dessus.reponse(k) {
+            Some(r) => {
+                unsafe { *demandee = false };
+                r == 1
+            }
+            None => {
+                d.cx.ui.dessus.demander(Dessus::Question { id: k, texte, oui });
+                false
+            }
+        }
+    })
+}
+
 pub static TABLE: TableInterface = TableInterface {
     contrat: CONTRAT,
     taille: std::mem::size_of::<TableInterface>() as u32,
@@ -289,6 +458,12 @@ pub static TABLE: TableInterface = TableInterface {
     onglets,
     potentiometre,
     placer,
+    rangee,
+    champ,
+    menu,
+    molettes,
+    rubrique,
+    confirmer,
 };
 
 /// Dessine la surface `nom` dans `r` : `appel` la prête au module, qui la remplit. Rend ses
@@ -311,11 +486,12 @@ pub fn calque(cx: &mut Cx, r: Rect, base: Id, s: &TableSurface, appel: impl FnOn
 }
 
 fn preter(cx: &mut Cx, corps: Body, base: Id, calque: bool, s: &TableSurface, appel: impl FnOnce()) -> (Body, Result<Vec<Element>, String>) {
-    let mut d = Dessin { cx, corps, base, calque, vus: Vec::new(), elements: Vec::new(), panne: None };
+    let mut d = Dessin { cx, corps, base, calque, vus: Vec::new(), elements: Vec::new(), rangee: None, panne: None };
     let p = &raw mut d;
     let avant = ACTIVE.replace((s, p.cast()));
     appel();
     ACTIVE.set(avant);
+    d.finir_rangee();
     let Dessin { corps, mut elements, panne, .. } = d;
     let nom = unsafe { s.nom.lire() };
     elements.iter_mut().for_each(|e| e.surface = nom.clone());
@@ -404,6 +580,67 @@ mod tests {
         b.lever();
         let (_, r, v) = tout(&mut b);
         assert!(r[5] && v.3 == 1);
+    }
+
+    #[test]
+    fn une_rangee_met_cote_a_cote() {
+        let mut b = Banc::new();
+        let e = b.image(|s| {
+            rangee(s, [3.0f32, 1.0].as_ptr(), 2);
+            bouton(s, t("Large"));
+            bouton(s, t("Étroit"));
+            bouton(s, t("Dessous"));
+            // Une rangée jamais finie ne décale pas la suite
+            rangee(s, std::ptr::null(), 3);
+            bouton(s, t("Seul"));
+        });
+        let r: Vec<Rect> = e.iter().map(|e| e.rect).collect();
+        assert!((r[0].w - 3.0 * r[1].w).abs() < 0.1 && r[1].x > r[0].right());
+        assert_eq!((r[0].y, r[1].right()), (r[1].y, r[2].right()));
+        assert!(r[2].y >= r[0].bottom() && r[2].w > r[0].w && r[3].w < r[2].w / 2.0);
+    }
+
+    #[test]
+    fn un_champ_recoit_le_clavier() {
+        extern "C" fn recevoir(sortie: *mut c_void, t: Texte) {
+            unsafe { *(sortie as *mut String) = t.lire() }
+        }
+        let mut b = Banc::new();
+        let mut texte = "ab".to_string();
+        let mut image = |b: &mut Banc| {
+            let (avant, sortie) = (texte.clone(), &raw mut texte as *mut c_void);
+            let mut r = 0;
+            let e = b.image(|s| r = champ(s, t("Nom"), t(&avant), Some(recevoir), sortie));
+            (r, e[0].rect, texte.clone())
+        };
+        let (_, r, _) = image(&mut b);
+        b.poser(r.right() - 20.0, r.cy());
+        b.lever();
+        image(&mut b);
+        b.ui.saisie.cible = b.ui.saisie.demande.take();
+        assert!(b.ui.saisie.cible.is_some());
+        b.ui.saisie.frappes = vec![clavier::Frappe::Car('c'), clavier::Frappe::Gauche, clavier::Frappe::Effacer];
+        assert_eq!((image(&mut b).0, image(&mut b).2), (1, "ac".into()));
+        b.ui.saisie.frappes = vec![clavier::Frappe::Entree];
+        assert_eq!(image(&mut b).0, 2);
+        assert!(b.ui.saisie.fini);
+    }
+
+    #[test]
+    fn les_molettes_tournent_sans_retenue() {
+        let mut b = Banc::new();
+        let mut v = 9.5;
+        let e = b.image(|s| _ = molettes(s, t("Durée"), t(""), &mut v, 2, 1));
+        // Le chevron du haut du dernier chiffre : 9,5 devient 9,6
+        let r = e[0].rect;
+        b.poser(r.right() - 12.0, r.y + 8.0);
+        b.lever();
+        b.image(|s| assert!(molettes(s, t("Durée"), t(""), &mut v, 2, 1)));
+        assert_eq!(v, 9.6);
+        for x in [f64::NAN, -4.0, 1e300] {
+            let mut y = x;
+            b.image(|s| assert!(!molettes(s, t("x"), t(""), &mut y, 40, 40)));
+        }
     }
 
     #[test]

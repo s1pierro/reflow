@@ -10,6 +10,9 @@ depuis Debian).
 
 ## Les modules
 
+Pour en écrire un : [modules/guide.md](modules/guide.md), que Reflow pose aussi dans
+`/sdcard/Reflow/modules/`.
+
 Reflow compile elle-même ses modules, en Rust, en C et en C++, et les remplace à chaud, sans
 Termux : panneau Modules, « Compiler et charger ».
 
@@ -18,8 +21,9 @@ Termux : panneau Modules, « Compiler et charger ».
    compilation, Reflow la déplie dans son dossier privé ; l'archive peut alors être
    effacée.
 2. Un module est un dossier de `/sdcard/Reflow/modules/` : `module.rs` (ou `.c`, `.cpp`), ses
-   pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Deux compteurs,
-   un essai des gestes, un petit jeu et des pannes provoquées exprès servent d'exemples ; Reflow les pose s'ils manquent, et
+   pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Un carnet,
+   un minuteur, deux compteurs, un essai des gestes, un petit jeu et des pannes provoquées
+   exprès servent d'exemples ; Reflow les pose s'ils manquent, et
    les met à jour tant qu'ils sont restés tels quels. Un dossier que vous avez modifié n'est jamais touché.
 3. Seul ce qui a changé est recompilé. Une pièce changée est échangée sans toucher aux
    données ; un module changé reprend de son état sauvé.
@@ -36,7 +40,8 @@ Termux : panneau Modules, « Compiler et charger ».
    Les fenêtres se partagent tout l'espace (Full flow) ou flottent chacune à sa place (Free
    flow) ; le mode se choisit dans le panneau Interface. Toucher le titre d'une fenêtre, dans
    sa barre du bas, ouvre son menu : ce qu'elle montre, la partager en deux, lui donner tout
-   l'écran, la fermer. Le geste Retour sort du plein écran. Sa
+   l'écran, la fermer. Toutes peuvent se fermer : la maison, dans la barre du bas, rouvre
+   l'Accueil et ses modules. Le geste Retour sort du plein écran. Sa
    poignée, au coin, la redimensionne.
 5. Les états et la disposition des fenêtres sont dans `/sdcard/Reflow/espace.txt`, le compte rendu de la dernière
    compilation dans `/sdcard/Reflow/atelier.txt`. Au lancement, les modules déjà compilés
@@ -48,7 +53,8 @@ Termux : panneau Modules, « Compiler et charger ».
 
 Le contrat entre Reflow et ses modules est décrit dans [docs/contrat.md](docs/contrat.md), avec
 l'ordre dans lequel il s'écrit. Aujourd'hui : la vie d'un
-module, ses pièces, sa fenêtre, ses éléments d'interface, ses gestes, ses images et ses pannes.
+module, ses pièces, sa fenêtre, ses éléments d'interface, ses gestes, ses images, ses pannes et
+son applet dans la barre du bas.
 
 ## Construire
 

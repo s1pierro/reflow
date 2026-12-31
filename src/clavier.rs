@@ -574,9 +574,50 @@ impl Edition {
 /// Un champ de texte d'une ligne dans une colonne de composants. Le toucher lui donne
 /// le focus et place le curseur ; le clavier s'ouvre alors pour lui.
 pub fn champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, clavier: &mut Clavier) {
+    if dessiner_champ(cx, b, cle, vide, ed, clavier.cible == Some(cle)) {
+        clavier.ouvrir(cle);
+    }
+}
+
+/// Le champ d'un module, qui ne tient que son texte : le curseur et les frappes passent par
+/// `Ui::saisie`. Rend le nouveau texte s'il a changé, et si Entrée l'a validé.
+pub fn champ_prete(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, texte: &str) -> (Option<String>, bool) {
+    let focus = cx.ui.saisie.cible == Some(cle);
+    let mut ed = Edition::new(texte);
+    let mut valide = false;
+    if focus {
+        ed.curseur = cx.ui.saisie.curseur.min(ed.curseur);
+        for f in std::mem::take(&mut cx.ui.saisie.frappes) {
+            valide |= ed.appliquer(f);
+        }
+    }
+    let y = b.y;
+    let touche = dessiner_champ(cx, b, cle, vide, &mut ed, focus);
+    let zone = b.rect();
+    let s = &mut cx.ui.saisie;
+    if touche {
+        (s.demande, s.curseur, s.hauteur) = (Some(cle), ed.curseur, 0.0);
+    }
+    if focus {
+        (s.vu, s.fini, s.curseur) = (true, s.fini | valide, ed.curseur);
+        // Le clavier a pris de la place : ramener le champ dans ce qui reste
+        if s.hauteur != zone.h {
+            s.hauteur = zone.h;
+            let ecart = (b.y - zone.bottom()).max(0.0) - (zone.y - y).max(0.0);
+            if ecart != 0.0 {
+                cx.ui.defiler(b.id(), -ecart);
+                crate::android::reveiller();
+            }
+        }
+    }
+    ((ed.texte != texte).then_some(ed.texte), valide)
+}
+
+/// Dessine le champ ; vrai s'il vient d'être touché, son curseur mis sous le doigt.
+fn dessiner_champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, focus: bool) -> bool {
     let (d, col) = (cx.dp, cx.couleurs());
     let r = Rect::new(b.x, b.y + (cx.theme.marge * 0.4 * d).round(), b.w, cx.commande());
-    let focus = clavier.cible == Some(cle);
+    let mut touche = false;
     let pad = cx.pad() * 0.75;
     // Le texte défile pour garder le curseur visible
     let avant: String = ed.texte.chars().take(ed.curseur).collect();
@@ -584,7 +625,7 @@ pub fn champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, c
     let decalage = (xc - (r.w - 2.0 * pad)).max(0.0);
     cx.ui.region_add(cle, r, Sense::Click { scroll: Some(b.id()) });
     if let Some((x, _)) = cx.ui.clic_en(cle) {
-        clavier.ouvrir(cle);
+        touche = true;
         // Le curseur va au plus près du doigt
         let cible = x - (r.x + pad - decalage);
         let mut meilleur = (0, f32::MAX);
@@ -618,6 +659,7 @@ pub fn champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, c
     // visible (et touchable) hors de la fenêtre
     cx.clip(Some(b.rect()));
     b.y += r.h + (cx.theme.marge * 1.2 * d).round();
+    touche
 }
 
 #[cfg(test)]

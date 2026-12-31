@@ -14,6 +14,7 @@
 //! - `tnt`, `gestes`, `potentiometre` : leurs gestes, et le bouton rond qui en vient ;
 //! - `graphique`, `toiles` : leurs images, ce que le module demande et ce qu'OpenGL en fait ;
 //! - `pannes`, `versions` : la faute notée, le module figé, la version précédente ;
+//! - `dessus` : les menus et les questions des modules, par-dessus tout ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
@@ -26,6 +27,7 @@ mod banc;
 pub mod clavier;
 #[path = "../modules/contrat.rs"]
 pub mod contrat;
+pub mod dessus;
 pub mod draw;
 pub mod fenetres;
 pub mod gestes;

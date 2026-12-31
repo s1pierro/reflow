@@ -1,0 +1,203 @@
+# Écrire un module pour Reflow
+
+Un module est un programme en Rust, en C ou en C++ que Reflow compile elle-même et remplace
+sans s'arrêter. Il faut pour cela un éditeur de texte et ce dossier.
+
+Reflow réécrit ce guide et les fichiers `contrat.*` à chaque version ; vos dossiers, jamais.
+
+## Le premier module
+
+1. Créez un dossier à côté de ce fichier : `bonjour`. Son nom n'a que des lettres sans accent,
+   des chiffres, `-` et `_`.
+2. Mettez-y un seul fichier `module.rs`, ou `module.c`, ou `module.cpp`.
+3. Dans Reflow, panneau Modules, touchez « Compiler et charger ». La fenêtre s'ouvre.
+4. Changez le fichier, touchez encore : le module est remplacé et reprend de son état.
+
+### En Rust : `bonjour/module.rs`
+
+```rust
+#[path = "../contrat.rs"]
+mod contrat;
+use contrat::*;
+
+struct Bonjour {
+    noyau: Noyau,
+    nom: String,
+    fois: i64,
+}
+
+impl Module for Bonjour {
+    const NOM: &'static str = "bonjour"; // celui du dossier
+    const TITRE: &'static str = "Bonjour";
+    const VERSION: &'static str = "1";
+
+    fn creer(noyau: Noyau, etat: &Etat) -> Option<Bonjour> {
+        noyau.decouper("page interface");
+        Some(Bonjour { noyau, nom: etat.lire("nom", String::new()), fois: etat.lire("fois", 0) })
+    }
+
+    fn sauver(&self, etat: &mut Etat) {
+        etat.ecrire("nom", &self.nom);
+        etat.ecrire("fois", self.fois);
+    }
+
+    fn dessiner(&mut self, s: &Surface) {
+        let ui = s.interface();
+        ui.champ("Votre nom", &mut self.nom);
+        if ui.bouton("Saluer") {
+            self.fois += 1;
+            self.noyau.ligne(&format!("{} fois", self.fois));
+        }
+        ui.paragraphe(&format!("Bonjour {}, {} fois.", self.nom, self.fois));
+    }
+}
+
+module!(Bonjour);
+```
+
+### En C : `bonjour/module.c`
+
+```c
+#include "contrat.h"
+#include <stdio.h>
+
+#define T reflow_texte
+
+struct ReflowExemplaire {
+    const ReflowNoyau *noyau;
+    char nom[80];
+    long long fois;
+};
+
+static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
+    ReflowExemplaire *e = calloc(1, sizeof *e);
+    if (!e) return NULL;
+    e->noyau = noyau;
+    reflow_copier(reflow_lire(etat, "nom"), e->nom, sizeof e->nom);
+    e->fois = reflow_lire_entier(etat, "fois", 0);
+    reflow_surfaces(noyau)->decouper(noyau, T("page interface"));
+    return e;
+}
+
+static void sauver(ReflowExemplaire *e, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie) {
+    char t[160];
+    snprintf(t, sizeof t, "nom = %s\nfois = %lld\n", e->nom, e->fois);
+    ecrire(sortie, T(t));
+}
+
+static void detruire(ReflowExemplaire *e) { free(e); }
+
+static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
+    const ReflowInterface *ui = reflow_interface(e->noyau);
+    char t[160];
+    reflow_champ(ui, s, T("Votre nom"), e->nom, sizeof e->nom);
+    if (ui->bouton(s, T("Saluer"))) e->fois++;
+    snprintf(t, sizeof t, "Bonjour %s, %lld fois.", e->nom, e->fois);
+    ui->paragraphe(s, T(t));
+}
+
+static const ReflowModule MODULE = {
+    REFLOW_CONTRAT, sizeof MODULE,
+    REFLOW_T("bonjour"), REFLOW_T("Bonjour"), REFLOW_T("1"),
+    creer, sauver, detruire, dessiner,
+};
+
+const ReflowModule *reflow_module(void) { return &MODULE; }
+```
+
+En C++, incluez `contrat.hpp`, et entourez de `reflow::garder(noyau, [&] { … })` ce qui peut
+lancer une exception. En Rust, un `panic` est déjà rattrapé.
+
+## Quand Reflow appelle le module
+
+| Fonction | Quand | Ce qu'on y fait |
+|---|---|---|
+| `creer` | à l'ouverture, au lancement de Reflow, après un remplacement | relire l'état, demander une fenêtre |
+| `dessiner` | à chaque image, une fois par surface | montrer, et répondre aux touches |
+| `sauver` | quand le doigt se lève, avant un remplacement, à l'arrière-plan | écrire l'état |
+| `detruire` | à la fermeture, ou une fois remplacé | arrêter ses fils ; en Rust, c'est `Drop` |
+
+L'état est du texte, une ligne `clé = valeur` par donnée. Écrivez-y tout ce qui doit survivre à
+un remplacement. Reflow le range dans `espace.txt`.
+
+## La fenêtre
+
+`decouper` ouvre la fenêtre et la partage en surfaces :
+
+```
+lignes(outils interface 56dp, colonnes(monde graphique 3, reglages interface 1))
+```
+
+- `lignes` les met l'une sous l'autre, `colonnes` côte à côte ; elles s'emboîtent.
+- `interface` : boutons et textes. `graphique` : une image et des gestes.
+- Le nombre est la part de chacune ; `56dp`, une taille qui ne change pas ; `fixe`, une limite
+  que le doigt ne déplace pas.
+- `dessiner` reçoit chaque surface : regardez son nom pour savoir laquelle remplir.
+
+Un module peut aussi donner une taille minimale, demander le plein écran en réponse à une
+touche, ou dire que son travail n'est pas enregistré. Le geste Retour sort toujours du plein
+écran.
+
+## Les éléments
+
+Ils s'empilent de haut en bas, et répondent aussitôt : `true` s'il vient d'être touché ou si sa
+valeur vient de changer.
+
+| Élément | Ce qu'il fait |
+|---|---|
+| `section`, `paragraphe` | un titre, un texte |
+| `bouton`, `bouton_icone` | une action |
+| `ligne` | une ligne de liste, choisie ou non |
+| `interrupteur` | oui ou non |
+| `onglets`, `menu` | un choix : tous visibles, ou dans une liste qui se déplie |
+| `curseur`, `curseur_entier` | une valeur entre deux bornes |
+| `potentiometre` | une valeur sur plusieurs ordres de grandeur |
+| `molettes` | une valeur exacte, chiffre par chiffre |
+| `champ` | un texte d'une ligne ; il ouvre le clavier |
+| `rangee` | met les suivants côte à côte |
+| `rubrique` | un titre qui se déplie ; rend `true` tant qu'il est déplié |
+| `confirmer` | une question avant une action qu'on ne peut pas défaire |
+
+- Un élément se reconnaît à son libellé. Ne mettez pas une valeur qui change dans le nom d'un
+  bouton : le geste en cours serait perdu.
+- Reflow choisit les couleurs et les tailles, d'après les réglages de l'utilisateur.
+- Un champ vide montre son libellé ; rempli, il ne montre plus que son texte.
+
+## Un applet dans la barre du bas
+
+`noyau.applet("horloge", "2:30")` montre une icône et un mot dans la barre, même sans fenêtre.
+Le toucher ouvre un volet : `dessiner` reçoit alors une surface nommée `applet`. En C,
+`reflow_applet(noyau)->montrer(…)` et `REFLOW_APPLET`.
+
+## Un travail long
+
+`dessiner` doit rendre la main tout de suite : au-delà de quelques secondes, Reflow propose
+d'arrêter le module. Faites le travail dans un fil, puis appelez `reveiller` pour demander une
+image. Le fil doit s'arrêter dans `detruire` (en Rust, dans `Drop`) avant de rendre la mémoire
+dont il se sert.
+
+## Les pièces
+
+Une pièce est un morceau compilé à part, dans `pieces/`. La changer ne touche pas aux données :
+c'est commode pour ce qu'on retouche sans cesse. Ce que le module et ses pièces partagent est
+dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, sans la garder.
+
+## En cas d'erreur
+
+- **Ne compile pas** : le message est dans le panneau Modules, et dans `atelier.txt` ; l'ancienne
+  version continue.
+- **En panne** : la fenêtre dit où. On peut relancer, repartir sans l'état, ou revenir à la
+  version précédente. Les autres modules continuent.
+
+## Où regarder
+
+| Dossier | Ce qu'il montre |
+|---|---|
+| `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
+| `minuteur` | molettes, menu d'actions, fil, applet (C) |
+| `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |
+| `gestes` | les gestes, sur une surface graphique |
+| `jeu` | des maillages, des images, un nuanceur, le plein écran, plusieurs pièces |
+| `pannes` | toutes les façons de tomber en panne |
+
+La liste complète des fonctions, avec leur mode d'emploi, est dans `contrat.rs` et `contrat.h`.
