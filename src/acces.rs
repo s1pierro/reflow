@@ -40,6 +40,7 @@ const GET_STRING_UTF_CHARS: usize = 169;
 const RELEASE_STRING_UTF_CHARS: usize = 170;
 const NEW_OBJECT_ARRAY: usize = 172;
 const SET_OBJECT_ARRAY_ELEMENT: usize = 174;
+const GET_ARRAY_LENGTH: usize = 171;
 const GET_BYTE_ARRAY_REGION: usize = 200;
 const EXCEPTION_CHECK: usize = 228;
 
@@ -292,9 +293,40 @@ pub unsafe fn arriere_plan(env: *mut c_void, activite: Obj) -> bool {
     r
 }
 
-/// Appelle `classe.methode(Activity, String)`, une méthode statique de l'application. Un fil
-/// venu de Rust ne connaît que les classes d'Android : celles de l'application se demandent
-/// à son activité. Vrai si l'appel s'est passé sans exception.
+/// Une classe de l'application. Un fil venu de Rust ne connaît que celles d'Android : les autres
+/// se demandent à l'activité.
+unsafe fn classe_propre(j: &Jni, activite: Obj, classe: &str) -> Option<Obj> {
+    let chargeur = j.objet(activite, j.methode(j.classe_de(activite), "getClassLoader", "()Ljava/lang/ClassLoader;", false)?, &[])?;
+    let charger = j.methode(j.classe_de(chargeur), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", false)?;
+    j.objet(chargeur, charger, &[j.texte(classe)? as Val])
+}
+
+/// Appelle `classe.methode(Activity)`, une méthode statique de l'application qui rend un
+/// `byte[]` ; rien si elle a rendu nul ou échoué.
+///
+/// # Safety
+/// Comme `batterie`.
+pub unsafe fn demander_octets(env: *mut c_void, activite: Obj, classe: &str, methode: &str) -> Option<Vec<u8>> {
+    let j = Jni { env };
+    let push: unsafe extern "C" fn(*mut c_void, i32) -> i32 = j.f(PUSH_LOCAL_FRAME);
+    if push(env, 16) != 0 {
+        j.exception();
+        return None;
+    }
+    let r = (|| {
+        let k = classe_propre(&j, activite, classe)?;
+        let m = j.methode(k, methode, "(Landroid/app/Activity;)[B", true)?;
+        let o = j.objet_statique(k, m, &[activite as Val])?;
+        let taille: unsafe extern "C" fn(*mut c_void, Obj) -> i32 = j.f(GET_ARRAY_LENGTH);
+        Some(octets(env, o, taille(env, o)))
+    })();
+    let pop: unsafe extern "C" fn(*mut c_void, Obj) -> Obj = j.f(POP_LOCAL_FRAME);
+    pop(env, std::ptr::null_mut());
+    r
+}
+
+/// Appelle `classe.methode(Activity, String)`, une méthode statique de l'application. Vrai si
+/// l'appel s'est passé sans exception.
 ///
 /// # Safety
 /// Comme `batterie`.
@@ -306,9 +338,7 @@ pub unsafe fn appeler(env: *mut c_void, activite: Obj, classe: &str, methode: &s
         return false;
     }
     let r = (|| {
-        let chargeur = j.objet(activite, j.methode(j.classe_de(activite), "getClassLoader", "()Ljava/lang/ClassLoader;", false)?, &[])?;
-        let charger = j.methode(j.classe_de(chargeur), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", false)?;
-        let k = j.objet(chargeur, charger, &[j.texte(classe)? as Val])?;
+        let k = classe_propre(&j, activite, classe)?;
         let m = j.methode(k, methode, "(Landroid/app/Activity;Ljava/lang/String;)V", true)?;
         let appel: unsafe extern "C" fn(*mut c_void, Obj, Obj, *const Val) = j.f(CALL_STATIC_VOID_METHOD_A);
         appel(env, k, m, [activite as Val, j.texte16(texte)? as Val].as_ptr());

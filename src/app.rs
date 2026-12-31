@@ -87,6 +87,8 @@ pub struct App {
     pub fenetres: Fenetres,
     /// Depuis combien de secondes les états n'ont pas été relevés.
     releve: f32,
+    /// Combien d'images restent à relever après le dernier toucher.
+    suites: u8,
     /// Une version précédente attend que l'atelier soit libre pour la livrer.
     a_livrer: bool,
     /// Dans le panneau Modules : le module déplié, ceux qui ont un problème mais qu'on a repliés,
@@ -109,6 +111,9 @@ pub struct App {
     /// Retour vient de le refermer.
     dessus: Vec<(String, Rect)>,
     replier: bool,
+    /// Une sélection de texte se voit ; Retour vient de la défaire.
+    selection: bool,
+    deselectionner: bool,
     /// Retour n'avait plus rien à refermer : passer à l'arrière-plan.
     pub arriere_plan: bool,
     /// Le pilotage garde son armement d'un lancement à l'autre ; il était armé.
@@ -148,6 +153,7 @@ impl App {
             noyau: Noyau::default(),
             fenetres: Fenetres::default(),
             releve: 0.0,
+            suites: 0,
             a_livrer: false,
             deplie: None,
             replies: Vec::new(),
@@ -161,6 +167,8 @@ impl App {
             applets: Vec::new(),
             dessus: Vec::new(),
             replier: false,
+            selection: false,
+            deselectionner: false,
             arriere_plan: false,
             pilote_memorise: false,
             pilote_arme: false,
@@ -231,6 +239,10 @@ impl App {
         if self.fenetres.refermer() {
             return;
         }
+        if std::mem::take(&mut self.selection) {
+            self.deselectionner = true;
+            return;
+        }
         if self.clavier.ouvert() {
             self.clavier.fermer();
             return;
@@ -263,13 +275,17 @@ impl App {
     }
 
     /// Dit aux champs des modules lequel a le clavier.
-    fn preter_clavier(&self, cx: &mut Cx) {
+    fn preter_clavier(&mut self, cx: &mut Cx) {
+        if std::mem::take(&mut self.deselectionner) {
+            cx.ui.saisie.lacher();
+        }
         let (s, cible) = (&mut cx.ui.saisie, self.clavier.cible.filter(|c| *c != ESSAI));
         if s.cible != cible {
             s.frappes.clear();
             s.cible = cible;
         }
         (s.vu, s.fini) = (false, false);
+        s.clavier = if self.clavier.reglages.flottant { self.clavier.zone() } else { Rect::default() };
     }
 
     /// Après le dessin : ouvre le clavier pour le champ qu'on vient de toucher, le ferme si Entrée
@@ -327,6 +343,7 @@ impl App {
         }
         self.dessus = crate::dessus::montrer(cx, &mut self.scrolls, screen, std::mem::take(&mut self.replier));
         self.suivre_clavier(cx);
+        self.selection = cx.ui.selection_visible();
         // Flottant, le clavier déclare ses touches en dernier : elles passent devant tout
         if flottant {
             // Le champ d'essai, lui, a déjà dit où il est
@@ -345,11 +362,16 @@ impl App {
         Scene { workspace: espace, vues: Vec::new(), fond: cx.couleurs().fond, color: [0.0; 3], tint: 0.0 }
     }
 
-    /// Enregistre les états une fois le doigt levé ; un module qui change tout seul, au plus
-    /// toutes les cinq secondes.
+    /// Enregistre les états une fois le doigt levé, puis encore aux deux images suivantes : un
+    /// module n'apprend qu'alors ce qui a été choisi dans un menu ou une question. Un module qui
+    /// change tout seul, au plus toutes les cinq secondes.
     fn relever(&mut self, cx: &Cx, dt: f32) {
         self.releve += dt;
-        if cx.ui.doigts() == 0 && (cx.ui.agite() || self.releve > 5.0) {
+        if cx.ui.agite() {
+            self.suites = 3;
+        }
+        if cx.ui.doigts() == 0 && (self.suites > 0 || self.releve > 5.0) {
+            self.suites = self.suites.saturating_sub(1);
             self.releve = 0.0;
             self.noyau.enregistrer();
         }

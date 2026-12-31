@@ -43,6 +43,9 @@ pub enum Event {
 pub enum Sense {
     /// Appui bref. Si `scroll` est donné, un glissement passe à cette zone défilante.
     Click { scroll: Option<Id> },
+    /// Un texte : appui bref ou long, ou glissement vers la zone `scroll`. Après l'appui long, le
+    /// doigt pilote la zone `tenir`, sans se lever.
+    Texte { scroll: Id, tenir: Id },
     /// Le doigt pilote directement la zone (curseur, poignée).
     Drag,
     Scroll,
@@ -76,6 +79,8 @@ struct Pointer {
     x: f32,
     y: f32,
     start: (f32, f32),
+    /// Quand il s'est posé.
+    debut: f64,
     owner: Owner,
     slid: bool,
 }
@@ -104,6 +109,8 @@ impl Default for Gesture {
 }
 
 const DOUBLE_TAP_S: f64 = 0.35;
+/// L'appui long sur un texte.
+const APPUI_LONG_S: f64 = 0.4;
 
 /// Le clavier, prêté au champ de texte d'un module. L'application dit qui l'a et ce qui s'est
 /// tapé ; le champ le demande, le suit ou le rend.
@@ -124,6 +131,29 @@ pub struct Saisie {
     pub vu: bool,
     /// Entrée : il rend le clavier.
     pub fini: bool,
+    /// Où est le clavier flottant : le texte long garde son curseur à côté. Vide s'il ne flotte
+    /// pas.
+    pub clavier: Rect,
+    /// Le texte long qui a une sélection ; celui qui vient de la perdre, et ne le sait pas encore.
+    pub selection: Option<Id>,
+    pub lache: Option<Id>,
+}
+
+impl Saisie {
+    /// Une seule sélection à la fois : `k` prend la sienne.
+    pub fn selectionner(&mut self, k: Id) {
+        if self.selection != Some(k) {
+            self.lacher();
+            self.selection = Some(k);
+        }
+    }
+
+    pub fn lacher(&mut self) {
+        if let Some(k) = self.selection.take() {
+            self.lache = Some(k);
+            crate::android::reveiller();
+        }
+    }
 }
 
 pub struct Ui {
@@ -136,6 +166,7 @@ pub struct Ui {
     /// Où chaque clic de l'image s'est levé.
     clic_pos: Vec<(Id, f32, f32)>,
     double_taps: Vec<Id>,
+    appuis_longs: Vec<(Id, f32, f32)>,
     last_tap: Option<(Id, f64)>,
     drags: HashMap<Id, Drag>,
     scrolls: HashMap<Id, f32>,
@@ -144,6 +175,8 @@ pub struct Ui {
     agite: bool,
     /// Le clavier des champs de module, et ce que leurs éléments ouvrent par-dessus tout.
     pub saisie: Saisie,
+    /// Les textes longs : leur curseur, leur défilement, leur découpage.
+    pub longs: HashMap<Id, crate::texte_long::Etat>,
     pub dessus: crate::dessus::Etat,
     /// Le cadre de la fenêtre qui se dessine, en Free flow : rien n'en sort (`Cx::clip`).
     pub socle: Option<Rect>,
@@ -169,12 +202,14 @@ impl Ui {
             clicks: Vec::new(),
             clic_pos: Vec::new(),
             double_taps: Vec::new(),
+            appuis_longs: Vec::new(),
             last_tap: None,
             drags: HashMap::new(),
             scrolls: HashMap::new(),
             gesture: Gesture::default(),
             agite: false,
             saisie: Saisie::default(),
+            longs: HashMap::new(),
             dessus: Default::default(),
             socle: None,
             appuis: Vec::new(),
@@ -207,7 +242,7 @@ impl Ui {
                 let owner = match self.hit(x, y) {
                     None => Owner::Workspace,
                     Some(r) => match r.sense {
-                        Sense::Click { .. } => Owner::Widget(r.id),
+                        Sense::Click { .. } | Sense::Texte { .. } => Owner::Widget(r.id),
                         Sense::Drag => {
                             self.drags.insert(r.id, Drag { x, y, moved: false });
                             Owner::Widget(r.id)
@@ -223,7 +258,7 @@ impl Ui {
                     },
                 };
                 self.pointers.retain(|p| p.id != id);
-                self.pointers.push(Pointer { id, x, y, start: (x, y), owner, slid: false });
+                self.pointers.push(Pointer { id, x, y, start: (x, y), debut: t, owner, slid: false });
             }
             Event::Move { id, x, y } => self.moved(id, x, y, t),
             Event::Up { id } => {
@@ -255,11 +290,27 @@ impl Ui {
     /// attendre un mouvement du doigt.
     pub fn horloge(&mut self, t: f64) {
         self.moteurs.values_mut().for_each(|m| m.temps(t, &self.reglages_gestes));
+        for i in 0..self.pointers.len() {
+            let p = self.pointers[i];
+            let Some((k, tenir)) = self.sur_texte(&p).filter(|_| t - p.debut >= APPUI_LONG_S) else { continue };
+            self.appuis_longs.push((k, p.x, p.y));
+            self.drags.insert(tenir, Drag { x: p.x, y: p.y, moved: false });
+            self.pointers[i].owner = Owner::Widget(tenir);
+        }
+    }
+
+    /// Le texte sur lequel ce doigt est posé sans avoir glissé, et ce qu'un appui long y tient.
+    fn sur_texte(&self, p: &Pointer) -> Option<(Id, Id)> {
+        let Owner::Widget(k) = p.owner else { return None };
+        match self.region(k)?.sense {
+            Sense::Texte { tenir, .. } if !p.slid => Some((k, tenir)),
+            _ => None,
+        }
     }
 
     /// Vrai si un geste en cours change avec le temps : il faut redessiner.
     pub fn gestes_en_attente(&self) -> bool {
-        self.moteurs.values().any(Moteur::en_attente)
+        self.moteurs.values().any(Moteur::en_attente) || self.pointers.iter().any(|p| self.sur_texte(p).is_some())
     }
 
     pub fn gestes_actifs(&self) -> Vec<Apercu> {
@@ -289,12 +340,14 @@ impl Ui {
             self.pointers.iter().any(|p| tient(p, k))
                 || self.clicks.contains(&k)
                 || self.double_taps.contains(&k)
+                || self.appuis_longs.iter().any(|a| a.0 == k)
                 || self.drags.contains_key(&k)
                 || self.scrolls.contains_key(&k)
                 || self.recus.contains_key(&k)
                 || self.moteurs.get(&k).is_some_and(Moteur::en_attente)
                 || s.cible == Some(k)
                 || s.demande == Some(k)
+                || s.lache == Some(k)
                 || self.dessus.attend(k)
         })
     }
@@ -337,7 +390,7 @@ impl Ui {
         let slid = self.pointers[i].slid;
         match self.pointers[i].owner {
             Owner::Widget(w) => match self.region(w).map(|r| r.sense) {
-                Some(Sense::Click { scroll: Some(s) }) if slid => self.pointers[i].owner = Owner::Scroll(s),
+                Some(Sense::Click { scroll: Some(s) } | Sense::Texte { scroll: s, .. }) if slid => self.pointers[i].owner = Owner::Scroll(s),
                 Some(Sense::Drag) => {
                     self.drags.insert(w, Drag { x, y, moved: slid });
                 }
@@ -387,9 +440,8 @@ impl Ui {
             return;
         }
         let Owner::Widget(w) = p.owner else { return };
-        if matches!(self.region(w).map(|r| r.sense), Some(Sense::Drag)) {
-            self.drags.remove(&w);
-        }
+        // Même si sa zone n'est pas encore déclarée : celle d'un appui long vient de naître
+        self.drags.remove(&w);
         if p.slid {
             return;
         }
@@ -443,6 +495,16 @@ impl Ui {
         self.double_taps.contains(&id)
     }
 
+    /// Où est le doigt, si un appui long vient de se faire sur le texte `id`.
+    pub fn appui_long(&self, id: Id) -> Option<(f32, f32)> {
+        self.appuis_longs.iter().find(|a| a.0 == id).map(|a| (a.1, a.2))
+    }
+
+    /// Vrai si une sélection de texte se voit.
+    pub fn selection_visible(&self) -> bool {
+        self.saisie.selection.is_some_and(|k| self.region(k).is_some())
+    }
+
     /// Zone pilotée au doigt : position courante du doigt tant qu'il est posé.
     pub fn drag(&mut self, id: Id, rect: Rect) -> Option<Drag> {
         self.region_add(id, rect, Sense::Drag);
@@ -490,12 +552,15 @@ impl Ui {
         self.clicks.clear();
         self.clic_pos.clear();
         self.double_taps.clear();
+        self.appuis_longs.clear();
         self.anneaux.clear();
         // Les gestes que personne n'a lus sont perdus ; les moteurs des zones disparues
         // s'arrêtent au lever du doigt
         self.recus.clear();
         let zones = &self.regions;
         self.moteurs.retain(|id, m| m.apercu().is_some() || zones.iter().any(|r| r.id == *id));
+        // Un texte long qui n'est plus dessiné ne garde que sa place
+        self.longs.iter_mut().filter(|(id, _)| !zones.iter().any(|r| r.id == **id)).for_each(|(_, e)| e.alleger());
     }
 }
 

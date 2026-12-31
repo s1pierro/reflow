@@ -209,6 +209,11 @@ impl Body {
     pub fn rect(&self) -> Rect {
         self.rect
     }
+
+    /// La hauteur qui reste jusqu'au bas de la zone, sans la faire défiler.
+    pub fn reste(&self, dp: f32) -> f32 {
+        self.rect.h - (self.y - self.top) - 12.0 * dp
+    }
 }
 
 impl Cx<'_> {

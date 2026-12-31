@@ -99,7 +99,12 @@ impl Text {
 
     /// `mono` : la police à chasse fixe.
     pub fn mesurer(&mut self, s: &str, px: f32, mono: bool) -> f32 {
-        s.chars().map(|c| self.glyph(c, px, mono).map_or(px * 0.55, |g| g.advance)).sum()
+        s.chars().map(|c| self.avance(c, px, mono)).sum()
+    }
+
+    /// La place d'un seul caractère.
+    pub fn avance(&mut self, c: char, px: f32, mono: bool) -> f32 {
+        self.glyph(c, px, mono).map_or(px * 0.55, |g| g.advance)
     }
 
     /// Décalage entre le centre d'une ligne et son point de base.

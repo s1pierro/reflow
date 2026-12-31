@@ -379,6 +379,27 @@ extern "C" fn champ(s: *const TableSurface, libelle: Texte, texte: Texte, ecrire
     if valide { 2 } else { neuf.is_some() as u32 }
 }
 
+extern "C" fn texte_long(s: *const TableSurface, libelle: Texte, texte: Texte, lignes: u32, options: u32, ecrire: Option<Ecrire>, sortie: *mut c_void) -> bool {
+    let Some(ecrire) = ecrire else { return false };
+    let neuf = avec(s, None, |d| {
+        let l = unsafe { libelle.lire() };
+        // Lu sur place : il peut être long, et change rarement d'une image à l'autre
+        let octets = if texte.debut.is_null() { &[] as &[u8] } else { unsafe { std::slice::from_raw_parts(texte.debut, texte.taille) } };
+        let t = String::from_utf8_lossy(octets);
+        let (k, y, mut touches) = (d.id("texte", &l), d.corps.y, Vec::new());
+        let r = crate::texte_long::dessiner(d.cx, &mut d.corps, crate::texte_long::Demande { cle: k, vide: &l, texte: &t, lignes, options }, &mut touches);
+        d.noter("texte", &l, y);
+        d.elements.extend(touches.into_iter().map(|(nom, rect)| Element { surface: String::new(), sorte: "bouton", libelle: nom.into(), rect }));
+        r
+    });
+    // Hors du dessin : ceci appelle le module
+    if let Some(t) = &neuf {
+        crate::android::reveiller();
+        ecrire(sortie, Texte::de(t));
+    }
+    neuf.is_some()
+}
+
 extern "C" fn menu(s: *const TableSurface, libelle: Texte, noms: *const Texte, nombre: usize, choisi: *mut usize) -> bool {
     if noms.is_null() || choisi.is_null() || nombre == 0 {
         return false;
@@ -476,6 +497,7 @@ pub static TABLE: TableInterface = TableInterface {
     rubrique,
     confirmer,
     grand_texte,
+    texte_long,
 };
 
 /// Dessine la surface `nom` dans `r` : `appel` la prête au module, qui la remplit. Rend ses

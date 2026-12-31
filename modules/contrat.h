@@ -182,7 +182,13 @@ typedef struct {
      * `alignement` : REFLOW_GAUCHE, REFLOW_CENTRE ou REFLOW_DROITE. Trop long pour la largeur, il
      * rétrécit, puis passe à la ligne. Vide, il garde sa place. */
     void (*grand_texte)(const ReflowSurface *s, ReflowTexte texte, uint32_t alignement);
+    /* Un texte de plusieurs lignes ; voir `reflow_texte_long`, plus simple */
+    bool (*texte_long)(const ReflowSurface *s, ReflowTexte libelle, ReflowTexte texte, uint32_t lignes, uint32_t options, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
 } ReflowInterface;
+
+/* Les options d'un texte long, à additionner : numéroter les lignes ; des lettres toutes de même
+ * largeur, pour du code. Entrée garde alors les espaces du début de la ligne. */
+enum { REFLOW_NUMEROS = 1, REFLOW_CHASSE_FIXE = 2 };
 
 /* `nature` d'un geste. Tap, appui et appui long : au lever, selon la durée du contact.
  * Annulation : le geste en cours ne compte pas (cinq doigts, ou module remplacé). */
@@ -428,6 +434,14 @@ static inline void reflow_recevoir(void *sortie, ReflowTexte t) {
 static inline uint32_t reflow_champ(const ReflowInterface *ui, const ReflowSurface *s, ReflowTexte libelle, char *tampon, size_t capacite) {
     ReflowTampon b = { tampon, capacite };
     return ui->champ(s, libelle, reflow_texte(tampon), reflow_recevoir, &b);
+}
+
+/* Un texte de plusieurs lignes, gardé dans `tampon`, avec sélection, copier et coller. Ce qui
+ * dépasse la capacité du tampon est perdu. `lignes` : sa hauteur ; 0, tout ce qui reste de la
+ * surface. Rend true si le texte vient de changer. */
+static inline bool reflow_texte_long(const ReflowInterface *ui, const ReflowSurface *s, ReflowTexte libelle, char *tampon, size_t capacite, uint32_t lignes, uint32_t options) {
+    ReflowTampon b = { tampon, capacite };
+    return ui->texte_long(s, libelle, reflow_texte(tampon), lignes, options, reflow_recevoir, &b);
 }
 
 /* Les places et les caméras : seize nombres, colonne par colonne. On part de l'origine, puis

@@ -164,7 +164,13 @@ pub struct TableInterface {
     pub rubrique: extern "C" fn(*const TableSurface, Texte, *mut bool) -> bool,
     pub confirmer: extern "C" fn(*const TableSurface, Texte, Texte, *mut bool) -> bool,
     pub grand_texte: extern "C" fn(*const TableSurface, Texte, u32),
+    pub texte_long: extern "C" fn(*const TableSurface, Texte, Texte, u32, u32, Option<Ecrire>, *mut c_void) -> bool,
 }
+
+/// Les options d'un texte long, à additionner : numéroter les lignes ; des lettres toutes de
+/// même largeur, pour du code. Entrée garde alors les espaces du début de la ligne.
+pub const NUMEROS: u32 = 1;
+pub const CHASSE_FIXE: u32 = 2;
 
 /// De quel côté se range un grand texte.
 #[repr(u32)]
@@ -797,6 +803,11 @@ impl Tnt<'_> {
     }
 }
 
+/// Reçoit le texte qu'un champ vient de changer. Le noyau a fini de lire l'ancien.
+extern "C" fn recevoir(sortie: *mut c_void, t: Texte) {
+    unsafe { *(sortie as *mut String) = t.lire() }
+}
+
 /// Les éléments s'empilent de haut en bas ; la surface défile s'ils dépassent. Chacun répond
 /// sur place : `true` s'il vient d'être touché, ou si sa valeur vient de changer. Il se
 /// reconnaît à son libellé, d'une image à l'autre.
@@ -860,16 +871,20 @@ impl Interface<'_> {
     }
     /// Un champ de texte d'une ligne. Le toucher ouvre le clavier ; vide, il montre son libellé.
     pub fn champ(&self, libelle: &str, texte: &mut String) -> Champ {
-        extern "C" fn recevoir(sortie: *mut c_void, t: Texte) {
-            // Le noyau a fini de lire l'ancien texte
-            unsafe { *(sortie as *mut String) = t.lire() }
-        }
         let avant = Texte::de(texte);
         match (self.table().champ)(self.s, Texte::de(libelle), avant, Some(recevoir), texte as *mut String as *mut c_void) {
             0 => Champ::Rien,
             1 => Champ::Change,
             _ => Champ::Valide,
         }
+    }
+    /// Un texte de plusieurs lignes, qui défile, avec sélection, copier et coller. Vide, il montre
+    /// son libellé. `lignes` : sa hauteur ; 0, tout ce qui reste de la surface. `options` : 0,
+    /// `NUMEROS`, `CHASSE_FIXE`, ou `NUMEROS | CHASSE_FIXE`. Rend `true` si le texte vient de
+    /// changer.
+    pub fn texte_long(&self, libelle: &str, texte: &mut String, lignes: u32, options: u32) -> bool {
+        let avant = Texte::de(texte);
+        (self.table().texte_long)(self.s, Texte::de(libelle), avant, lignes, options, Some(recevoir), texte as *mut String as *mut c_void)
     }
     /// Un choix dans une liste qui se déplie ; la ligne montre celui en cours.
     pub fn menu(&self, libelle: &str, noms: &[&str], choisi: &mut usize) -> bool {

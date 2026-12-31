@@ -333,6 +333,7 @@ la même signature : chaque exemplaire reçoit la sienne.
 - **D'après Flow** : rubrique repliable, molettes pour une valeur précise.
 - **Depuis la 1.0** : rangée, champ de texte, menu, question à confirmer.
 - **Depuis la 1.4** : grand texte.
+- **Depuis la 1.9** : texte long.
 
 ### Ce qui s'ajoute à la 1.0
 
@@ -355,6 +356,26 @@ Un résultat, une heure, un compte à rebours : ce qui se lit de loin. Le module
 son côté (gauche, centre, droite), Reflow choisit la taille : deux fois et demie le texte courant,
 puis trois paliers plus petits si la largeur manque, puis plusieurs lignes. Une ligne seule garde
 la même hauteur à tous les paliers, et même vide : ce qui suit ne bouge pas.
+
+### Le texte long
+
+Un texte de plusieurs lignes, pour des notes ou du code. Le module garde le texte ; le curseur, la
+sélection et le défilement sont au noyau, qui les retient tant que Reflow est ouvert.
+
+- **Sa hauteur** se compte en lignes ; à zéro, il prend tout ce qui reste de la surface.
+- **Deux options** : les numéros de ligne, et la chasse fixe. En chasse fixe, Entrée garde les
+  espaces du début de la ligne.
+- **Toucher** place le curseur et ouvre le clavier. Glisser fait défiler ; un texte de plus de deux
+  hauteurs a aussi une poignée à droite.
+- **Un appui long**, ou deux touches rapides, choisit un mot. Deux poignées étendent la sélection,
+  et une barre propose Couper, Copier, Coller et Tout. L'appui long n'ouvre pas le clavier. Loin
+  d'un mot, ou en touchant le curseur, la barre ne propose que Coller et Tout.
+- **Retour** défait la sélection, puis ferme le clavier.
+- **Le presse-papiers** est celui d'Android. Un texte qu'il refuse, trop long, se colle quand même
+  dans Reflow.
+
+Une ligne trop large passe à la suivante, sans rien changer au texte. Le module reçoit le texte
+entier à chaque frappe. Reflow n'offre pas d'annulation : un module peut garder les textes d'avant.
 
 ### Le clavier flottant
 
@@ -773,5 +794,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.6 | suite du 1 et du 6 | module unique ; continuer sans fenêtre ; réglages de départ (1.6.2) | un minuteur dont on ferme la fenêtre |
 | 1.7 | 9 | le réseau : lire une adresse, en http ou https | une radio |
 | 1.8 | suite du 6 | la notification permanente : continuer hors de l'écran | la radio dans une autre application, tablette en veille |
+| 1.9 | suite du 3 | le texte long, le presse-papiers | un éditeur de texte |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

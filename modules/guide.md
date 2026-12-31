@@ -165,6 +165,7 @@ valeur vient de changer.
 | `potentiometre` | une valeur sur plusieurs ordres de grandeur |
 | `molettes` | une valeur exacte, chiffre par chiffre |
 | `champ` | un texte d'une ligne ; il ouvre le clavier |
+| `texte_long` | un texte de plusieurs lignes, avec sélection, copier et coller |
 | `rangee` | met les suivants côte à côte |
 | `rubrique` | un titre qui se déplie ; rend `true` tant qu'il est déplié |
 | `confirmer` | une question avant une action qu'on ne peut pas défaire |
@@ -173,6 +174,9 @@ valeur vient de changer.
   bouton : le geste en cours serait perdu.
 - Reflow choisit les couleurs et les tailles, d'après les réglages de l'utilisateur.
 - Un champ vide montre son libellé ; rempli, il ne montre plus que son texte.
+- `ui.texte_long("Notes", &mut self.texte, 0, 0)` prend toute la place qui reste : mettez-le en
+  dernier. Le troisième nombre est sa hauteur en lignes, le quatrième ses options : `NUMEROS`,
+  `CHASSE_FIXE`, ou les deux. En C, `reflow_texte_long`, dans un tampon.
 
 ## Un seul exemplaire
 
