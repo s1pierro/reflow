@@ -18,9 +18,11 @@
 //! `libre(F1:accueil 0.05 0.05 0.5 0.6;F2:jeu.1 …)` de l'arrière vers l'avant.
 
 use crate::draw::Rect;
+use crate::mesure;
 use crate::noyau::Noyau;
 use crate::ui::{id, sub_id, Id, Sense};
 use crate::widgets::{Cx, Icon, Scrolls};
+use std::time::Instant;
 
 /// L'exemplaire que montre une fenêtre : son module et son numéro.
 pub type Cle = (String, u32);
@@ -632,9 +634,12 @@ impl Fenetres {
             self.touchee = self.placees.iter().rev().find(|p| p.cadre.contains(*x, *y)).map(|p| p.id);
         }
         let montree = if self.plein() { 2 } else { 1 };
-        noyau.dire_vues(|c| if self.placees.iter().any(|p| matches!(&p.vue, Vue::Module(m) if m == c)) { montree } else { 0 });
+        let cachees = self.cachees();
+        noyau.dire_vues(|c| if self.placees.iter().zip(&cachees).any(|(p, cachee)| !cachee && matches!(&p.vue, Vue::Module(m) if m == c)) { montree } else { 0 });
         let (mut compiler, mut demande) = (false, None);
-        for p in self.placees.clone() {
+        for p in self.placees.clone().into_iter().zip(&cachees).filter(|(_, cachee)| !**cachee).map(|(p, _)| p) {
+            let debut = Instant::now();
+            noyau.repris = false;
             // En Free flow, tout le dessin de la fenêtre est restreint à son cadre
             self.habiller(cx, &p, noyau);
             if self.libre() && !self.plein() {
@@ -662,6 +667,10 @@ impl Fenetres {
             }
             cx.ui.socle = None;
             cx.clip(None);
+            if mesure::active() {
+                let nom = if let Vue::Module(c) = &p.vue { format!("{} {}", c.0, c.1) } else { "Accueil".into() };
+                mesure::fenetre(&nom, debut.elapsed(), !noyau.repris);
+            }
         }
         self.ecouter_plein(cx, noyau);
         let mut demande = self.menu(cx, noyau).or(demande);
@@ -693,6 +702,13 @@ impl Fenetres {
                 crate::android::reveiller();
             }
         }
+    }
+
+    /// Pour chaque fenêtre placée : une autre, devant, la couvre entièrement. Rien n'en est
+    /// dessiné, comme si elle était réduite.
+    fn cachees(&self) -> Vec<bool> {
+        let couvre = |a: &Rect, b: &Rect| a.x <= b.x && a.y <= b.y && a.right() >= b.right() && a.bottom() >= b.bottom();
+        self.placees.iter().enumerate().map(|(i, p)| self.placees[i + 1..].iter().any(|q| couvre(&q.cadre, &p.cadre))).collect()
     }
 
     /// La question posée avant de perdre un travail. Rend la demande qui attendait, si l'on

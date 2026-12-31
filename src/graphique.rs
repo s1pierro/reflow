@@ -10,6 +10,7 @@
 //! quand il s'arrête.
 
 use crate::contrat::{Point, TableGraphique, TableNoyau, TableSurface, Texte, CONTRAT, NUANCEUR_TEXTURE, NUANCEUR_UNI};
+use crate::reveils;
 use crate::ui::Id;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -121,12 +122,20 @@ struct Pages {
 /// Ce qu'un exemplaire a confié au processeur graphique.
 pub struct Carnet {
     textes: Nuanceurs,
+    /// Où se comptent les réveils de l'exemplaire (`reveils`).
+    pub place: usize,
     pages: Mutex<Pages>,
 }
 
 impl Carnet {
-    pub fn new(textes: Nuanceurs) -> Carnet {
-        Carnet { textes, pages: Mutex::default() }
+    pub fn new(textes: Nuanceurs, place: usize) -> Carnet {
+        Carnet { textes, place, pages: Mutex::default() }
+    }
+
+    /// Confie `d` au rendu ; la fenêtre de l'exemplaire se redessine, elle peut s'en servir.
+    fn demander(&self, d: Demande) {
+        reveils::marquer(self.place);
+        demander(d);
     }
 
     pub fn vide(&self) -> bool {
@@ -139,7 +148,7 @@ impl Carnet {
         p.ferme = true;
         let tout: Vec<u32> = p.connus.drain().map(|(n, _)| n).collect();
         if !tout.is_empty() {
-            demander(Demande::Liberer(tout));
+            self.demander(Demande::Liberer(tout));
         }
     }
 
@@ -190,7 +199,7 @@ impl Carnet {
         let numero = Self::noter(&mut p, "Maillage", bon);
         if numero != 0 {
             let indices = if indices.is_empty() { (0..n as u32).collect() } else { indices.to_vec() };
-            demander(Demande::Maillage { numero, points: points.to_vec(), indices });
+            self.demander(Demande::Maillage { numero, points: points.to_vec(), indices });
         }
         numero
     }
@@ -209,7 +218,7 @@ impl Carnet {
         };
         let numero = Self::noter(&mut p, "Image", bon);
         if numero != 0 {
-            demander(Demande::Image { numero, largeur, hauteur, pixels: pixels.map(|x| x.to_vec()), options });
+            self.demander(Demande::Image { numero, largeur, hauteur, pixels: pixels.map(|x| x.to_vec()), options });
         }
         numero
     }
@@ -226,7 +235,7 @@ impl Carnet {
         let numero = Self::noter(&mut p, &format!("Nuanceur « {nom} »"), bon.map(|b| b.0));
         if numero != 0 {
             p.nuanceurs.push(Confie { nom: nom.into(), numero, texte: texte.clone() });
-            demander(Demande::Nuanceur { numero, texte });
+            self.demander(Demande::Nuanceur { numero, texte });
         }
         numero
     }
@@ -239,7 +248,7 @@ impl Carnet {
         for d in &mut p.nuanceurs {
             if let Some((_, t)) = textes.iter().find(|t| t.0 == d.nom && t.1 != d.texte) {
                 d.texte = t.clone();
-                demander(Demande::Nuanceur { numero: d.numero, texte: t.clone() });
+                self.demander(Demande::Nuanceur { numero: d.numero, texte: t.clone() });
             }
         }
     }
@@ -249,6 +258,8 @@ impl Carnet {
         let mut p = verrou(&self.pages);
         let Some(nom) = p.nuanceurs.iter().find(|d| d.numero == numero).map(|d| d.nom.clone()) else { return false };
         Self::noter(&mut p, &format!("Nuanceur « {nom} »"), erreur.clone().map_or(Ok(numero), Err));
+        // Le refus se montre en bas de la fenêtre, ou en disparaît
+        reveils::marquer(self.place);
         true
     }
 
@@ -256,7 +267,7 @@ impl Carnet {
         let mut p = verrou(&self.pages);
         if p.connus.remove(&numero).is_some() {
             p.nuanceurs.retain(|d| d.numero != numero);
-            demander(Demande::Liberer(vec![numero]));
+            self.demander(Demande::Liberer(vec![numero]));
         }
     }
 
@@ -461,7 +472,7 @@ mod tests {
     use super::*;
 
     fn carnet(textes: &[(&str, &str)]) -> Carnet {
-        Carnet::new(Arc::new(RwLock::new(textes.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect())))
+        Carnet::new(Arc::new(RwLock::new(textes.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect())), 0)
     }
     const P: Point = Point::en(0., 0., 0.);
 

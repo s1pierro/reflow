@@ -72,6 +72,21 @@ pub struct DrawList {
     /// Les images à calculer d'abord, une par surface graphique.
     pub toiles: Vec<Toile>,
     clip: Option<Rect>,
+    /// Le prochain quadrilatère commence une tranche.
+    coupe: bool,
+}
+
+/// Un endroit de la liste (`DrawList::marquer`).
+#[derive(Clone, Copy)]
+pub struct Marque(usize, usize, usize);
+
+/// Un bout de la liste, à reposer tel quel dans une autre image.
+#[derive(Default)]
+pub struct Morceau {
+    vertices: Vec<Vertex>,
+    /// Leur début se compte depuis celui du morceau.
+    cmds: Vec<Cmd>,
+    toiles: Vec<Toile>,
 }
 
 impl DrawList {
@@ -80,6 +95,28 @@ impl DrawList {
         self.cmds.clear();
         self.toiles.clear();
         self.clip = None;
+    }
+
+    /// Retient où commence un morceau.
+    pub fn marquer(&mut self) -> Marque {
+        self.coupe = true;
+        Marque(self.vertices.len(), self.cmds.len(), self.toiles.len())
+    }
+
+    /// Copie ce qui a été dessiné depuis `m`.
+    pub fn relever(&self, m: Marque) -> Morceau {
+        Morceau {
+            vertices: self.vertices[m.0..].to_vec(),
+            cmds: self.cmds[m.1..].iter().map(|c| Cmd { first: c.first - m.0, ..*c }).collect(),
+            toiles: self.toiles[m.2..].to_vec(),
+        }
+    }
+
+    pub fn rejouer(&mut self, m: &Morceau) {
+        let debut = self.vertices.len();
+        self.vertices.extend_from_slice(&m.vertices);
+        self.cmds.extend(m.cmds.iter().map(|c| Cmd { first: c.first + debut, ..*c }));
+        self.toiles.extend_from_slice(&m.toiles);
     }
 
     pub fn set_clip(&mut self, clip: Option<Rect>) {
@@ -91,9 +128,9 @@ impl DrawList {
     }
 
     fn push_image(&mut self, q: [Vertex; 4], image: Option<u64>) {
-        let clip = self.clip;
+        let (clip, coupe) = (self.clip, std::mem::take(&mut self.coupe));
         match self.cmds.last_mut() {
-            Some(c) if c.clip == clip && c.image == image => c.count += 6,
+            Some(c) if !coupe && c.clip == clip && c.image == image => c.count += 6,
             _ => self.cmds.push(Cmd { first: self.vertices.len(), count: 6, clip, image }),
         }
         self.vertices.extend_from_slice(&[q[0], q[1], q[2], q[2], q[1], q[3]]);

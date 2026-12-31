@@ -301,7 +301,11 @@ rappeler. Ces adresses de fonctions resteraient celles de l'ancienne version apr
 remplacement à chaud, ce qu'interdit le point 1 bis.
 
 Le noyau n'appelle le module que s'il y a une raison : un doigt, un changement de taille, un
-réveil demandé par le module. Sinon, rien ne se calcule.
+réveil demandé par le module. Sinon, rien ne se calcule. Depuis la 1.2, cela vaut fenêtre par
+fenêtre : celle à qui rien n'est arrivé garde son dernier dessin, reposé sans appeler son module,
+et une fenêtre couverte par une autre n'est pas dessinée. Un module qui change sans qu'on le
+touche doit donc appeler `reveiller` : sa fenêtre, et elle seule, se redessine. La fonction garde
+la même signature : chaque exemplaire reçoit la sienne.
 
 ### La disposition
 
@@ -643,5 +647,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 0.9 | 6 | modules relancés au lancement, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |
 | 1.0 | reste du 3 et du 6 | champ de texte, menus, molettes, rubriques, rangées ; applets ; guide pour écrire un module | écrire un module sans aide |
 | 1.1 | suite du 6 | le bureau peut rester vide ; l'Accueil s'ouvre depuis la barre du bas | fermer toutes ses fenêtres |
+| 1.2 | suite du 3 | chaque fenêtre ne se redessine que si elle le demande ; durée d'une image et part de chaque fenêtre | un jeu qui tourne sans redessiner ses voisines |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

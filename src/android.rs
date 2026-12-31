@@ -156,6 +156,7 @@ fn now() -> f64 {
 
 /// Redessine dès que possible : appelé hors du thread de rendu (le pilote).
 pub fn reveiller() {
+    crate::reveils::noter();
     if let Ok(mut s) = SHARED.lock() {
         s.redraw = true;
     }
@@ -312,9 +313,11 @@ fn render_loop() -> Result<(), String> {
             log("passage à l'arrière-plan refusé");
         }
         dl.clear();
+        let debut = Instant::now();
         let mut cx = Cx { ui, text: &mut text, dl: &mut dl, dp, theme: Default::default() };
         let scene = app.frame(&mut cx, Rect::new(0.0, 0.0, w, h), dt);
         ui.end_frame();
+        let dessin = debut.elapsed();
         // Les réglages changés s'enregistrent une fois le doigt levé, pas à chaque pas
         // d'un curseur
         if ui.doigts() == 0 {
@@ -323,7 +326,11 @@ fn render_loop() -> Result<(), String> {
                 fichier = None;
             }
         }
+        let envoi = Instant::now();
         let juges = render.draw(w, h, &scene, &dl, &mut text);
+        if crate::mesure::active() {
+            crate::mesure::image(debut, dessin, envoi.elapsed());
+        }
         juges.iter().for_each(|(n, e)| app.noyau.juger(*n, e));
         crate::pilote::apres_dessin(w as usize, h as usize, || render.lire_pixels(w as usize, h as usize));
         if !egl.swap() {

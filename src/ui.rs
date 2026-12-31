@@ -52,8 +52,9 @@ pub enum Sense {
     Gestes(Mode),
 }
 
+/// Une zone touchable déclarée à une image.
 #[derive(Clone, Copy)]
-struct Region {
+pub struct Region {
     id: Id,
     rect: Rect,
     clip: Option<Rect>,
@@ -266,6 +267,34 @@ impl Ui {
     /// Combien de zones touchables sont déjà déclarées à cette image.
     pub fn rang(&self) -> usize {
         self.next.len()
+    }
+
+    /// Les zones déclarées à cette image depuis `rang`.
+    pub fn depuis(&self, rang: usize) -> Vec<Region> {
+        self.next[rang..].to_vec()
+    }
+
+    /// Déclare de nouveau les zones d'une image précédente : ce qu'elles couvrent n'a pas changé.
+    pub fn redeclarer(&mut self, zones: &[Region]) {
+        self.next.extend_from_slice(zones);
+    }
+
+    /// Un doigt, un geste, le clavier ou une réponse attend l'une de ces zones : ce qui les a
+    /// déclarées doit se redessiner.
+    pub fn concerne(&self, zones: &[Region]) -> bool {
+        let (s, tient) = (&self.saisie, |p: &Pointer, k: Id| matches!(p.owner, Owner::Widget(w) | Owner::Scroll(w) | Owner::Gestes(w) if w == k));
+        zones.iter().map(|z| z.id).any(|k| {
+            self.pointers.iter().any(|p| tient(p, k))
+                || self.clicks.contains(&k)
+                || self.double_taps.contains(&k)
+                || self.drags.contains_key(&k)
+                || self.scrolls.contains_key(&k)
+                || self.recus.contains_key(&k)
+                || self.moteurs.get(&k).is_some_and(Moteur::en_attente)
+                || s.cible == Some(k)
+                || s.demande == Some(k)
+                || self.dessus.attend(k)
+        })
     }
 
     /// Déclare une zone à gestes, au `rang` donné : les éléments déclarés depuis restent

@@ -15,6 +15,7 @@
 //! - `graphique`, `toiles` : leurs images, ce que le module demande et ce qu'OpenGL en fait ;
 //! - `pannes`, `versions` : la faute notée, le module figé, la version précédente ;
 //! - `dessus` : les menus et les questions des modules, par-dessus tout ;
+//! - `reveils` : quelle fenêtre redessiner ; `mesure` : ce que coûte une image ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
@@ -35,11 +36,13 @@ pub mod gles;
 pub mod graphique;
 pub mod interface;
 pub mod math;
+pub mod mesure;
 pub mod noyau;
 pub mod pannes;
 pub mod pilote;
 pub mod potentiometre;
 pub mod reglages;
+pub mod reveils;
 pub mod renderer;
 pub mod shell;
 pub mod surfaces;

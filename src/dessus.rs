@@ -22,6 +22,8 @@ pub struct Etat {
     deroule: Option<Id>,
     demande: Option<Dessus>,
     reponse: Option<(Id, usize)>,
+    /// Combien de demandes jusqu'ici : un élément qui en fait une se redessine à chaque image.
+    demandes: u32,
 }
 
 impl Etat {
@@ -35,7 +37,17 @@ impl Etat {
 
     /// Le premier demandé passe ; un seul se montre à la fois.
     pub fn demander(&mut self, d: Dessus) {
+        self.demandes = self.demandes.wrapping_add(1);
         self.demande.get_or_insert(d);
+    }
+
+    pub fn demandes(&self) -> u32 {
+        self.demandes
+    }
+
+    /// Cet élément a sa liste dépliée, ou une réponse à lire.
+    pub fn attend(&self, k: Id) -> bool {
+        self.deroule == Some(k) || self.reponse.is_some_and(|r| r.0 == k)
     }
 }
 

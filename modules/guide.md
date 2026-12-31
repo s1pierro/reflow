@@ -113,7 +113,7 @@ lancer une exception. En Rust, un `panic` est déjà rattrapé.
 | Fonction | Quand | Ce qu'on y fait |
 |---|---|---|
 | `creer` | à l'ouverture, au lancement de Reflow, après un remplacement | relire l'état, demander une fenêtre |
-| `dessiner` | à chaque image, une fois par surface | montrer, et répondre aux touches |
+| `dessiner` | quand sa fenêtre doit changer, une fois par surface | montrer, et répondre aux touches |
 | `sauver` | quand le doigt se lève, avant un remplacement, à l'arrière-plan | écrire l'état |
 | `detruire` | à la fermeture, ou une fois remplacé | arrêter ses fils ; en Rust, c'est `Drop` |
 
@@ -168,6 +168,14 @@ valeur vient de changer.
 `noyau.applet("horloge", "2:30")` montre une icône et un mot dans la barre, même sans fenêtre.
 Le toucher ouvre un volet : `dessiner` reçoit alors une surface nommée `applet`. En C,
 `reflow_applet(noyau)->montrer(…)` et `REFLOW_APPLET`.
+
+## Quand la fenêtre se redessine
+
+Après un doigt sur elle, un changement de taille ou d'apparence, et quand le module appelle
+`reveiller`. Sinon, Reflow repose son dernier dessin sans appeler `dessiner`. Un module qui change
+tout seul, une horloge par exemple, appelle donc `reveiller` à chaque changement ; un jeu appelle
+plutôt `animer`, qui demande l'image suivante. Panneau Interface, onglet Système, « Mesurer les
+images » dit ce que coûte chaque fenêtre.
 
 ## Un travail long
 

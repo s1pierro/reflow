@@ -12,7 +12,8 @@
 //!   cause est retenu, avec son état, jusqu'à ce qu'on le relance ou que son code change.
 //! - **La version précédente** de chaque module est gardée (`versions`).
 //! - **Une fenêtre** s'ouvre quand l'exemplaire demande des surfaces (`reflow.surfaces`) ; à
-//!   chaque image, le noyau les place et prête chacune au module, qui la remplit.
+//!   chaque image, le noyau les place et prête chacune au module, qui la remplit. Une fenêtre
+//!   à qui rien n'est arrivé garde son dernier dessin (`Souvenir`), sans appeler le module.
 //! - Les états sont gardés dans `Reflow/espace.txt`, en texte.
 //!
 //! Rien n'est jamais retiré de la mémoire : ni une bibliothèque ouverte, ni la table donnée à
@@ -20,16 +21,18 @@
 
 use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
 use crate::contrat::{TableApplet, TableFenetre, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT};
-use crate::draw::Rect;
+use crate::draw::{Morceau, Rect};
 use crate::fenetres::{bouton_atelier, id_de, Cle, Modele, Titre};
 use crate::graphique::{self, Carnet, Nuanceurs};
 use crate::interface::{self, Element};
+use crate::mesure;
 use crate::pannes::{self, pendant, Constat};
+use crate::reveils;
 use crate::surfaces::{Nature, Noeud, Parts};
 use crate::tnt;
-use crate::ui::{id, sub_id, Id};
+use crate::ui::{id, sub_id, Id, Region};
 use crate::versions::Registre;
-use crate::widgets::{Cx, Icon, Scrolls};
+use crate::widgets::{Cx, Icon, Scrolls, Theme};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -105,10 +108,6 @@ fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-extern "C" fn reveiller() {
-    crate::android::reveiller();
-}
-
 extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
     let (s, nom) = unsafe { (&*(n as *const Service), nom.lire()) };
     match nom.as_str() {
@@ -145,7 +144,7 @@ extern "C" fn decouper(n: *const TableNoyau, arbre: Texte) -> bool {
     if let Ok(a) = r {
         *verrou(&s.arbre) = Some(Arc::new(a));
     }
-    reveiller();
+    crate::android::reveiller();
     bon
 }
 
@@ -156,7 +155,7 @@ fn poser_applet(n: *const TableNoyau, a: Option<(String, String)>) {
     let mut place = verrou(&s.applet);
     if *place != a {
         *place = a;
-        reveiller();
+        crate::android::reveiller();
     }
 }
 
@@ -175,7 +174,7 @@ extern "C" fn minimum(n: *const TableNoyau, largeur: f32, hauteur: f32) {
     let borne = |v: f32| if v.is_finite() { v.clamp(0.0, 4000.0) } else { 0.0 };
     let (s, voulu) = (unsafe { &*(n as *const Service) }, (borne(largeur), borne(hauteur)));
     if std::mem::replace(&mut *verrou(&s.minimum), voulu) != voulu {
-        reveiller();
+        crate::android::reveiller();
     }
 }
 
@@ -184,7 +183,7 @@ extern "C" fn plein_ecran(n: *const TableNoyau, oui: bool) {
     s.plein.store(if oui { 1 } else { 2 }, Relaxed);
     // Rendre l'écran peut se demander de n'importe où ; le prendre, seulement en dessinant
     if !oui && s.vue.load(Relaxed) == 2 {
-        reveiller();
+        crate::android::reveiller();
     }
 }
 
@@ -211,16 +210,17 @@ struct Vivant {
 impl Vivant {
     /// Crée un exemplaire ; en cas d'échec, dit pourquoi.
     fn creer(c: &Charge, numero: u32, etat: &str) -> Result<Vivant, String> {
+        let place = reveils::place();
         let noyau = TableNoyau {
             contrat: CONTRAT,
             taille: std::mem::size_of::<TableNoyau>() as u32,
-            reveiller,
+            reveiller: reveils::fonction(place),
             piece: donner_piece,
             ligne: dire_ligne,
             panne: dire_panne,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone()) }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place) }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -237,6 +237,10 @@ impl Vivant {
     }
     fn service(&self) -> &Service {
         unsafe { &*self.service }
+    }
+    /// Combien de fois il a demandé à se redessiner.
+    fn reveils(&self) -> u32 {
+        reveils::compte(self.service().carnet.place)
     }
     /// Fait travailler le module ; il répond de ce qui arrive avant son retour.
     fn pendant<R>(&self, quoi: &str, surface: &str, f: impl FnOnce() -> R) -> R {
@@ -270,6 +274,24 @@ impl Vivant {
     }
 }
 
+/// Tout ce dont dépend le dessin d'une fenêtre, à part le module lui-même.
+#[derive(PartialEq)]
+struct Cadre {
+    r: Rect,
+    socle: Option<Rect>,
+    dp: f32,
+    theme: Theme,
+    vue: u32,
+    reveils: u32,
+}
+
+/// Le dernier dessin d'une fenêtre, à reposer tel quel tant que rien n'a changé.
+struct Souvenir {
+    cadre: Cadre,
+    arbre: Arc<Noeud>,
+    dessin: Morceau,
+}
+
 struct Exemplaire {
     numero: u32,
     vivant: Option<Vivant>,
@@ -288,6 +310,12 @@ struct Exemplaire {
     /// Ses zones à gestes à la dernière image, et l'exemplaire qui les avait déclarées.
     zones: Vec<Id>,
     dessine: *mut c_void,
+    /// Son dernier dessin, s'il peut resservir ; ce qu'on y touchait, et ses éléments.
+    souvenir: Option<Souvenir>,
+    touchables: Vec<Region>,
+    elements: Vec<Element>,
+    /// Il est à l'écran à cette image.
+    montre: bool,
 }
 
 const INCHANGE: &str = "Rien n'a changé.";
@@ -298,7 +326,7 @@ const MINI: f32 = 48.0;
 
 impl Exemplaire {
     fn neuf(numero: u32, etat: String) -> Exemplaire {
-        Exemplaire { numero, vivant: None, etat, panne: None, retenu: None, fenetre: false, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut() }
+        Exemplaire { numero, vivant: None, etat, panne: None, retenu: None, fenetre: false, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut(), souvenir: None, touchables: Vec::new(), elements: Vec::new(), montre: false }
     }
     fn a_fenetre(&self) -> bool {
         self.vivant.map_or(self.fenetre && self.panne.is_some(), |v| v.arbre().is_some())
@@ -404,8 +432,10 @@ pub struct Noyau {
     espace: Option<(PathBuf, String)>,
     /// La disposition des fenêtres, en texte : la première ligne d'`espace.txt`.
     pub disposition: String,
-    /// Les éléments touchables de la dernière image, avec leur fenêtre.
+    /// Les éléments du volet ouvert, à la dernière image.
     elements: Vec<(Cle, Element)>,
+    /// La dernière fenêtre dessinée l'a été en reposant son dessin d'avant.
+    pub repris: bool,
     versions: Registre,
     /// Ce qui a arrêté Reflow la dernière fois, si aucun module n'est en cause.
     pub arret: Option<String>,
@@ -662,6 +692,8 @@ impl Noyau {
             let relancer = !change.is_empty();
             *place = en_place;
             drop(place);
+            // Une pièce échangée peut dessiner autrement
+            m.exemplaires.iter_mut().for_each(|e| e.souvenir = None);
             // Une version corrigée relance ce qui était en panne
             if relancer {
                 m.exemplaires.iter_mut().filter(|e| e.vivant.is_none() && !e.attend(&codes, false)).for_each(|e| e.lancer(c));
@@ -780,6 +812,8 @@ impl Noyau {
     /// Remplit le volet d'un applet ; rend la hauteur de son contenu, s'il s'est dessiné.
     pub fn volet(&mut self, cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect) -> Option<f32> {
         let (_, e) = self.exemplaire(&c.0, c.1).ok()?;
+        // Ce qu'on fait dans le volet peut changer la fenêtre
+        e.souvenir = None;
         let v = e.vivant?;
         let (f, base) = (v.table.dessiner?, zone_volet(c));
         let r = interface::dessiner(cx, scrolls, r, base, APPLET, |s: *const TableSurface| v.pendant("le dessin", APPLET, || f(v.corps, s)));
@@ -856,20 +890,42 @@ impl Noyau {
     /// Oublie les éléments de l'image précédente ; à appeler avant les fenêtres.
     pub fn commencer_image(&mut self) {
         self.elements.clear();
+        self.modules.iter_mut().flat_map(|m| &mut m.exemplaires).for_each(|e| e.montre = false);
     }
 
-    pub fn elements(&self) -> &[(Cle, Element)] {
-        &self.elements
+    /// Les éléments touchables de la dernière image, avec leur exemplaire.
+    pub fn elements(&self) -> Vec<(Cle, Element)> {
+        let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter(|e| e.montre).map(move |e| (m, e)));
+        let fenetres = tous.flat_map(|(m, e)| e.elements.iter().map(move |x| ((m.nom.clone(), e.numero), x.clone())));
+        fenetres.chain(self.elements.iter().cloned()).collect()
     }
 
-    /// Remplit la fenêtre de l'exemplaire `c` : chaque surface à sa place, puis le module.
+    /// Remplit la fenêtre de l'exemplaire `c` : chaque surface à sa place, puis le module. Si
+    /// rien ne lui demande de changer, son dernier dessin est reposé sans appeler le module.
     /// Vrai si l'on demande de compiler et charger les modules.
     pub fn dessiner(&mut self, cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, etape: Option<&str>) -> bool {
         let precedente = self.versions.a_precedente(&c.0);
         let erreur = self.modules.iter().find(|m| m.nom == c.0).and_then(|m| m.erreur.clone());
+        self.repris = false;
         let Ok((_, e)) = self.exemplaire(&c.0, c.1) else { return false };
         e.fenetre = true;
         if let (Some(v), Some(arbre)) = (e.vivant, e.vivant.and_then(|v| v.arbre())) {
+            e.montre = true;
+            // Lu avant le dessin : un réveil demandé pendant vaut pour l'image suivante
+            let cadre = Cadre { r, socle: cx.ui.socle, dp: cx.dp, theme: cx.theme, vue: v.service().vue.load(Relaxed), reveils: v.reveils() };
+            let touchee = cx.ui.concerne(&e.touchables);
+            let bon = e.souvenir.take().filter(|s| s.cadre == cadre && Arc::ptr_eq(&s.arbre, &arbre));
+            if let Some(s) = bon.filter(|_| !touchee && e.dessine == v.corps && v.panne().is_none() && !mesure::tout()) {
+                cx.dl.rejouer(&s.dessin);
+                cx.ui.redeclarer(&e.touchables);
+                cx.clip(None);
+                e.souvenir = Some(s);
+                self.repris = true;
+                return false;
+            }
+            let (marque, rang) = (cx.dl.marquer(), cx.ui.rang());
+            let (demandes, questions) = (reveils::total(), cx.ui.dessus.demandes());
+            let mut anime = false;
             // Un exemplaire remplacé pendant un geste : le nouveau n'en a pas vu le début
             if e.dessine != v.corps {
                 e.zones.iter().for_each(|z| cx.ui.annuler_gestes(*z));
@@ -909,14 +965,16 @@ impl Noyau {
                         });
                         zones.and_then(|z| {
                             e.zones.extend(z);
-                            cx.dl.toiles.extend(toile.transpose()?);
+                            let toile = toile.transpose()?;
+                            anime |= toile.as_ref().is_some_and(|t| t.anime);
+                            cx.dl.toiles.extend(toile);
                             r
                         })
                     }
                     (_, None) => Ok(Vec::new()),
                 };
                 match r {
-                    Ok(x) => elements.extend(x.into_iter().map(|x| (c.clone(), x))),
+                    Ok(x) => elements.extend(x),
                     Err(p) => dire_panne(v.service as *const TableNoyau, Texte::de(&p)),
                 }
                 // Une panne : ne plus rien demander à cet exemplaire
@@ -964,9 +1022,18 @@ impl Noyau {
                 let (w, h) = if l.colonnes { (large, long) } else { (long, large) };
                 let teinte = if cx.ui.pressed(k) { col.accent } else { [0x6C, 0x6C, 0x80, 140] };
                 cx.dl.rrect(Rect::new(bande.cx() - w / 2.0, bande.cy() - h / 2.0, w, h), large / 2.0, teinte);
-                elements.push((c.clone(), Element { surface: String::new(), sorte: "limite", libelle: l.cles.join(" | "), rect: bande }));
+                elements.push(Element { surface: String::new(), sorte: "limite", libelle: l.cles.join(" | "), rect: bande });
             }
-            self.elements.extend(elements);
+            e.elements = elements;
+            e.touchables = cx.ui.depuis(rang);
+            cx.clip(None);
+            // Un doigt change l'état après le dessin de ce qu'il touche : cette image est déjà en
+            // retard, et la suivante doit être redessinée. De même tant que le module s'anime,
+            // tient une question ouverte, ou vient de demander quelque chose
+            let suite = touchee || anime || cx.ui.concerne(&e.touchables) || demandes != reveils::total() || questions != cx.ui.dessus.demandes();
+            if e.vivant.is_some() && !suite {
+                e.souvenir = Some(Souvenir { cadre, arbre, dessin: cx.dl.relever(marque) });
+            }
         } else if let Some(p) = e.panne.clone() {
             let choix = montrer_panne(cx, scrolls, c, r, &p, precedente);
             let compiler = matches!(choix, Some(Remede::Revenir));
@@ -1371,6 +1438,61 @@ mod tests {
         n.enregistrer();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[absent 4]\n\\[clé] = 1\n\n[compteur 3]\nvaleur = 50\n\n");
         std::fs::remove_file(f).unwrap();
+    }
+
+    static FOIS: AtomicU32 = AtomicU32::new(0);
+    /// Compte ses dessins.
+    struct Temoin(Vu);
+    impl Contrat for Temoin {
+        const NOM: &'static str = "temoin";
+        const TITRE: &'static str = "Témoin";
+        const VERSION: &'static str = "1";
+        fn creer(n: Vu, _: &Etat) -> Option<Self> {
+            n.decouper("page interface");
+            Some(Temoin(n))
+        }
+        fn sauver(&self, _: &mut Etat) {}
+        fn dessiner(&mut self, s: &Surface) {
+            FOIS.fetch_add(1, Relaxed);
+            if s.interface().bouton("Réveiller") {
+                self.0.reveiller();
+            }
+        }
+    }
+    static TEMOIN: TableModule = table::<Temoin>();
+
+    #[test]
+    fn une_fenetre_ne_se_redessine_que_si_elle_le_demande() {
+        let mut b = Banc::new();
+        let mut n = Noyau::default();
+        n.installer("temoin", Ouvert { empreinte: 1, table: &TEMOIN, pieces: Vec::new() }).unwrap();
+        n.installer("compteur", o(1, &V1, 1, &UN)).unwrap();
+        // Les autres tests demandent aussi des images : attendre une image calme
+        let calme = |b: &mut Banc, n: &mut Noyau| {
+            (0..1000).any(|_| {
+                let avant = FOIS.load(Relaxed);
+                b.image(n);
+                FOIS.load(Relaxed) == avant
+            })
+        };
+        assert!(calme(&mut b, &mut n));
+        // Reposée, elle garde ses éléments, et ses touches répondent
+        assert!(n.elements().iter().any(|(c, e)| c.0 == "temoin" && e.libelle == "Réveiller"));
+        let avant = FOIS.load(Relaxed);
+        b.toucher(&mut n, "temoin", 1, "Réveiller");
+        b.image(&mut n);
+        assert!(FOIS.load(Relaxed) >= avant + 2);
+        assert!(calme(&mut b, &mut n));
+        // Le réveil d'un autre fil n'en redessine qu'une
+        let avant = FOIS.load(Relaxed);
+        let autre = n.vivant(&("compteur".into(), 1)).unwrap();
+        (autre.service().table.reveiller)();
+        b.image(&mut n);
+        assert_eq!(FOIS.load(Relaxed), avant);
+        let elle = n.vivant(&("temoin".into(), 1)).unwrap();
+        (elle.service().table.reveiller)();
+        b.image(&mut n);
+        assert_eq!(FOIS.load(Relaxed), avant + 1);
     }
 
     #[test]

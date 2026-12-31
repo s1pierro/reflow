@@ -13,6 +13,7 @@ use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
 use crate::gestes::ReglagesGestes;
 use crate::math::Mat4;
+use crate::mesure;
 use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
 use crate::ui::{id, sub_id, Id};
@@ -29,7 +30,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, applet <module> [numéro], plein <module> [numéro], retour, decharger";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, applet <module> [numéro], plein <module> [numéro], mesure [oui|non|tout|fenetre], retour, decharger";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -736,6 +737,20 @@ impl App {
                     None => "Ces réglages ne sont pas enregistrés.".to_string(),
                 };
                 cx.paragraph(&mut b, &ou);
+                cx.section(&mut b, "MESURE");
+                let mut mesure = mesure::active();
+                cx.toggle(&mut b, sub_id(scroll, 42), "Mesurer les images", &mut mesure);
+                if mesure != mesure::active() {
+                    mesure::activer(mesure);
+                }
+                if mesure {
+                    let mut tout = mesure::tout();
+                    cx.toggle(&mut b, sub_id(scroll, 43), "Tout redessiner, pour comparer", &mut tout);
+                    if tout != mesure::tout() {
+                        mesure::tout_redessiner(tout);
+                    }
+                    mesure::texte().lines().for_each(|l| cx.paragraph(&mut b, l));
+                }
                 cx.section(&mut b, "PILOTAGE");
                 cx.paragraph(&mut b, "Laisser une autre application (Debian, par Termux) piloter celle-ci par le bus d'Android : toucher l'écran, ouvrir les panneaux, faire des captures. Chaque commande doit porter le jeton écrit dans pilote/jeton, à côté des réglages, tiré au hasard à chaque armement. Désarmé à chaque lancement, sauf si son armement est mémorisé.");
                 let mut arme = crate::pilote::arme();
@@ -869,6 +884,18 @@ impl App {
                 let n = m.get(2).map_or(Ok(1), |v| v.parse().map_err(|_| format!("« {v} » : un nombre entier")))?;
                 self.fenetres.prendre_plein(&(nom.clone(), n)).then(|| format!("{nom} {n} en plein écran")).ok_or(format!("{nom} {n} n'a pas de fenêtre"))
             })(),
+            "mesure" => match m.get(1).map(|s| s.as_str()) {
+                None => Ok(mesure::texte()),
+                Some(v @ ("oui" | "non")) => {
+                    mesure::activer(v == "oui");
+                    Ok(if v == "oui" { "mesure commencée" } else { "mesure arrêtée" }.to_string())
+                }
+                Some(v @ ("tout" | "fenetre")) => {
+                    mesure::tout_redessiner(v == "tout");
+                    Ok(if v == "tout" { "tout se redessine à chaque image" } else { "chaque fenêtre se redessine à sa demande" }.to_string())
+                }
+                Some(v) => Err(format!("« {v} » : oui, non, tout ou fenetre")),
+            },
             "retour" => {
                 self.retour();
                 Ok(if self.arriere_plan { "à l'arrière-plan" } else { "refermé" }.to_string())
