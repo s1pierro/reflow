@@ -22,7 +22,7 @@ Termux : panneau Modules, « Compiler et charger ».
    effacée.
 2. Un module est un dossier de `/sdcard/Reflow/modules/` : `module.rs` (ou `.c`, `.cpp`), ses
    pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Un carnet,
-   un minuteur, deux compteurs, un essai des gestes, un clavier de notes, un petit jeu et des pannes provoquées
+   un minuteur, une calculatrice, deux compteurs, un essai des gestes, un clavier de notes, un petit jeu et des pannes provoquées
    exprès servent d'exemples ; Reflow les pose s'ils manquent, et
    les met à jour tant qu'ils sont restés tels quels. Un dossier que vous avez modifié n'est jamais touché.
 3. Seul ce qui a changé est recompilé. Une pièce changée est échangée sans toucher aux

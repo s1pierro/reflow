@@ -226,6 +226,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 | Dossier | Ce qu'il montre |
 |---|---|
 | `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
+| `calculatrice` | grand texte, rangées de boutons, deux surfaces découpées, état gardé |
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie (C) |
 | `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |
 | `gestes` | les gestes, sur une surface graphique |
