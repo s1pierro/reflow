@@ -11,8 +11,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Au premier lancement ; ensuite, c'est la liste de l'utilisateur.
-const STATIONS: [(&str, &str); 7] = [
+/// Au premier lancement ; ensuite, c'est la liste de l'utilisateur. Une nouvelle s'ajoute à la
+/// fin : elle vient alors, une seule fois, au bout de sa liste.
+const STATIONS: [(&str, &str); 9] = [
     ("FIP", "https://icecast.radiofrance.fr/fip-midfi.mp3"),
     ("France Inter", "https://icecast.radiofrance.fr/franceinter-midfi.mp3"),
     ("France Culture", "https://icecast.radiofrance.fr/franceculture-midfi.mp3"),
@@ -20,7 +21,11 @@ const STATIONS: [(&str, &str); 7] = [
     ("France Info", "https://icecast.radiofrance.fr/franceinfo-midfi.mp3"),
     ("Radio Nova", "http://novazz.ice.infomaniak.ch/novazz-128.mp3"),
     ("TSF Jazz", "http://tsfjazz.ice.infomaniak.ch/tsfjazz-high.mp3"),
+    ("Radio Paradise", "https://stream.radioparadise.com/aac-128"),
+    ("Mouv'", "https://icecast.radiofrance.fr/mouv-midfi.mp3"),
 ];
+/// Combien en proposait la version 1, qui ne le notait pas.
+const PREMIERES: usize = 7;
 
 /// En trames : ce qu'il faut d'avance pour commencer, ce qu'on garde au plus, et ce qui attend
 /// dans le mixeur. L'avance couvre les hésitations du réseau.
@@ -602,6 +607,7 @@ impl Radio {
 
     fn ecrire_liste(&self, etat: &mut Etat) {
         etat.ecrire("choisie", self.choisie);
+        etat.ecrire("connues", STATIONS.len());
         etat.ecrire("stations", self.stations.len());
         for (i, (nom, adresse)) in self.stations.iter().enumerate() {
             etat.ecrire(&format!("nom{i}"), nom);
@@ -685,17 +691,22 @@ impl Radio {
 impl Module for Radio {
     const NOM: &'static str = "radio";
     const TITRE: &'static str = "Radio";
-    const VERSION: &'static str = "1";
+    const VERSION: &'static str = "2";
     const UNIQUE: bool = true;
 
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Radio> {
         let nombre: usize = etat.lire("stations", usize::MAX);
-        let stations: Vec<(String, String)> = if nombre == usize::MAX {
-            STATIONS.iter().map(|(n, a)| (n.to_string(), a.to_string())).collect()
+        let (mut stations, connues): (Vec<(String, String)>, usize) = if nombre == usize::MAX {
+            (Vec::new(), 0)
         } else {
             let lue = |i: usize| (etat.lire(&format!("nom{i}"), String::new()), etat.lire(&format!("adresse{i}"), String::new()));
-            (0..nombre.min(500)).map(lue).filter(|s| !s.0.is_empty() && !s.1.is_empty()).collect()
+            ((0..nombre.min(500)).map(lue).filter(|s| !s.0.is_empty() && !s.1.is_empty()).collect(), etat.lire("connues", PREMIERES))
         };
+        for (n, a) in STATIONS.iter().skip(connues) {
+            if !stations.iter().any(|s| s.0 == *n) {
+                stations.push((n.to_string(), a.to_string()));
+            }
+        }
         let partage = Arc::new(Partage { commun: Mutex::new(Commun { voulue: None, tour: 0, quitter: false, phase: Phase::Arret, titre: String::new() }), signal: Condvar::new() });
         let p = partage.clone();
         let fil = std::thread::spawn(move || garder(noyau, || (), || tourner(noyau, &p)));
