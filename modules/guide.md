@@ -279,6 +279,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 |---|---|
 | `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
 | `calculatrice` | grand texte, rangées de boutons, deux surfaces découpées, état gardé |
+| `explorateur` | fichiers, surfaces qui changent, actions, questions, travail dans un fil (Rust) |
 | `radio` | réseau, décodeur d'Android, son continu, sans fenêtre, liste (Rust) |
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |
 | `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |
