@@ -14,7 +14,7 @@ use std::fmt::Display;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::str::FromStr;
 
-pub const CONTRAT: u32 = 2;
+pub const CONTRAT: u32 = 3;
 
 // ---- Les formes partagées avec le noyau, les mêmes que dans contrat.h ----
 
@@ -62,8 +62,8 @@ pub struct TableModule {
     pub creer: extern "C" fn(*const TableNoyau, Texte) -> *mut c_void,
     pub sauver: extern "C" fn(*mut c_void, Ecrire, *mut c_void),
     pub detruire: extern "C" fn(*mut c_void),
-    /// PROVISOIRE (0.4) : le bouton « Essai » du panneau Modules, avant les surfaces.
-    pub essai: extern "C" fn(*mut c_void),
+    /// Remplit une surface de la fenêtre. Absente, le module n'a rien à montrer.
+    pub dessiner: Option<extern "C" fn(*mut c_void, *const TableSurface)>,
 }
 unsafe impl Sync for TableModule {}
 
@@ -75,6 +75,41 @@ pub struct TablePiece {
     pub fonctions: *const c_void,
 }
 unsafe impl Sync for TablePiece {}
+
+/// Une surface à dessiner, valable le temps de l'appel de `dessiner`.
+#[repr(C)]
+pub struct TableSurface {
+    pub contrat: u32,
+    pub taille: u32,
+    pub nom: Texte,
+    /// En dp.
+    pub largeur: f32,
+    pub hauteur: f32,
+}
+
+/// La pièce du système `reflow.surfaces`.
+#[repr(C)]
+pub struct TableSurfaces {
+    pub contrat: u32,
+    pub taille: u32,
+    pub decouper: extern "C" fn(*const TableNoyau, Texte) -> bool,
+}
+
+/// La pièce du système `reflow.interface`.
+#[repr(C)]
+pub struct TableInterface {
+    pub contrat: u32,
+    pub taille: u32,
+    pub section: extern "C" fn(*const TableSurface, Texte),
+    pub paragraphe: extern "C" fn(*const TableSurface, Texte),
+    pub bouton: extern "C" fn(*const TableSurface, Texte) -> bool,
+    pub bouton_icone: extern "C" fn(*const TableSurface, Texte, Texte) -> bool,
+    pub interrupteur: extern "C" fn(*const TableSurface, Texte, *mut bool) -> bool,
+    pub curseur: extern "C" fn(*const TableSurface, Texte, *mut f64, f64, f64) -> bool,
+    pub curseur_entier: extern "C" fn(*const TableSurface, Texte, *mut i64, i64, i64) -> bool,
+    pub ligne: extern "C" fn(*const TableSurface, Texte, bool) -> bool,
+    pub onglets: extern "C" fn(*const TableSurface, *const Texte, usize, *mut usize) -> bool,
+}
 
 // ---- Ce dont un module se sert ----
 
@@ -111,6 +146,83 @@ impl Noyau {
     pub fn panne(&self, s: &str) {
         (self.table().panne)(self.0, Texte::de(s))
     }
+    /// Découpe la fenêtre de l'exemplaire en surfaces, et l'ouvre si elle ne l'est pas :
+    /// `colonnes(page interface 2, reglages interface)`. Un arbre illisible est refusé et
+    /// laisse l'ancien en place ; le panneau Modules dit pourquoi.
+    pub fn decouper(&self, arbre: &str) -> bool {
+        let t = (self.table().piece)(self.0, Texte::de("reflow.surfaces")) as *const TableSurfaces;
+        unsafe { t.as_ref() }.is_some_and(|t| (t.decouper)(self.0, Texte::de(arbre)))
+    }
+}
+
+/// Une surface à dessiner.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Surface<'a> {
+    noyau: Noyau,
+    table: &'a TableSurface,
+}
+
+impl<'a> Surface<'a> {
+    /// Son nom dans l'arbre.
+    pub fn nom(&self) -> &'a str {
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.table.nom.debut, self.table.nom.taille)) }
+    }
+    /// Sa largeur et sa hauteur, en dp.
+    pub fn taille(&self) -> (f32, f32) {
+        (self.table.largeur, self.table.hauteur)
+    }
+    /// De quoi la remplir de boutons et de textes, au style de Reflow.
+    pub fn interface(&self) -> Interface<'a> {
+        Interface { t: (self.noyau.table().piece)(self.noyau.0, Texte::de("reflow.interface")) as *const TableInterface, s: self.table }
+    }
+}
+
+/// Les éléments s'empilent de haut en bas ; la surface défile s'ils dépassent. Chacun répond
+/// sur place : `true` s'il vient d'être touché, ou si sa valeur vient de changer. Il se
+/// reconnaît à son libellé, d'une image à l'autre.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Interface<'a> {
+    t: *const TableInterface,
+    s: &'a TableSurface,
+}
+
+impl Interface<'_> {
+    fn table(&self) -> &TableInterface {
+        unsafe { &*self.t }
+    }
+    pub fn section(&self, titre: &str) {
+        (self.table().section)(self.s, Texte::de(titre))
+    }
+    pub fn paragraphe(&self, texte: &str) {
+        (self.table().paragraphe)(self.s, Texte::de(texte))
+    }
+    pub fn bouton(&self, libelle: &str) -> bool {
+        (self.table().bouton)(self.s, Texte::de(libelle))
+    }
+    /// Les icônes : `liste`, `reglages`, `aide`, `fermer`, `menu`, `plus`, `dossier`,
+    /// `fichier`, `haut`, `modules`.
+    pub fn bouton_icone(&self, icone: &str, libelle: &str) -> bool {
+        (self.table().bouton_icone)(self.s, Texte::de(icone), Texte::de(libelle))
+    }
+    pub fn interrupteur(&self, libelle: &str, valeur: &mut bool) -> bool {
+        (self.table().interrupteur)(self.s, Texte::de(libelle), valeur)
+    }
+    pub fn curseur(&self, libelle: &str, valeur: &mut f64, min: f64, max: f64) -> bool {
+        (self.table().curseur)(self.s, Texte::de(libelle), valeur, min, max)
+    }
+    pub fn curseur_entier(&self, libelle: &str, valeur: &mut i64, min: i64, max: i64) -> bool {
+        (self.table().curseur_entier)(self.s, Texte::de(libelle), valeur, min, max)
+    }
+    /// Une ligne de liste, mise en évidence si elle est choisie.
+    pub fn ligne(&self, libelle: &str, choisie: bool) -> bool {
+        (self.table().ligne)(self.s, Texte::de(libelle), choisie)
+    }
+    pub fn onglets(&self, noms: &[&str], choisi: &mut usize) -> bool {
+        let t: Vec<Texte> = noms.iter().map(|n| Texte::de(n)).collect();
+        (self.table().onglets)(self.s, t.as_ptr(), t.len(), choisi)
+    }
 }
 
 /// L'état d'un exemplaire : des lignes `clé = valeur`. Une clé inconnue est ignorée, une clé
@@ -143,8 +255,9 @@ pub trait Module: Sized + 'static {
     /// `None` pour refuser : lors d'un remplacement, l'ancienne version reste alors en place.
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Self>;
     fn sauver(&self, etat: &mut Etat);
-    /// PROVISOIRE (0.4) : le bouton « Essai » du panneau Modules.
-    fn essai(&mut self) {}
+    /// Remplit une surface de la fenêtre, demandée par `Noyau::decouper`. Appelée à chaque
+    /// image, pour chaque surface.
+    fn dessiner(&mut self, _s: &Surface) {}
 }
 
 thread_local!(static DITE: RefCell<String> = const { RefCell::new(String::new()) });
@@ -193,9 +306,10 @@ extern "C" fn detruire<T: Module>(e: *mut c_void) {
     garder(b.noyau, || (), || drop(b))
 }
 
-extern "C" fn essai<T: Module>(e: *mut c_void) {
-    let b = unsafe { &mut *(e as *mut Boite<T>) };
-    garder(b.noyau, || (), || b.module.essai())
+extern "C" fn dessiner<T: Module>(e: *mut c_void, s: *const TableSurface) {
+    let (b, table) = unsafe { (&mut *(e as *mut Boite<T>), &*s) };
+    let s = Surface { noyau: b.noyau, table };
+    garder(b.noyau, || (), || b.module.dessiner(&s))
 }
 
 pub const fn table<T: Module>() -> TableModule {
@@ -208,7 +322,7 @@ pub const fn table<T: Module>() -> TableModule {
         creer: creer::<T>,
         sauver: sauver::<T>,
         detruire: detruire::<T>,
-        essai: essai::<T>,
+        dessiner: Some(dessiner::<T>),
     }
 }
 

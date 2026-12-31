@@ -114,6 +114,12 @@ pub enum Icon {
     /// Les modules : une miniature de 6 × 6 pixels, entre l'accent et la couleur des
     /// légendes.
     Pixels,
+    /// Un module : la même miniature, avec un motif tiré de l'empreinte de son nom.
+    Module(Id),
+    Maison,
+    /// Une fenêtre en deux moitiés : côte à côte, l'une sur l'autre.
+    ScinderColonnes,
+    ScinderLignes,
 }
 
 /// La miniature des modules : pour chaque pixel, la part de la couleur des légendes, en
@@ -126,6 +132,14 @@ const PIXELS: [[u8; 6]; 6] = [
     [1, 7, 3, 9, 5, 8],
     [9, 5, 0, 4, 6, 2],
 ];
+
+/// Un nombre tiré de `graine` et de `i`, sans parenté visible d'un `i` à l'autre (splitmix64).
+fn brasser(graine: Id, i: usize) -> u64 {
+    let h = graine.wrapping_add((i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^ (h >> 31)
+}
 
 /// La couleur entre `a` (k = 0) et `b` (k = 1).
 fn melange(a: Color, b: Color, k: f32) -> Color {
@@ -243,7 +257,13 @@ impl Cx<'_> {
         self.label(r.cx() - w / 2.0, r.cy(), s, size, color);
     }
 
+    /// Découpe le dessin et les zones touchables à `c`, toujours dans le socle (le cadre de la
+    /// fenêtre qui se dessine, en Free flow) ; rien : tout le socle.
     pub fn clip(&mut self, c: Option<Rect>) {
+        let c = match (c, self.ui.socle) {
+            (Some(c), Some(s)) => Some(c.intersect(&s)),
+            (c, s) => c.or(s),
+        };
         self.dl.set_clip(c);
         self.ui.set_clip(c);
     }
@@ -334,7 +354,29 @@ impl Cx<'_> {
                 self.dl.line(p(-6.5, -1.5), p(0.0, -8.0), t, color);
                 self.dl.line(p(6.5, -1.5), p(0.0, -8.0), t, color);
             }
-            Icon::Pixels => {
+            Icon::Maison => {
+                let v = [p(-8.0, 9.0), p(-8.0, -1.0), p(0.0, -9.0), p(8.0, -1.0), p(8.0, 9.0)];
+                for i in 0..4 {
+                    self.dl.line(v[i], v[i + 1], t, color);
+                }
+                self.dl.line(p(-9.0, 9.0), p(9.0, 9.0), t, color);
+                self.dl.rrect(Rect::new(cx - 2.5 * u, cy + 3.0 * u, 5.0 * u, 6.0 * u), 0.8 * u, color);
+            }
+            Icon::ScinderColonnes | Icon::ScinderLignes => {
+                let b = Rect::new(cx - 10.0 * u, cy - 8.0 * u, 20.0 * u, 16.0 * u);
+                self.dl.rrect(b, 2.5 * u, color);
+                self.dl.rrect(b.inset(1.8 * u), 1.2 * u, self.theme.couleurs().surface);
+                if icon == Icon::ScinderColonnes {
+                    self.dl.line(p(0.0, -8.0), p(0.0, 8.0), 1.8 * u, color);
+                } else {
+                    self.dl.line(p(-10.0, 0.0), p(10.0, 0.0), 1.8 * u, color);
+                }
+            }
+            Icon::Pixels | Icon::Module(_) => {
+                let motif = match icon {
+                    Icon::Module(m) => std::array::from_fn(|j| std::array::from_fn(|i| (brasser(m, 6 * j + i) % 10) as u8)),
+                    _ => PIXELS,
+                };
                 let c = self.couleurs();
                 // Sur une pastille active, le fond est déjà l'accent : les pixels vont
                 // alors de la couleur du dessus vers l'accent, sans s'y fondre
@@ -342,7 +384,7 @@ impl Cx<'_> {
                 // Des pixels entiers à l'écran, pour des bords nets
                 let k = (r.w.min(r.h) / 6.0).floor().max(1.0);
                 let (x0, y0) = ((cx - 3.0 * k).round(), (cy - 3.0 * k).round());
-                for (j, rang) in PIXELS.iter().enumerate() {
+                for (j, rang) in motif.iter().enumerate() {
                     for (i, part) in rang.iter().enumerate() {
                         self.dl.rrect(Rect::new(x0 + i as f32 * k, y0 + j as f32 * k, k, k), 0.0, melange(color, autre, *part as f32 / 9.0));
                     }
@@ -520,12 +562,51 @@ impl Cx<'_> {
     }
 
     pub fn button(&mut self, b: &mut Body, id: Id, label: &str) -> bool {
+        self.button_icone(b, id, None, label)
+    }
+
+    /// Un bouton de la colonne, avec une icône devant son texte.
+    pub fn button_icone(&mut self, b: &mut Body, id: Id, icone: Option<Icon>, label: &str) -> bool {
         let r = Rect::new(b.x, b.y + (self.theme.marge * 0.4 * self.dp).round(), b.w, self.commande());
         let c = self.couleurs();
         let clicked = self.ui.click(id, r, Some(b.id));
         self.dl.rrect(r, self.theme.rayon(r.h), if self.ui.pressed(id) { c.ligne } else { c.puce });
-        self.centered(r, label, 15.0, c.accent);
+        match icone {
+            None => self.centered(r, label, 15.0, c.accent),
+            Some(i) => {
+                let (cote, texte) = ((r.h * 0.5).round(), self.measure(label, 15.0));
+                let ecart = if label.is_empty() { 0.0 } else { 8.0 * self.dp };
+                let x = r.cx() - (cote + ecart + texte) / 2.0;
+                self.icon(Rect::new(x, r.cy() - cote / 2.0, cote, cote), i, c.accent);
+                self.text_at(x + cote + ecart, r.cy(), label, 15.0, c.accent);
+            }
+        }
         b.y += r.h + (self.theme.marge * 1.2 * self.dp).round();
         clicked
+    }
+
+    /// Des onglets dans la colonne : ils vont à la ligne quand la largeur manque. Rend celui
+    /// qu'on vient de toucher.
+    pub fn onglets(&mut self, b: &mut Body, id: Id, noms: &[String], choisi: usize) -> Option<usize> {
+        let (h, c, ecart) = (self.commande(), self.couleurs(), (self.theme.marge * 0.6 * self.dp).round());
+        let (mut x, mut touche) = (b.x, None);
+        b.y += ecart;
+        for (i, nom) in noms.iter().enumerate() {
+            let w = (self.measure(nom, 15.0) + 2.0 * self.pad()).min(b.w);
+            if x > b.x && x + w > b.x + b.w {
+                x = b.x;
+                b.y += h + ecart;
+            }
+            let (r, k) = (Rect::new(x, b.y, w, h), sub_id(id, i));
+            if self.ui.click(k, r, Some(b.id)) {
+                touche = Some(i);
+            }
+            let fond = if i == choisi { c.accent } else if self.ui.pressed(k) { c.ligne } else { c.puce };
+            self.dl.rrect(r, self.theme.rayon(h), fond);
+            self.centered(r, nom, 15.0, if i == choisi { c.sur_accent } else { c.texte });
+            x += w + ecart;
+        }
+        b.y += h + ecart;
+        touche
     }
 }

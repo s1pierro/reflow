@@ -1,4 +1,4 @@
-//! L'application : l'espace de travail (une vue 3D), les panneaux latéraux et, en bas
+//! L'application : l'espace de travail (les fenêtres), les panneaux latéraux et, en bas
 //! de l'écran, la barre de l'application avec ses pastilles, l'heure et la batterie.
 //!
 //! Pour ajouter un panneau : une entrée dans `Panneau` et dans `PANNEAUX` (son côté,
@@ -6,10 +6,11 @@
 //! pastille, la coque (`shell`) l'ouvre, le referme et partage l'écran.
 
 use crate::atelier::{Atelier, Lieux};
+use crate::fenetres::{Fenetres, Vue};
 use crate::noyau::Noyau;
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
-use crate::math::{self, Mat4};
+use crate::math::Mat4;
 use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
 use crate::ui::{id, sub_id, Id};
@@ -26,7 +27,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, compiler, modules, ouvrir <module>, essai <module> [numéro] [fois], relancer <module> [numéro], fermer <module> [numéro], decharger";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], decharger";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -34,10 +35,6 @@ pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side:
 const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
 const ESSAI: Id = id("essai-clavier");
-const RECADRER: Id = id("recadrer");
-
-/// La couleur du cube de démonstration.
-const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
 
 /// Une vue 3D : son rectangle à l'écran et sa matrice.
 #[derive(Clone, Copy)]
@@ -56,17 +53,6 @@ pub struct Scene {
     pub color: [f32; 3],
     pub tint: f32,
 }
-
-#[derive(Clone, Copy)]
-struct Camera {
-    yaw: f32,
-    pitch: f32,
-    dist: f32,
-    target: [f32; 3],
-}
-
-const HOME: Camera = Camera { yaw: 0.65, pitch: 0.45, dist: 6.0, target: [0.0, 0.0, 0.0] };
-const FOV: f32 = 45.0;
 
 pub struct App {
     pub shell: Shell,
@@ -90,6 +76,9 @@ pub struct App {
     pub atelier: Atelier,
     /// Les modules chargés et leurs exemplaires.
     pub noyau: Noyau,
+    pub fenetres: Fenetres,
+    /// Depuis combien de secondes les états n'ont pas été relevés.
+    releve: f32,
     /// Le pilotage garde son armement d'un lancement à l'autre ; il était armé.
     pub pilote_memorise: bool,
     pub pilote_arme: bool,
@@ -97,7 +86,6 @@ pub struct App {
     /// système ; rien hors d'Android.
     pub heure: Option<(u8, u8)>,
     pub batterie: Option<(u8, bool)>,
-    cam: Camera,
     scrolls: Scrolls,
 }
 
@@ -125,11 +113,12 @@ impl App {
             interne: None,
             atelier: Atelier::default(),
             noyau: Noyau::default(),
+            fenetres: Fenetres::default(),
+            releve: 0.0,
             pilote_memorise: false,
             pilote_arme: false,
             heure: None,
             batterie: None,
-            cam: HOME,
             scrolls: Scrolls::new(),
         }
     }
@@ -214,31 +203,29 @@ impl App {
             self.frappes(cx, zone_clavier, dt);
         }
         self.clavier.dessiner(cx);
-        let mut scene = self.scene(l.workspace);
-        scene.fond = cx.couleurs().fond;
-        scene
+        self.noyau.disposition = self.fenetres.ecrire();
+        self.relever(cx, dt);
+        // Pas encore de 3D : elle viendra avec la surface graphique des modules
+        Scene { workspace: l.workspace, vues: Vec::new(), fond: cx.couleurs().fond, color: [0.0; 3], tint: 0.0 }
     }
 
-    /// L'espace de travail : la vue 3D, que les gestes pilotent, et la pilule Recadrer.
-    fn espace(&mut self, cx: &mut Cx, r: Rect) {
-        let g = cx.ui.take_gesture();
-        if g.at.is_some_and(|(x, y)| r.contains(x, y)) {
-            let c = &mut self.cam;
-            c.yaw -= g.orbit.0 * 0.008;
-            c.pitch = (c.pitch + g.orbit.1 * 0.008).clamp(-1.5, 1.5);
-            c.dist = (c.dist / g.zoom).clamp(1.8, 24.0);
-            // Déplacement à l'échelle de l'image : le cube suit les doigts
-            let k = 2.0 * c.dist * (FOV.to_radians() / 2.0).tan() / r.h.max(1.0);
-            let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
-            let (right, up) = ([cy, 0.0, -sy], [-sy * sp, cp, -cy * sp]);
-            for i in 0..3 {
-                c.target[i] += -g.pan.0 * k * right[i] + g.pan.1 * k * up[i];
-            }
+    /// Enregistre les états une fois le doigt levé ; un module qui change tout seul, au plus
+    /// toutes les cinq secondes.
+    fn relever(&mut self, cx: &Cx, dt: f32) {
+        self.releve += dt;
+        if cx.ui.doigts() == 0 && (cx.ui.agite() || self.releve > 5.0) {
+            self.releve = 0.0;
+            self.noyau.enregistrer();
         }
-        let (h, m) = (cx.commande(), cx.coin());
-        let w = cx.pill_width("Recadrer");
-        if r.h > 3.0 * h && r.w > w + 2.0 * m && cx.pill(RECADRER, r.cx() - w / 2.0, r.bottom() - h - m, "Recadrer", false) {
-            self.cam = HOME;
+    }
+
+    /// L'espace de travail : les fenêtres.
+    fn espace(&mut self, cx: &mut Cx, r: Rect) {
+        let etape = self.atelier.suivi().etape;
+        if self.fenetres.montrer(cx, &mut self.scrolls, &mut self.noyau, r, etape.as_deref()) {
+            if let Err(e) = self.compiler() {
+                crate::android::log(&format!("atelier : {e}"));
+            }
         }
     }
 
@@ -273,7 +260,11 @@ impl App {
             let ic = (r.h * 0.5).round();
             x -= ic + 4.0 * d;
             cx.icon(Rect::new(x, r.cy() - ic / 2.0, ic, ic), Icon::Batterie { niveau, charge }, col.texte);
+            x -= cx.pad();
         }
+        // Entre les deux, en Free flow, la barre des tâches
+        let debut = r.x + PANNEAUX.len() as f32 * r.h + cx.pad();
+        self.fenetres.taches(cx, Rect::new(debut, r.y, (x - debut).max(0.0), r.h));
     }
 
     /// Le panneau d'un côté : cadre, en-tête avec ✕, puis son contenu.
@@ -333,7 +324,11 @@ impl App {
     /// n'est alors en train de travailler dans ce fil.
     fn mettre_en_place(&mut self) {
         let Some(l) = self.lieux() else { return };
-        self.noyau.retrouver(&l.espace());
+        if self.noyau.retrouver(&l.espace()) {
+            if let Some(f) = Fenetres::lire(&self.noyau.disposition) {
+                self.fenetres = f;
+            }
+        }
         let (livraisons, fini) = self.atelier.prendre();
         for x in livraisons {
             self.noyau.livrer(x, &l.outils());
@@ -344,7 +339,8 @@ impl App {
         }
     }
 
-    /// Le panneau Modules : l'atelier, puis chaque module et ses exemplaires.
+    /// Le panneau Modules : l'atelier, puis chaque module et ses exemplaires. Ceux qui ont une
+    /// fenêtre s'y relancent et s'y ferment.
     fn modules(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
         let couleur = cx.couleurs().texte;
         cx.text_at(onglets.x, onglets.cy(), "Modules", 17.0, couleur);
@@ -384,7 +380,9 @@ impl App {
                 let ici = |i| sub_id(sub_id(base, e.numero as usize), i);
                 let fait = if let Some(p) = &e.panne {
                     cx.paragraph(&mut b, &format!("{}. En panne : {p}", e.numero));
-                    if cx.button(&mut b, ici(1), "Relancer") {
+                    if e.fenetre {
+                        Ok(())
+                    } else if cx.button(&mut b, ici(1), "Relancer") {
                         self.noyau.relancer(&m.nom, e.numero, true)
                     } else if cx.button(&mut b, ici(2), "Relancer sans son état") {
                         self.noyau.relancer(&m.nom, e.numero, false)
@@ -393,21 +391,20 @@ impl App {
                     }
                 } else if e.en_marche {
                     cx.paragraph(&mut b, &format!("{}. {}", e.numero, e.ligne));
-                    if cx.button(&mut b, ici(0), "Essai") {
-                        self.noyau.essai(&m.nom, e.numero)
-                    } else {
-                        Ok(())
+                    if let Some(x) = &e.refus {
+                        cx.paragraph(&mut b, &format!("Découpage refusé : {x}."));
                     }
+                    Ok(())
                 } else {
                     cx.paragraph(&mut b, &format!("{}. En attente du module, son état est gardé.", e.numero));
                     Ok(())
                 };
-                let fait = if cx.button(&mut b, ici(3), "Fermer") { self.noyau.fermer(&m.nom, e.numero) } else { fait };
+                let fait = if !e.fenetre && cx.button(&mut b, ici(3), "Fermer") { self.noyau.fermer(&m.nom, e.numero) } else { fait };
                 if let Err(e) = fait {
                     crate::android::log(&format!("{} : {e}", m.nom));
                 }
             }
-            if m.charge && cx.button(&mut b, sub_id(base, 0), "Ouvrir un exemplaire de plus") {
+            if m.charge && cx.button(&mut b, sub_id(base, 0), "Ouvrir une fenêtre de plus") {
                 let _ = self.noyau.ouvrir(&m.nom);
             }
         }
@@ -417,8 +414,6 @@ impl App {
                 self.noyau.decharger();
             }
         }
-        // Les états changés par un appui
-        self.noyau.enregistrer();
         cx.section(&mut b, "OUTILS");
         cx.paragraph(&mut b, s.outils.as_deref().unwrap_or("Pas encore installés : ils le seront à la première compilation."));
         if let Some(l) = self.dossier.as_ref() {
@@ -437,6 +432,14 @@ impl App {
         let mut b = cx.body(scroll, corps, &self.scrolls);
         match self.onglet_interface {
             0 => {
+                cx.section(&mut b, "ESPACE DE TRAVAIL");
+                cx.paragraph(&mut b, "Full flow : les fenêtres se partagent tout l'espace. Free flow : chacune flotte à sa place ; tirez sa barre pour la déplacer, sa poignée pour la redimensionner, touchez-la pour la passer devant.");
+                let mut libre = self.fenetres.libre();
+                cx.toggle(&mut b, sub_id(scroll, 8), "Free flow : fenêtres libres", &mut libre);
+                if libre != self.fenetres.libre() {
+                    self.fenetres.mettre_libre(libre);
+                    crate::android::reveiller();
+                }
                 let t = &mut self.theme;
                 cx.section(&mut b, "COMMANDES");
                 let shown = format!("{:.0} dp", t.commande);
@@ -553,8 +556,6 @@ impl App {
             let cote = if side == Side::Start { "début" } else { "fin" };
             r += &format!("panneau {} ({cote}) {}\n", titre.to_lowercase(), if self.ouvert(p) { "ouvert" } else { "fermé" });
         }
-        let c = self.cam;
-        r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
         r += &self.atelier.suivi().texte();
         r += &self.noyau.texte();
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
@@ -565,7 +566,6 @@ impl App {
     /// toucher, glisser) : `None` si la commande n'est pas d'ici. Une application tirée
     /// du modèle y ajoute les siennes, et les nomme dans `COMMANDES`.
     pub fn piloter(&mut self, m: &[String]) -> Option<Result<String, String>> {
-        let nombre = |i: usize| -> Result<f32, String> { m.get(i).and_then(|v| v.parse().ok()).ok_or(format!("argument {i} manquant ou illisible")) };
         Some(match m[0].as_str() {
             "panneau" => (|| {
                 let nom = m.get(1).ok_or("panneau <nom> [oui|non]")?;
@@ -581,51 +581,41 @@ impl App {
                 }
                 Ok(format!("panneau {nom} {}", if voulu { "ouvert" } else { "fermé" }))
             })(),
-            "vue3d" => (|| {
-                if m.len() > 1 {
-                    let v: Vec<f32> = (1..7).map(nombre).collect::<Result<_, _>>()?;
-                    self.cam = Camera { yaw: v[0], pitch: v[1].clamp(-1.5, 1.5), dist: v[2].clamp(1.8, 24.0), target: [v[3], v[4], v[5]] };
-                }
-                let c = self.cam;
-                Ok(format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]))
-            })(),
             "compiler" => self.compiler().map(|_| "compilation lancée ; suivre avec « modules »".to_string()),
             "modules" => Ok(self.atelier.suivi().texte() + &self.noyau.texte()),
-            "ouvrir" | "essai" | "relancer" | "fermer" => (|| {
+            // Où toucher : chaque fenêtre, puis le centre de chacun de ses éléments
+            "fenetres" => {
+                match m.get(1).map(|s| s.as_str()) {
+                    None => {}
+                    Some("free") => self.fenetres.mettre_libre(true),
+                    Some("full") => self.fenetres.mettre_libre(false),
+                    Some(v) => return Some(Err(format!("« {v} » : full ou free"))),
+                }
+                let mut r = format!("{}\n", self.fenetres.ecrire());
+                for p in self.fenetres.placees() {
+                    let c = p.cadre;
+                    r += &format!("fenetre {} {:?} : {:.0} {:.0} {:.0} {:.0}, titre {:.0} {:.0}\n", p.id, p.vue, c.x, c.y, c.w, c.h, p.barre.x + 20.0, p.barre.cy());
+                    for (_, e) in self.noyau.elements().iter().filter(|(k, _)| matches!(&p.vue, Vue::Module(c) if c == k)) {
+                        r += &format!("  {} {:.0} {:.0} {} « {} »\n", e.surface, e.rect.cx(), e.rect.cy(), e.sorte, e.libelle);
+                    }
+                }
+                Ok(r)
+            }
+            "ouvrir" | "relancer" | "fermer" => (|| {
                 let nom = m.get(1).ok_or(format!("{} <module>", m[0]))?;
                 let entier = |i: usize| m.get(i).map_or(Ok(1), |v| v.parse::<u32>().map_err(|_| format!("« {v} » : un nombre entier")));
                 let n = entier(2)?;
                 match m[0].as_str() {
                     "ouvrir" => drop(self.noyau.ouvrir(nom)?),
                     "relancer" => self.noyau.relancer(nom, n, true)?,
-                    "fermer" => self.noyau.fermer(nom, n)?,
-                    _ => (0..entier(3)?.min(1000)).try_for_each(|_| self.noyau.essai(nom, n))?,
+                    _ => self.noyau.fermer(nom, n)?,
                 }
                 self.noyau.enregistrer();
                 Ok(self.noyau.texte())
             })(),
             "decharger" => Ok(format!("modules déchargés : {}", self.noyau.decharger())),
-            "recadrer" => {
-                self.cam = HOME;
-                Ok("vue recadrée".into())
-            }
             _ => return None,
         })
-    }
-
-    fn scene(&self, w: Rect) -> Scene {
-        let c = self.cam;
-        let mut vues = Vec::new();
-        if w.w >= 1.0 && w.h >= 1.0 {
-            let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
-            let eye = [c.target[0] + c.dist * sy * cp, c.target[1] + c.dist * sp, c.target[2] + c.dist * cy * cp];
-            let view = math::look_at(eye, c.target, [0.0, 1.0, 0.0]);
-            // Le rapport suit l'espace de travail : c'est lui qui adapte la 3D à la place
-            let proj = math::perspective(FOV.to_radians(), w.w / w.h, 0.1, 100.0);
-            vues.push(Vue3d { rect: w, mvp: math::mul(&proj, &math::mul(&view, &math::scale(1.0))) });
-        }
-        let [r, g, b, _] = COULEUR_CUBE;
-        Scene { workspace: w, vues, fond: Theme::default().couleurs().fond, color: [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0], tint: 0.25 }
     }
 }
 

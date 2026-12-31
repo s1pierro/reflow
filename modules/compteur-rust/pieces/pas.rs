@@ -14,7 +14,8 @@ const PAS: i64 = 1;
 fn avancer(_noyau: Noyau, compte: &mut Compte) {
     // Pour essayer une panne, ôtez les deux barres de la ligne suivante :
     // panic!("panne essayée à la valeur {}", compte.valeur);
-    compte.valeur += PAS;
+    let combien = PAS * compte.fois;
+    compte.valeur += if compte.recule { -combien } else { combien };
 }
 
 piece!(Pas { avancer(compte: &mut Compte) });

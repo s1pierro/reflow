@@ -112,6 +112,10 @@ pub struct Ui {
     gesture: Gesture,
     /// Un événement vient d'être traité : voir `a_redessiner`.
     agite: bool,
+    /// Le cadre de la fenêtre qui se dessine, en Free flow : rien n'en sort (`Cx::clip`).
+    pub socle: Option<Rect>,
+    /// Où des doigts se sont posés depuis la dernière image.
+    appuis: Vec<(f32, f32)>,
 }
 
 impl Ui {
@@ -130,6 +134,8 @@ impl Ui {
             scrolls: HashMap::new(),
             gesture: Gesture::default(),
             agite: false,
+            socle: None,
+            appuis: Vec::new(),
         }
     }
 
@@ -150,6 +156,7 @@ impl Ui {
         self.agite = true;
         match ev {
             Event::Down { id, x, y } => {
+                self.appuis.push((x, y));
                 let owner = match self.hit(x, y) {
                     None => Owner::Workspace,
                     Some(r) => match r.sense {
@@ -248,6 +255,11 @@ impl Ui {
         std::mem::take(&mut self.agite)
     }
 
+    /// Vrai si l'image en cours suit un événement.
+    pub fn agite(&self) -> bool {
+        self.agite
+    }
+
     pub fn set_clip(&mut self, clip: Option<Rect>) {
         self.clip = clip;
     }
@@ -281,6 +293,10 @@ impl Ui {
         self.drags.get(&id).copied()
     }
 
+    pub fn appuis(&self) -> &[(f32, f32)] {
+        &self.appuis
+    }
+
     /// Le nombre de doigts posés.
     pub fn doigts(&self) -> usize {
         self.pointers.len()
@@ -303,6 +319,8 @@ impl Ui {
         std::mem::swap(&mut self.regions, &mut self.next);
         self.next.clear();
         self.clip = None;
+        self.socle = None;
+        self.appuis.clear();
         self.clicks.clear();
         self.clic_pos.clear();
         self.double_taps.clear();

@@ -20,7 +20,7 @@
 //! - `toucher <x> <y> [durée ms]` : un doigt posé puis levé ;
 //! - `glisser <x1> <y1> <x2> <y2> [durée ms]` : un doigt qui glisse ;
 //! - toute autre commande est proposée à l'application (`App::piloter`) :
-//!   `panneau <nom> [oui|non]`, `vue3d [lacet tangage distance x y z]`, `recadrer`.
+//!   `panneau <nom> [oui|non]`, `fenetres [full|free]`.
 //!
 //! Le récepteur appelle `commande` sur un thread à part ; ce qui touche à l'interface
 //! s'exécute sur le thread de rendu (`traiter`, `apres_dessin`), qui répond par un

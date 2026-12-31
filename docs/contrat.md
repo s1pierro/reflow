@@ -1,7 +1,7 @@
 # Le contrat entre le noyau et les modules
 
-Document de travail. Rien n'est codé tant qu'un point n'est pas accepté. Le contrat
-d'essai de la 0.3 (`modules/contrat.h`) sera remplacé par celui-ci.
+Document de travail. Rien n'est codé tant qu'un point n'est pas accepté. Ce qui est écrit se
+lit dans `modules/contrat.h` et `modules/contrat.rs` : contrat 3, depuis la 0.5.
 
 | Point | Sujet | État |
 |---|---|---|
@@ -95,6 +95,8 @@ typedef struct {
     /* Donne l'état en appelant `ecrire`, en une ou plusieurs fois */
     void (*sauver)(ReflowExemplaire *e, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
     void (*detruire)(ReflowExemplaire *e);
+    /* Remplit une surface de la fenêtre (points 2 et 3) ; NULL pour un module sans fenêtre */
+    void (*dessiner)(ReflowExemplaire *e, const ReflowSurface *s);
 } ReflowModule;
 
 /* Le seul symbole que le noyau cherche */
@@ -241,6 +243,23 @@ colonnes(
 - Le module peut donner un autre arbre à tout moment : une surface de même nom et de même
   nature est gardée. Un arbre illisible est refusé et laisse l'ancien en place.
 
+### La forme en C
+
+```c
+/* `reflow.surfaces`. Rend false si l'arbre est refusé ; le panneau Modules dit pourquoi */
+bool (*decouper)(const ReflowNoyau *noyau, ReflowTexte arbre);
+
+/* Prêtée au module pendant l'appel de `dessiner`, une fois par surface et par image */
+typedef struct {
+    uint32_t contrat, taille;
+    ReflowTexte nom;         /* celui de l'arbre */
+    float largeur, hauteur;  /* en dp */
+} ReflowSurface;
+```
+
+- Sans nombre, la part vaut 1. Un groupe peut aussi être `fixe` ou avoir une taille en dp.
+- Une surface gardée après l'appel, ou utilisée depuis un autre fil, est ignorée sans dommage.
+
 ### Le calque d'interface
 
 Une surface graphique peut porter un calque d'interface : des boutons et des textes posés
@@ -292,6 +311,15 @@ réveil demandé par le module. Sinon, rien ne se calcule.
 - **À écrire, d'après Forg** : potentiomètre rond (ci-dessous).
 - **À écrire** : rangée, champ de texte (Reflow a déjà son clavier), menu, message de
   confirmation.
+
+### Se faire reconnaître
+
+Un élément est reconnu d'une image à l'autre à son libellé ; deux boutons du même nom, à leur
+ordre. Un libellé qui change pendant que le doigt est posé fait perdre le geste : mettre une
+valeur changeante dans un paragraphe, pas dans le nom d'un bouton.
+
+Un curseur s'arrête sur des valeurs rondes, une centaine environ entre ses bornes : ce qui est
+affiché est la valeur exacte. `curseur_entier` ne donne que des nombres entiers.
 
 ### Le potentiomètre rond
 
@@ -421,7 +449,8 @@ sait ni où elle est, ni comment elle est rangée. Un exemplaire a une fenêtre 
 ### Trois façons d'être à l'écran
 
 - **Full flow** : les fenêtres se partagent tout l'espace, sans se recouvrir.
-- **Free flow** : chacune flotte à sa place, comme sur un bureau, et peut être réduite.
+- **Free flow** : chacune flotte à sa place, comme sur un bureau, et peut être réduite dans la
+  barre des tâches.
 - **Plein écran** : une seule fenêtre prend tout l'écran, sans sa barre ni celle de Reflow.
   Les autres restent ouvertes, mais ne sont plus calculées. En sortir remet tout en place.
 
@@ -512,12 +541,14 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | Version | Points | Contenu | Ce qu'on essaie |
 |---|---|---|---|
 | 0.4 | 1, 1 bis, début du 7 | fiche, créer, sauver, détruire, remplacer ; pièces ; erreurs de Rust et de C++ rattrapées | un compteur et sa pièce, dans le panneau Modules |
-| 0.5 | 2, 3 | fenêtres en Full flow, arbre des surfaces, éléments déjà dessinés | un module avec sa fenêtre, ses boutons et ses curseurs |
+| 0.5 | 2, 3 | arbre des surfaces, éléments déjà dessinés | un module avec sa fenêtre, ses boutons et ses curseurs |
+| 0.5.1 | début du 6 | les fenêtres de Flow : Full flow et Free flow, poignées, menu, Accueil, barre des tâches ; leur disposition dans espace.txt | ranger ses fenêtres dans les deux modes |
 | 0.6 | 5 | TnT au cœur, limites déplacées du doigt, potentiomètre rond | les gestes, partout |
 | 0.7 | 4 | surface graphique, trois nuanceurs, calque d'interface | un petit jeu en pièces : déplacement, monde, affichage |
 | 0.8 | 7 | coupable noté, surveillant, fenêtre de panne, version précédente | des pannes provoquées exprès |
-| 0.9 | 6 | espace.txt, Free flow, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |
+| 0.9 | 6 | modules relancés au lancement, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |
 | 1.0 | reste du 3 et du 6 | champ de texte, menus, molettes, rubriques, rangées ; applets ; guide pour écrire un module | écrire un module sans aide |
 
-Les pannes (0.8) passent avant la réouverture des fenêtres au lancement (0.9) : sinon un
+D'ici la 0.9, les fenêtres se retrouvent au lancement, mais leurs modules attendent qu'on les
+charge. Les pannes (0.8) passent avant leur relance automatique (0.9) : sinon un
 module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

@@ -1,5 +1,5 @@
 //! Le noyau : les modules chargés, leurs exemplaires et leurs pièces (docs/contrat.md,
-//! points 1 et 1 bis).
+//! points 1, 1 bis et 2).
 //!
 //! - L'atelier compile et livre (`Livraison`) ; le noyau, dans le fil de l'interface, ouvre
 //!   ce qui est nouveau et le met en place entre deux images.
@@ -8,13 +8,21 @@
 //!   avec ; si un seul refuse, l'ancienne version reste en place.
 //! - **Une panne déclarée** (panic, exception) : l'exemplaire est abandonné tel quel, avec
 //!   l'état qu'il avait après son dernier appel réussi.
+//! - **Une fenêtre** s'ouvre quand l'exemplaire demande des surfaces (`reflow.surfaces`) ; à
+//!   chaque image, le noyau les place et prête chacune au module, qui la remplit.
 //! - Les états sont gardés dans `Reflow/espace.txt`, en texte.
 //!
 //! Rien n'est jamais retiré de la mémoire : ni une bibliothèque ouverte, ni la table donnée à
 //! un exemplaire abandonné, qu'un de ses fils pourrait encore lire.
 
 use crate::atelier::{Livraison, Unite};
-use crate::contrat::{TableModule, TableNoyau, TablePiece, Texte, CONTRAT};
+use crate::contrat::{TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, CONTRAT};
+use crate::draw::Rect;
+use crate::fenetres::{bouton_atelier, id_de, Cle, Modele, Titre};
+use crate::interface::{self, Element};
+use crate::surfaces::{Nature, Noeud};
+use crate::ui::{id, sub_id};
+use crate::widgets::{Cx, Scrolls};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -48,6 +56,9 @@ struct Service {
     pieces: Pieces,
     ligne: Mutex<String>,
     panne: Mutex<Option<String>>,
+    /// Le découpage de la fenêtre, et pourquoi le dernier demandé a été refusé.
+    arbre: Mutex<Option<Arc<Noeud>>>,
+    refus: Mutex<Option<String>>,
 }
 
 fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -60,6 +71,11 @@ extern "C" fn reveiller() {
 
 extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
     let (s, nom) = unsafe { (&*(n as *const Service), nom.lire()) };
+    match nom.as_str() {
+        "reflow.surfaces" => return &raw const SURFACES as *const c_void,
+        "reflow.interface" => return &raw const interface::TABLE as *const c_void,
+        _ => {}
+    }
     let p = s.pieces.read().unwrap_or_else(|p| p.into_inner());
     p.iter().find(|e| e.nom == nom).map_or(std::ptr::null(), |e| e.fonctions)
 }
@@ -73,6 +89,20 @@ extern "C" fn dire_panne(n: *const TableNoyau, t: Texte) {
     let (s, t) = unsafe { (&*(n as *const Service), t.lire()) };
     // La première est la cause ; les suivantes, des conséquences
     verrou(&s.panne).get_or_insert(t);
+}
+
+static SURFACES: TableSurfaces = TableSurfaces { contrat: CONTRAT, taille: std::mem::size_of::<TableSurfaces>() as u32, decouper };
+
+extern "C" fn decouper(n: *const TableNoyau, arbre: Texte) -> bool {
+    let (s, t) = unsafe { (&*(n as *const Service), arbre.lire()) };
+    let r = Noeud::lire(&t);
+    let bon = r.is_ok();
+    *verrou(&s.refus) = r.as_ref().err().cloned();
+    if let Ok(a) = r {
+        *verrou(&s.arbre) = Some(Arc::new(a));
+    }
+    reveiller();
+    bon
 }
 
 extern "C" fn ecrire(sortie: *mut c_void, t: Texte) {
@@ -98,7 +128,7 @@ impl Vivant {
             ligne: dire_ligne,
             panne: dire_panne,
         };
-        let service = Box::into_raw(Box::new(Service { table: noyau, pieces: pieces.clone(), ligne: Mutex::default(), panne: Mutex::default() }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, pieces: pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default() }));
         let v = Vivant { table, service, corps: (table.creer)(service as *const TableNoyau, Texte::de(etat)) };
         match v.panne() {
             Some(p) => Err(p),
@@ -114,6 +144,9 @@ impl Vivant {
     }
     fn ligne(&self) -> String {
         verrou(&self.service().ligne).clone()
+    }
+    fn arbre(&self) -> Option<Arc<Noeud>> {
+        verrou(&self.service().arbre).clone()
     }
     fn etat(&self) -> Result<String, String> {
         let mut s = String::new();
@@ -137,18 +170,28 @@ struct Exemplaire {
     /// L'état après le dernier appel réussi.
     etat: String,
     panne: Option<String>,
+    /// Il avait une fenêtre : en panne, il la garde pour le dire.
+    fenetre: bool,
 }
 
 impl Exemplaire {
+    fn neuf(numero: u32, etat: String) -> Exemplaire {
+        Exemplaire { numero, vivant: None, etat, panne: None, fenetre: false }
+    }
+    fn a_fenetre(&self) -> bool {
+        self.vivant.map_or(self.fenetre && self.panne.is_some(), |v| v.arbre().is_some())
+    }
+    fn abandonner(&mut self, panne: String) {
+        self.fenetre = self.a_fenetre();
+        self.panne = Some(panne);
+        self.vivant = None;
+    }
     /// Relève la panne qu'un appel, ou un fil du module, a pu déclarer ; sinon, l'état.
     fn relever(&mut self) {
         let Some(v) = self.vivant else { return };
         match v.panne().map_or_else(|| v.etat(), Err) {
             Ok(e) => self.etat = e,
-            Err(p) => {
-                self.panne = Some(p);
-                self.vivant = None;
-            }
+            Err(p) => self.abandonner(p),
         }
     }
     fn lancer(&mut self, c: &Charge) {
@@ -187,8 +230,12 @@ pub struct Ouvert {
 pub struct VueExemplaire {
     pub numero: u32,
     pub en_marche: bool,
+    /// Il a une fenêtre, où il se relance et se ferme.
+    pub fenetre: bool,
     pub ligne: String,
     pub panne: Option<String>,
+    /// Pourquoi le dernier découpage demandé a été refusé.
+    pub refus: Option<String>,
 }
 
 /// Ce qu'il y a à montrer d'un module.
@@ -207,27 +254,44 @@ pub struct Noyau {
     modules: Vec<Module>,
     /// `espace.txt`, et ce qui y est écrit.
     espace: Option<(PathBuf, String)>,
+    /// La disposition des fenêtres, en texte : la première ligne d'`espace.txt`.
+    pub disposition: String,
+    /// Les éléments touchables de la dernière image, avec leur fenêtre.
+    elements: Vec<(Cle, Element)>,
+}
+
+/// Ce que demande la fenêtre d'un exemplaire en panne.
+enum Remede {
+    Relancer { avec_etat: bool },
+    Fermer,
 }
 
 impl Noyau {
-    /// Relit `espace.txt`, une fois ; les exemplaires attendent que leur module soit chargé.
-    pub fn retrouver(&mut self, fichier: &Path) {
+    /// Relit `espace.txt`, une fois, et le dit ; les exemplaires attendent que leur module soit
+    /// chargé.
+    pub fn retrouver(&mut self, fichier: &Path) -> bool {
         if self.espace.is_some() {
-            return;
+            return false;
         }
         let t = match std::fs::read(fichier) {
             Ok(v) => String::from_utf8_lossy(&v).into_owned(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             // Illisible n'est pas vide : ne pas l'écraser
-            Err(e) => return crate::android::log(&format!("{} : {e}", fichier.display())),
+            Err(e) => {
+                crate::android::log(&format!("{} : {e}", fichier.display()));
+                return false;
+            }
         };
+        let debut = t.lines().take_while(|l| !l.starts_with('['));
+        self.disposition = debut.filter_map(|l| l.split_once('=')).find(|(c, _)| c.trim() == "fenetres").map_or(String::new(), |(_, v)| v.trim().to_string());
         for (nom, numero, etat) in lire_espace(&t) {
             let m = self.module(&nom);
             if m.exemplaires.iter().all(|e| e.numero != numero) {
-                m.exemplaires.push(Exemplaire { numero, vivant: None, etat, panne: None });
+                m.exemplaires.push(Exemplaire::neuf(numero, etat));
             }
         }
         self.espace = Some((fichier.to_path_buf(), t));
+        true
     }
 
     /// Relève les états et écrit `espace.txt` s'il a changé.
@@ -247,7 +311,7 @@ impl Noyau {
     }
 
     fn ecrire_espace(&self) -> String {
-        let mut r = String::new();
+        let mut r = if self.disposition.is_empty() { String::new() } else { format!("fenetres = {}\n\n", self.disposition) };
         for m in &self.modules {
             for e in &m.exemplaires {
                 r += &format!("[{} {}]\n", m.nom, e.numero);
@@ -322,7 +386,7 @@ impl Noyau {
             let r = match change.as_slice() {
                 [] if place.len() == en_place.len() => "Rien n'a changé.".to_string(),
                 [] => "Pièce retirée.".to_string(),
-                [une] => format!("Pièce {une} échangée, données intactes."),
+                [une] => format!("Pièce « {une} » échangée, données intactes."),
                 n => format!("Pièces {} échangées, données intactes.", n.join(", ")),
             };
             let relancer = !change.is_empty();
@@ -338,7 +402,7 @@ impl Noyau {
         let neuve = Charge { empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)) };
         let premiere = m.charge.is_none();
         if premiere && m.exemplaires.is_empty() {
-            m.exemplaires.push(Exemplaire { numero: 1, vivant: None, etat: String::new(), panne: None });
+            m.exemplaires.push(Exemplaire::neuf(1, String::new()));
         }
         let mut nouveaux = Vec::new();
         for e in &m.exemplaires {
@@ -368,7 +432,7 @@ impl Noyau {
         let m = self.modules.iter_mut().find(|m| m.nom == nom).ok_or(format!("module inconnu : {nom}"))?;
         let c = m.charge.as_ref().ok_or("ce module n'est pas chargé")?;
         let numero = m.exemplaires.iter().map(|e| e.numero).max().unwrap_or(0) + 1;
-        let mut e = Exemplaire { numero, vivant: None, etat: String::new(), panne: None };
+        let mut e = Exemplaire::neuf(numero, String::new());
         e.lancer(c);
         m.exemplaires.push(e);
         Ok(numero)
@@ -380,13 +444,117 @@ impl Noyau {
         Ok((m.charge.as_ref(), e))
     }
 
-    /// Appuie sur le bouton « Essai » d'un exemplaire.
-    pub fn essai(&mut self, nom: &str, numero: u32) -> Result<(), String> {
-        let (_, e) = self.exemplaire(nom, numero)?;
-        let v = e.vivant.ok_or("cet exemplaire n'est pas en marche")?;
-        (v.table.essai)(v.corps);
-        e.relever();
-        Ok(())
+    /// La fenêtre de cet exemplaire a-t-elle encore lieu d'être ? Oui s'il attend son module ou
+    /// s'il est en panne ; non s'il est fermé, ou en marche sans surface.
+    pub fn garde(&self, c: &Cle) -> bool {
+        self.modules.iter().find(|m| m.nom == c.0).and_then(|m| m.exemplaires.iter().find(|e| e.numero == c.1)).is_some_and(|e| e.vivant.is_none_or(|v| v.arbre().is_some()))
+    }
+
+    /// Les modules chargés, à ouvrir depuis l'Accueil ou le menu d'une fenêtre.
+    pub fn modeles(&self) -> Vec<Modele> {
+        let charges = self.modules.iter().filter_map(|m| Some((m, m.charge.as_ref()?)));
+        charges
+            .map(|(m, c)| {
+                let (titre, version) = unsafe { (c.table.titre.lire(), c.table.version.lire()) };
+                let n = m.exemplaires.iter().filter(|e| e.a_fenetre()).count();
+                let ouvert = match n {
+                    0 => String::new(),
+                    1 => " · 1 fenêtre".into(),
+                    n => format!(" · {n} fenêtres"),
+                };
+                Modele { nom: m.nom.clone(), titre, legende: format!("Version {version}{ouvert}") }
+            })
+            .collect()
+    }
+
+    /// Les exemplaires qui demandent une fenêtre, par module.
+    pub fn fenetres(&self) -> Vec<Cle> {
+        self.modules.iter().flat_map(|m| m.exemplaires.iter().filter(|e| e.a_fenetre()).map(|e| (m.nom.clone(), e.numero))).collect()
+    }
+
+    /// Ce que montre la barre d'une fenêtre. Le numéro n'est dit que s'il distingue.
+    pub fn titre(&self, c: &Cle) -> Titre {
+        let m = self.modules.iter().find(|m| m.nom == c.0);
+        let nom = m.and_then(|m| m.charge.as_ref()).map_or(c.0.clone(), |h| unsafe { h.table.titre.lire() });
+        let e = m.and_then(|m| m.exemplaires.iter().find(|e| e.numero == c.1));
+        Titre {
+            nom: if m.is_some_and(|m| m.exemplaires.len() > 1) { format!("{nom} {}", c.1) } else { nom },
+            etat: e.map_or(String::new(), |e| e.vivant.map_or(if e.panne.is_some() { "en panne" } else { "en attente" }.into(), |v| v.ligne())),
+        }
+    }
+
+    /// Oublie les éléments de l'image précédente ; à appeler avant les fenêtres.
+    pub fn commencer_image(&mut self) {
+        self.elements.clear();
+    }
+
+    pub fn elements(&self) -> &[(Cle, Element)] {
+        &self.elements
+    }
+
+    /// Remplit la fenêtre de l'exemplaire `c` : chaque surface à sa place, puis le module.
+    /// Vrai si l'on demande de compiler et charger les modules.
+    pub fn dessiner(&mut self, cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, etape: Option<&str>) -> bool {
+        let Ok((_, e)) = self.exemplaire(&c.0, c.1) else { return false };
+        e.fenetre = true;
+        if let (Some(v), Some(arbre)) = (e.vivant, e.vivant.and_then(|v| v.arbre())) {
+            let (mut elements, col, fil) = (Vec::new(), cx.couleurs(), cx.dp.max(1.0));
+            for p in arbre.placer(r, cx.dp) {
+                // La séparation avec les voisines de droite et du dessous
+                let mut q = p.rect;
+                if q.right() < r.right() - 0.5 {
+                    cx.dl.rrect(Rect::new(q.right() - fil, q.y, fil, q.h), 0.0, col.ligne);
+                    q.w -= fil;
+                }
+                if q.bottom() < r.bottom() - 0.5 {
+                    cx.dl.rrect(Rect::new(q.x, q.bottom() - fil, q.w, fil), 0.0, col.ligne);
+                    q.h -= fil;
+                }
+                // Trop petite pour y lire quoi que ce soit
+                if q.w < 48.0 * cx.dp || q.h < 16.0 * cx.dp {
+                    continue;
+                }
+                let base = sub_id(id_de(c), id(&p.nom) as usize);
+                let r = match (p.nature, v.table.dessiner) {
+                    (Nature::Interface, Some(f)) => interface::dessiner(cx, scrolls, q, base, &p.nom, |s: *const TableSurface| f(v.corps, s)),
+                    (Nature::Interface, None) => Ok(Vec::new()),
+                    (Nature::Graphique, _) => {
+                        cx.clip(Some(q));
+                        cx.centered(q, "Surface graphique : à venir", 14.0, col.pale);
+                        cx.clip(None);
+                        Ok(Vec::new())
+                    }
+                };
+                match r {
+                    Ok(x) => elements.extend(x.into_iter().map(|x| (c.clone(), x))),
+                    Err(p) => dire_panne(v.service as *const TableNoyau, Texte::de(&p)),
+                }
+                // Une panne : ne plus rien demander à cet exemplaire
+                if let Some(p) = v.panne() {
+                    e.abandonner(p);
+                    break;
+                }
+            }
+            self.elements.extend(elements);
+        } else if let Some(p) = e.panne.clone() {
+            let fait = match montrer_panne(cx, scrolls, c, r, &p) {
+                Some(Remede::Relancer { avec_etat }) => self.relancer(&c.0, c.1, avec_etat),
+                Some(Remede::Fermer) => self.fermer(&c.0, c.1),
+                None => Ok(()),
+            };
+            if let Err(e) = fait {
+                crate::android::log(&format!("{} : {e}", c.0));
+            }
+        } else if e.vivant.is_none() {
+            let base = sub_id(id_de(c), id("attente") as usize);
+            let mut b = cx.body(base, r, scrolls);
+            cx.section(&mut b, "EN ATTENTE");
+            cx.paragraph(&mut b, "Ce module n'est pas chargé. Son état est gardé.");
+            let compiler = bouton_atelier(cx, &mut b, sub_id(base, 0), etape);
+            cx.body_end(b, scrolls);
+            return compiler;
+        }
+        false
     }
 
     /// Relance un exemplaire en panne, avec son dernier état ou un état vide.
@@ -400,6 +568,7 @@ impl Noyau {
             e.etat.clear();
         }
         e.lancer(c);
+        crate::android::reveiller();
         Ok(())
     }
 
@@ -423,7 +592,7 @@ impl Noyau {
                 if let Some(v) = e.vivant.take() {
                     v.detruire();
                 }
-                e.panne = None;
+                (e.panne, e.fenetre) = (None, false);
             }
             n += m.charge.take().is_some() as usize;
             m.dit.clear();
@@ -441,7 +610,7 @@ impl Noyau {
                 pieces: m.charge.as_ref().map_or(Vec::new(), |c| c.pieces.read().unwrap_or_else(|p| p.into_inner()).iter().map(|p| p.nom.clone()).collect()),
                 dit: m.dit.clone(),
                 erreur: m.erreur.clone(),
-                exemplaires: m.exemplaires.iter().map(|e| VueExemplaire { numero: e.numero, en_marche: e.vivant.is_some(), ligne: e.vivant.map(|v| v.ligne()).unwrap_or_default(), panne: e.panne.clone() }).collect(),
+                exemplaires: m.exemplaires.iter().map(|e| VueExemplaire { numero: e.numero, en_marche: e.vivant.is_some(), fenetre: e.vivant.map_or(e.fenetre, |v| v.arbre().is_some()), ligne: e.vivant.map(|v| v.ligne()).unwrap_or_default(), panne: e.panne.clone(), refus: e.vivant.and_then(|v| verrou(&v.service().refus).clone()) }).collect(),
             })
             .collect()
     }
@@ -467,10 +636,33 @@ impl Noyau {
                     None if e.en_marche => format!("  exemplaire {} : {}\n", e.numero, e.ligne),
                     None => format!("  exemplaire {} en attente\n", e.numero),
                 };
+                if let Some(x) = &e.refus {
+                    r += &format!("    découpage refusé : {x}\n");
+                }
             }
         }
         r
     }
+}
+
+/// La fenêtre d'un exemplaire en panne : ce qui s'est passé, et que faire.
+fn montrer_panne(cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, panne: &str) -> Option<Remede> {
+    let base = sub_id(id_de(c), id("panne") as usize);
+    let mut b = cx.body(base, r, scrolls);
+    let mut choix = None;
+    cx.section(&mut b, "EN PANNE");
+    panne.lines().for_each(|l| cx.paragraph(&mut b, l));
+    if cx.button(&mut b, sub_id(base, 0), "Relancer") {
+        choix = Some(Remede::Relancer { avec_etat: true });
+    }
+    if cx.button(&mut b, sub_id(base, 1), "Relancer sans son état") {
+        choix = Some(Remede::Relancer { avec_etat: false });
+    }
+    if cx.button(&mut b, sub_id(base, 2), "Fermer") {
+        choix = Some(Remede::Fermer);
+    }
+    cx.body_end(b, scrolls);
+    choix
 }
 
 /// Les sections `[module numéro]` et l'état écrit sous chacune.
@@ -560,7 +752,8 @@ fn ouvrir_piece(u: &Unite, outils: &Path) -> Result<&'static TablePiece, String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contrat::{garder, table, Etat, Module as Contrat, Noyau as Vu, Piece};
+    use crate::banc::Banc;
+    use crate::contrat::{garder, table, Etat, Module as Contrat, Noyau as Vu, Piece, Surface};
 
     #[repr(C)]
     struct Pas {
@@ -594,15 +787,25 @@ mod tests {
         fn creer(n: Vu, etat: &Etat) -> Option<Self> {
             let v = etat.lire("valeur", 0);
             n.ligne(&format!("v{V} : {v}"));
+            assert!(n.decouper("colonnes(page interface 2, monde graphique 1)"));
             (v <= MAX).then_some(Compteur(n, v))
         }
         fn sauver(&self, etat: &mut Etat) {
             etat.ecrire("valeur", self.1);
         }
-        fn essai(&mut self) {
-            let p = self.0.piece::<Pas>().unwrap();
-            (p.avancer)(self.0, &mut self.1);
-            self.0.ligne(&format!("v{V} : {}", self.1));
+        fn dessiner(&mut self, s: &Surface) {
+            assert_eq!(s.nom(), "page");
+            let ui = s.interface();
+            ui.section("Valeur");
+            ui.paragraphe(&format!("{}", self.1));
+            if ui.bouton("Avancer") {
+                let p = self.0.piece::<Pas>().unwrap();
+                (p.avancer)(self.0, &mut self.1);
+                self.0.ligne(&format!("v{V} : {}", self.1));
+            }
+            if ui.bouton("Mal découper") {
+                assert!(!self.0.decouper("colonnes(page"));
+            }
         }
     }
     static V1: TableModule = table::<Compteur<1, 1000>>();
@@ -618,32 +821,34 @@ mod tests {
 
     #[test]
     fn une_piece_echangee_garde_les_donnees() {
+        let mut b = Banc::new();
         let mut n = Noyau::default();
         n.installer("compteur", o(1, &V1, 1, &UN)).unwrap();
-        n.essai("compteur", 1).unwrap();
+        b.toucher(&mut n, "compteur", 1, "Avancer");
         // Une donnée absente de l'état survit aussi : l'exemplaire est le même
         let avant = n.modules[0].exemplaires[0].vivant.unwrap().corps;
-        assert!(n.installer("compteur", o(1, &V1, 2, &DIX)).unwrap().contains("Pièce pas échangée"));
+        assert!(n.installer("compteur", o(1, &V1, 2, &DIX)).unwrap().contains("Pièce « pas » échangée"));
         assert_eq!(n.modules[0].exemplaires[0].vivant.unwrap().corps, avant);
-        n.essai("compteur", 1).unwrap();
+        b.toucher(&mut n, "compteur", 1, "Avancer");
         assert_eq!(ligne(&n, 0), "v1 : 11");
         assert_eq!(n.installer("compteur", o(1, &V1, 2, &DIX)).unwrap(), "Rien n'a changé.");
     }
 
     #[test]
     fn un_module_remplace_reprend_l_etat_de_chaque_exemplaire() {
+        let mut b = Banc::new();
         let mut n = Noyau::default();
         n.installer("compteur", o(1, &V1, 2, &DIX)).unwrap();
         assert_eq!(n.ouvrir("compteur"), Ok(2));
-        n.essai("compteur", 1).unwrap();
-        n.essai("compteur", 2).unwrap();
-        n.essai("compteur", 2).unwrap();
+        b.toucher(&mut n, "compteur", 1, "Avancer");
+        b.toucher(&mut n, "compteur", 2, "Avancer");
+        b.toucher(&mut n, "compteur", 2, "Avancer");
         n.installer("compteur", o(2, &V2, 2, &DIX)).unwrap();
         assert_eq!((ligne(&n, 0), ligne(&n, 1)), ("v2 : 10".into(), "v2 : 20".into()));
         // Un seul refuse (30 > 20) : aucun n'est remplacé
-        n.essai("compteur", 2).unwrap();
+        b.toucher(&mut n, "compteur", 2, "Avancer");
         assert!(n.installer("compteur", o(3, &V3, 2, &DIX)).unwrap_err().contains("l'ancienne version reste"));
-        n.essai("compteur", 1).unwrap();
+        b.toucher(&mut n, "compteur", 1, "Avancer");
         assert_eq!((ligne(&n, 0), ligne(&n, 1)), ("v2 : 20".into(), "v2 : 30".into()));
         // Le second fermé, le remplacement passe
         n.fermer("compteur", 2).unwrap();
@@ -653,29 +858,30 @@ mod tests {
 
     #[test]
     fn une_panne_n_abat_que_son_exemplaire() {
+        let mut b = Banc::new();
         let mut n = Noyau::default();
         n.installer("compteur", o(1, &V1, 1, &UN)).unwrap();
         n.ouvrir("compteur").unwrap();
-        n.essai("compteur", 1).unwrap();
+        b.toucher(&mut n, "compteur", 1, "Avancer");
         n.installer("compteur", o(1, &V1, 3, &CASSE)).unwrap();
-        n.essai("compteur", 1).unwrap();
+        b.toucher(&mut n, "compteur", 1, "Avancer");
         let v = n.vues();
         assert!(v[0].exemplaires[0].panne.as_ref().unwrap().contains("cassé à 1") && v[0].exemplaires[1].en_marche);
-        assert!(n.essai("compteur", 1).is_err());
         // La pièce corrigée relance l'exemplaire, avec l'état d'avant la panne
         n.installer("compteur", o(1, &V1, 1, &UN)).unwrap();
-        n.essai("compteur", 1).unwrap();
+        b.toucher(&mut n, "compteur", 1, "Avancer");
         assert_eq!(ligne(&n, 0), "v1 : 2");
     }
 
     #[test]
     fn les_etats_se_retrouvent_apres_un_arret() {
+        let mut b = Banc::new();
         let f = std::env::temp_dir().join(format!("reflow-espace-{}.txt", std::process::id()));
         let _ = std::fs::remove_file(&f);
         let mut n = Noyau::default();
         n.retrouver(&f);
         n.installer("compteur", o(1, &V1, 2, &DIX)).unwrap();
-        n.essai("compteur", 1).unwrap();
+        b.toucher(&mut n, "compteur", 1, "Avancer");
         n.enregistrer();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[compteur 1]\nvaleur = 10\n\n");
         assert_eq!(n.decharger(), 1);
@@ -685,10 +891,36 @@ mod tests {
         let mut n = Noyau::default();
         n.retrouver(&f);
         n.installer("compteur", o(1, &V1, 2, &DIX)).unwrap();
-        n.essai("compteur", 3).unwrap();
+        b.toucher(&mut n, "compteur", 3, "Avancer");
         n.enregistrer();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[absent 4]\n\\[clé] = 1\n\n[compteur 3]\nvaleur = 50\n\n");
         std::fs::remove_file(f).unwrap();
+    }
+
+    #[test]
+    fn la_fenetre_suit_l_exemplaire() {
+        let mut b = Banc::new();
+        let mut n = Noyau::default();
+        assert!(n.fenetres().is_empty());
+        n.installer("compteur", o(1, &V1, 3, &CASSE)).unwrap();
+        n.ouvrir("compteur").unwrap();
+        assert_eq!(n.fenetres(), [("compteur".to_string(), 1), ("compteur".to_string(), 2)]);
+        assert_eq!(n.titre(&("compteur".into(), 2)).nom, "Compteur 2");
+        // Un arbre refusé laisse le découpage en place, et se dit
+        b.toucher(&mut n, "compteur", 2, "Mal découper");
+        assert!(n.texte().contains("découpage refusé : surface page : il manque sa nature") && n.fenetres().len() == 2);
+        // En panne, la fenêtre reste ; déchargée, elle se ferme
+        b.toucher(&mut n, "compteur", 1, "Avancer");
+        assert_eq!((n.fenetres().len(), n.titre(&("compteur".into(), 1)).etat), (2, "en panne".into()));
+        b.image(&mut n);
+        assert!(n.elements().iter().all(|(c, _)| c.1 == 2));
+        n.relancer("compteur", 1, true).unwrap();
+        b.image(&mut n);
+        assert!(n.elements().iter().any(|(c, _)| c.1 == 1));
+        n.fermer("compteur", 1).unwrap();
+        assert_eq!((n.fenetres().len(), n.titre(&("compteur".into(), 2)).nom), (1, "Compteur".into()));
+        n.decharger();
+        assert!(n.fenetres().is_empty());
     }
 
     #[test]

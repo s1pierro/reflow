@@ -6,6 +6,9 @@ use crate::contrat::*;
 pub struct Compte {
     pub valeur: i64,
     pub touches: i64,
+    /// Combien de pas à chaque touche, et dans quel sens.
+    pub fois: i64,
+    pub recule: bool,
 }
 
 /// La pièce `pieces/pas.rs`.

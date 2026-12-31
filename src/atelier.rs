@@ -70,6 +70,10 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 2] = [
     ),
 ];
 
+/// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
+/// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
+const EXEMPLES_PASSES: [(&str, u64); 2] = [("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b)];
+
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
 
@@ -444,8 +448,21 @@ fn place_libre(p: &Path) -> Option<u64> {
     (unsafe { statvfs(c.as_ptr(), v.as_mut_ptr()) } == 0).then(|| v[4].saturating_mul(v[1]))
 }
 
-/// Pose les modules d'exemple dont le dossier manque, sans jamais toucher à un dossier qui
-/// existe ; le contrat, lui, suit la version de Reflow.
+/// L'empreinte de tous les fichiers d'un dossier, dans l'ordre de leurs noms ; rien s'il ne se
+/// lit pas en entier.
+fn empreinte_dossier(d: &Path) -> Option<u64> {
+    fn ajouter(d: &Path, prefixe: &str, mut e: Empreinte) -> Option<Empreinte> {
+        for (n, p) in lister(d).ok()? {
+            let nom = format!("{prefixe}{n}");
+            e = if p.is_dir() { ajouter(&p, &format!("{nom}/"), e)? } else { e.ajouter(&nom, &std::fs::read(&p).ok()?) };
+        }
+        Some(e)
+    }
+    ajouter(d, "", Empreinte(0xcbf2_9ce4_8422_2325)).map(|e| e.0)
+}
+
+/// Pose les modules d'exemple dont le dossier manque, et met à jour ceux que personne n'a
+/// touchés ; un dossier modifié reste comme il est. Le contrat suit la version de Reflow.
 fn poser_sources(l: &Lieux) -> Result<(), String> {
     let ecrire = |p: PathBuf, t: &str| {
         dossier(p.parent().unwrap_or(Path::new("/")))?;
@@ -456,7 +473,7 @@ fn poser_sources(l: &Lieux) -> Result<(), String> {
     }
     for (nom, fichiers) in EXEMPLES {
         let d = l.sources().join(nom);
-        if !d.exists() {
+        if !d.exists() || empreinte_dossier(&d).is_some_and(|e| EXEMPLES_PASSES.contains(&(nom, e))) {
             for (n, t) in fichiers {
                 ecrire(d.join(n), t)?;
             }
@@ -619,8 +636,25 @@ mod tests {
         std::fs::write(d.join("module.rs"), "à moi").unwrap();
         std::fs::remove_file(d.join("pieces/pas.rs")).unwrap();
         poser_sources(&l).unwrap();
+        assert!(EXEMPLES.iter().all(|(n, _)| EXEMPLES_PASSES.iter().any(|p| p.0 == *n)));
         assert_eq!(std::fs::read_to_string(d.join("module.rs")).unwrap(), "à moi");
         assert!(!d.join("pieces/pas.rs").exists());
+        std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn un_exemple_jamais_touche_suit_la_version() {
+        let l = lieux("exemples");
+        let d = l.sources().join("compteur-c");
+        std::fs::create_dir_all(d.join("pieces")).unwrap();
+        for (n, t) in [("commun.h", "a"), ("module.c", "b"), ("pieces/pas.cpp", "c")] {
+            std::fs::write(d.join(n), t).unwrap();
+        }
+        // L'ordre et les noms comptent, comme pour les empreintes notées dans EXEMPLES_PASSES
+        let e = Empreinte(0xcbf2_9ce4_8422_2325).ajouter("commun.h", b"a").ajouter("module.c", b"b").ajouter("pieces/pas.cpp", b"c").0;
+        assert_eq!(empreinte_dossier(&d), Some(e));
+        std::fs::write(d.join("notes.txt"), "").unwrap();
+        assert_ne!(empreinte_dossier(&d), Some(e));
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
     }
 
@@ -686,25 +720,26 @@ mod tests {
             assert!(t.contains(de), "{de}");
             std::fs::write(p, t.replace(de, en)).unwrap();
         };
-        let essai = |n: &mut Noyau| ["compteur-c", "compteur-rust"].iter().for_each(|m| n.essai(m, 1).unwrap());
+        let mut b = crate::banc::Banc::new();
+        let mut toucher = |n: &mut Noyau, quoi: &str| ["compteur-c", "compteur-rust"].iter().for_each(|m| b.toucher(n, m, 1, quoi));
         let vu = |n: &Noyau, quoi: &str| assert!(n.vues().iter().all(|m| m.exemplaires[0].ligne == quoi), "{}", n.texte());
 
         dossier(&l.modules()).unwrap();
         std::fs::write(l.modules().join("essai-c-1798300000000.so"), "").unwrap();
         tour(&mut n);
         std::fs::remove_file(l.archive()).unwrap();
-        essai(&mut n);
+        toucher(&mut n, "Avancer");
         vu(&n, "Valeur 1 après 1 touches");
         // Une pièce changée : elle seule est recompilée, et les données restent
         changer("compteur-rust/pieces/pas.rs", "PAS: i64 = 1", "PAS: i64 = 5");
         changer("compteur-c/pieces/pas.cpp", "PAS = 1", "PAS = 5");
         tour(&mut n);
-        assert!(n.vues().iter().all(|m| m.dit.contains("Pièce pas échangée") && !m.dit.contains("module en")));
-        essai(&mut n);
+        assert!(n.vues().iter().all(|m| m.dit.contains("Pièce « pas » échangée") && !m.dit.contains("module en")));
+        toucher(&mut n, "Avancer");
         vu(&n, "Valeur 6 après 2 touches");
         // Le module changé : il reprend de son état, sans recompiler la pièce
         changer("compteur-rust/module.rs", "Valeur {}", "Total {}");
-        changer("compteur-c/module.c", "Valeur %lld", "Total %lld");
+        changer("compteur-c/module.c", "\"Valeur %\" PRId64 \" après", "\"Total %\" PRId64 \" après");
         tour(&mut n);
         assert!(n.vues().iter().all(|m| m.dit.contains("état repris") && !m.dit.contains("pièce pas en")));
         vu(&n, "Total 6 après 2 touches");
@@ -712,12 +747,12 @@ mod tests {
         changer("compteur-rust/pieces/pas.rs", "// panic!", "panic!");
         changer("compteur-c/pieces/pas.cpp", "// throw", "throw");
         tour(&mut n);
-        essai(&mut n);
+        toucher(&mut n, "Avancer");
         println!("{}", n.texte());
         assert!(n.vues().iter().all(|m| m.exemplaires[0].panne.as_ref().unwrap().contains("panne essayée à la valeur 6")));
         assert!(n.vues()[1].exemplaires[0].panne.as_ref().unwrap().starts_with("compteur-rust/pieces/pas.rs:"));
         // Une faute de frappe : dite clairement, rien ne change
-        changer("compteur-c/pieces/pas.cpp", "compte->valeur += PAS", "compte->valeur += PAZ");
+        changer("compteur-c/pieces/pas.cpp", "combien = PAS", "combien = PAZ");
         tour(&mut n);
         assert!(n.vues()[0].erreur.as_ref().unwrap().contains("\ncompteur-c/pieces/pas.cpp:16") && n.vues()[0].dit.is_empty() && n.vues()[1].dit == "Rien n'a changé.");
         // Corrigées, les pièces relancent les compteurs où ils en étaient
@@ -725,8 +760,13 @@ mod tests {
         changer("compteur-c/pieces/pas.cpp", "throw", "// throw");
         changer("compteur-rust/pieces/pas.rs", "panic!", "// panic!");
         tour(&mut n);
-        essai(&mut n);
+        toucher(&mut n, "Avancer");
         vu(&n, "Total 11 après 3 touches");
+        // Reculer : le module écrit l'interrupteur, la pièce le lit
+        toucher(&mut n, "Reculer");
+        toucher(&mut n, "Avancer");
+        vu(&n, "Total 6 après 4 touches");
+        n.enregistrer();
         // Quatre bibliothèques, et rien d'autre ; un autre lancement ne recompile rien
         assert_eq!(std::fs::read_dir(l.modules()).unwrap().count(), 4);
         n.decharger();
@@ -734,7 +774,7 @@ mod tests {
         n.retrouver(&l.espace());
         tour(&mut n);
         assert!(n.vues().iter().all(|m| m.dit == "Module chargé."));
-        vu(&n, "Total 11 après 3 touches");
+        vu(&n, "Total 6 après 4 touches");
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
     }
 }

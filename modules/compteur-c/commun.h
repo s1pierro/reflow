@@ -5,7 +5,10 @@
 #include "contrat.h"
 
 typedef struct {
-    long long valeur, touches;
+    int64_t valeur, touches;
+    /* Combien de pas à chaque touche, et dans quel sens */
+    int64_t fois;
+    bool recule;
 } Compte;
 
 /* La pièce pieces/pas.cpp */

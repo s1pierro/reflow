@@ -19,14 +19,30 @@ Termux : panneau Modules, « Compiler et charger ».
    effacée.
 2. Un module est un dossier de `/sdcard/Reflow/modules/` : `module.rs` (ou `.c`, `.cpp`), ses
    pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Deux compteurs servent
-   d'exemples ; Reflow les pose s'ils manquent et ne touche jamais à vos fichiers.
+   d'exemples ; Reflow les pose s'ils manquent, et les met à jour tant qu'ils sont restés tels
+   quels. Un dossier que vous avez modifié n'est jamais touché.
 3. Seul ce qui a changé est recompilé. Une pièce changée est échangée sans toucher aux
    données ; un module changé reprend de son état sauvé.
-4. Les états sont dans `/sdcard/Reflow/espace.txt`, le compte rendu de la dernière
+4. Un module décrit sa fenêtre par un texte, puis la remplit à chaque image :
+
+   ```rust
+   noyau.decouper("colonnes(page interface 2, reglages interface 1)");
+   // et dans `dessiner` :
+   let ui = s.interface();
+   ui.curseur_entier("Pas", &mut self.pas, 1, 10);
+   if ui.bouton("Avancer") { self.valeur += self.pas; }
+   ```
+
+   Les fenêtres se partagent tout l'espace (Full flow) ou flottent chacune à sa place (Free
+   flow) ; le mode se choisit dans le panneau Interface. Toucher le titre d'une fenêtre, dans
+   sa barre du bas, ouvre son menu : ce qu'elle montre, la partager en deux, la fermer. Sa
+   poignée, au coin, la redimensionne.
+5. Les états et la disposition des fenêtres sont dans `/sdcard/Reflow/espace.txt`, le compte rendu de la dernière
    compilation dans `/sdcard/Reflow/atelier.txt`.
 
 Le contrat entre Reflow et ses modules est décrit dans [docs/contrat.md](docs/contrat.md), avec
-l'ordre dans lequel il s'écrit. Aujourd'hui : la vie d'un module et ses pièces.
+l'ordre dans lequel il s'écrit. Aujourd'hui : la vie d'un
+module, ses pièces, sa fenêtre et ses éléments d'interface.
 
 ## Construire
 
