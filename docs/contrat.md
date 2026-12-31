@@ -553,10 +553,24 @@ garde son état, ses fils, ses sons et son applet, et ne dessine plus que le vol
 - **Au lancement suivant**, il revient comme il était, sans fenêtre. En panne, il en retrouve une
   pour le dire.
 - Fermer sa fenêtre ne perd rien : Reflow ne demande pas de confirmation.
-- Quand Reflow n'est plus à l'écran, Android peut l'endormir, et ces modules avec elle.
 
-Un module qui ne découpe jamais de surface n'a pas besoin de le demander : il n'a pas de fenêtre à
-fermer.
+Un module qui ne découpe jamais de surface n'a pas de fenêtre à fermer : il n'a besoin de le
+demander que pour continuer hors de l'écran.
+
+### Continuer hors de l'écran
+
+Tant qu'un module a dit `arriere_plan`, avec ou sans fenêtre, une notification permanente d'Android
+le montre : son nom, le mot de son applet, sa ligne d'état. C'est à cette condition qu'Android
+n'endort pas une application qui n'est plus à l'écran, même tablette en veille.
+
+- **La toucher ramène Reflow.** Elle se retire d'elle-même, le travail fini.
+- **Écarter Reflow des applications récentes l'arrête**, et ses modules avec elle.
+- **Après dix minutes sans rien de neuf** (ni son, ni connexion, ni changement de la ligne d'état
+  ou de l'applet), la tablette peut s'endormir ; la notification reste. Un long calcul muet doit
+  donc dire où il en est.
+- Android demande une fois la permission d'afficher des notifications. Refusée, Reflow continue
+  quand même.
+- Un module qui ne dit rien peut être endormi dès que Reflow quitte l'écran.
 
 ### Ce que le noyau dit
 
@@ -703,8 +717,8 @@ processeur graphique. Un fichier `.wav` changé remplace l'ancien sans recompile
 ### Quand il s'arrête
 
 Fenêtre réduite ou couverte, le son continue. Fenêtre fermée, module en panne ou remplacé, ses
-entrées se ferment, en s'éteignant sur dix millisecondes. À l'arrière-plan, Android peut endormir
-Reflow : le son n'y est pas garanti.
+entrées se ferment, en s'éteignant sur dix millisecondes. Hors de l'écran, il ne continue sûrement
+que si le module a dit `arriere_plan` (point 6).
 
 ### La table de mixage
 
@@ -758,5 +772,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.5 | hors contrat | panneau Modules en une ligne par module, les problèmes en tête ; une seule maison dans la barre | un module qui ne compile pas |
 | 1.6 | suite du 1 et du 6 | module unique ; continuer sans fenêtre ; réglages de départ (1.6.2) | un minuteur dont on ferme la fenêtre |
 | 1.7 | 9 | le réseau : lire une adresse, en http ou https | une radio |
+| 1.8 | suite du 6 | la notification permanente : continuer hors de l'écran | la radio dans une autre application, tablette en veille |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

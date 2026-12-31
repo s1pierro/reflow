@@ -829,6 +829,11 @@ pub fn appliquer(r: ReglagesSon) {
     verrou(&MIXEUR).reglages = r;
 }
 
+/// Un son joue, ou va jouer.
+pub fn actif() -> bool {
+    verrou(&MIXEUR).actif()
+}
+
 pub fn muet() -> bool {
     verrou(&MIXEUR).reglages.general.muet
 }

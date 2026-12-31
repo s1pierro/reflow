@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="fr.s1pierro.reflow"
-    android:versionCode="29"
-    android:versionName="1.7">
+    android:versionCode="30"
+    android:versionName="1.8">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="30" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
@@ -16,6 +16,10 @@
 
     <!-- Le réseau des modules (reflow.reseau) ; beaucoup de radios n'ont qu'une adresse http -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- La notification permanente, et la tablette éveillée, tant qu'un module travaille -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:label="Reflow"
@@ -47,6 +51,12 @@
             android:process=":relance"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Un module a un travail en cours : une notification le dit, et Reflow continue quand
+             elle n'est plus à l'écran -->
+        <service
+            android:name="fr.s1pierro.reflow.Veille"
+            android:exported="false" />
 
         <!-- Le pilotage depuis une autre application (Termux) : armé dans le panneau
              Interface, chaque commande porte le jeton tiré à l'armement -->

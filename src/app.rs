@@ -900,6 +900,7 @@ impl App {
         }
         r += &self.atelier.suivi().texte();
         r += &self.noyau.texte();
+        r += &format!("notification {}\n", crate::veille::resume());
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
         r
     }

@@ -83,6 +83,12 @@ fn lien(numero: u32) -> Option<Arc<Lien>> {
     verrou(&OUVERTS).get(&numero).cloned()
 }
 
+/// Une connexion attend ou reçoit encore.
+pub fn actif() -> bool {
+    let tous: Vec<Arc<Lien>> = verrou(&OUVERTS).values().cloned().collect();
+    tous.iter().any(|l| verrou(&l.dedans).etat < FINI)
+}
+
 /// Confie une demande au fil qui parle à Java.
 fn demander(fonction: &'static str, numero: u32, texte: String) {
     static COURRIER: OnceLock<Mutex<Sender<(&'static str, u32, String)>>> = OnceLock::new();

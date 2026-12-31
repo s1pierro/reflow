@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pavage pour la barre d'état : Android n'en garde que la forme, qu'il teinte lui-même. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="54"
+    android:viewportHeight="54">
+    <group android:translateX="-27" android:translateY="-27">
+        <path android:fillColor="#FFFFFF" android:pathData="M36,31 H47 A5,5 0 0 1 52,36 V72 A5,5 0 0 1 47,77 H36 A5,5 0 0 1 31,72 V36 A5,5 0 0 1 36,31 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M61,31 H72 A5,5 0 0 1 77,36 V43 A5,5 0 0 1 72,48 H61 A5,5 0 0 1 56,43 V36 A5,5 0 0 1 61,31 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M61,52 H72 A5,5 0 0 1 77,57 V72 A5,5 0 0 1 72,77 H61 A5,5 0 0 1 56,72 V57 A5,5 0 0 1 61,52 Z" />
+    </group>
+</vector>

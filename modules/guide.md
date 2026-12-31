@@ -189,6 +189,11 @@ son volet porte le lien qui rouvre la fenêtre.
 
 Le travail se fait dans un fil du module : sans fenêtre, `dessiner` n'est appelée que pour le volet.
 
+Avec ou sans fenêtre, il continue aussi quand Reflow n'est plus à l'écran, et une notification
+d'Android montre le mot de l'applet et la ligne d'état. Tenez celle-ci à jour (`noyau.ligne`, puis
+`noyau.reveiller`) : après dix minutes sans son, sans connexion et sans rien de neuf, la tablette
+peut s'endormir.
+
 ## Un applet dans la barre du bas
 
 `noyau.applet("horloge", "2:30")` montre une icône et un mot dans la barre, même sans fenêtre.
@@ -213,8 +218,8 @@ noyau.son().jouer(effets, ding, 1.0, 1.0, false);
   une fois ou en boucle, à la vitesse voulue ; `arreter` l'éteint.
 - **Un son continu** se calcule au fur et à mesure : un fil du module le verse d'avance
   (`verser`), et regarde ce qui attend (`reste`). S'il est en retard, seule son entrée se tait.
-- Le son continue quand la fenêtre est réduite, et s'arrête avec l'exemplaire. À l'arrière-plan,
-  Android peut endormir Reflow, et le son avec elle.
+- Le son continue quand la fenêtre est réduite, et s'arrête avec l'exemplaire. Hors de
+  l'écran, Android peut l'endormir, sauf si le module a dit `arriere_plan(true)`.
 - Changer un fichier `.wav` ne demande pas de recompiler le module, seulement de toucher
   « Compiler et charger ».
 

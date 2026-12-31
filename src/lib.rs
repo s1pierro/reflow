@@ -15,6 +15,7 @@
 //! - `graphique`, `toiles` : leurs images, ce que le module demande et ce qu'OpenGL en fait ;
 //! - `son`, `mixage` : leurs sons, additionnés dans une seule sortie, et la table de mixage ;
 //! - `reseau` : leurs connexions, tenues par Android ;
+//! - `veille` : la notification permanente, pour continuer hors de l'écran ;
 //! - `pannes`, `versions` : la faute notée, le module figé, la version précédente ;
 //! - `dessus` : les menus et les questions des modules, par-dessus tout ;
 //! - `reveils` : quelle fenêtre redessiner ; `mesure` : ce que coûte une image ;
@@ -55,5 +56,6 @@ pub mod text;
 pub mod tnt;
 pub mod toiles;
 pub mod ui;
+pub mod veille;
 pub mod versions;
 pub mod widgets;

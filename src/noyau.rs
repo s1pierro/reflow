@@ -33,6 +33,7 @@ use crate::son::{self, Fichiers, Poste};
 use crate::surfaces::{Nature, Noeud, Parts};
 use crate::tnt;
 use crate::ui::{id, sub_id, Id, Region};
+use crate::veille::Travail;
 use crate::versions::Registre;
 use crate::widgets::{Cx, Icon, Scrolls, Theme};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -992,6 +993,14 @@ impl Noyau {
     /// Fermer sa fenêtre perdrait un travail.
     pub fn non_enregistre(&self, c: &Cle) -> bool {
         self.vivant(c).is_some_and(|v| v.service().non_enregistre.load(Relaxed) && v.arriere() != CONTINUE)
+    }
+
+    /// Les exemplaires qui ont un travail en cours, avec ou sans fenêtre.
+    pub fn travaux(&self) -> Vec<Travail> {
+        let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
+        tous.filter(|(_, _, v)| v.arriere() == CONTINUE && v.panne().is_none())
+            .map(|(m, n, v)| Travail { titre: self.titre(&(m.nom.clone(), n)).nom, mot: verrou(&v.service().applet).as_ref().map_or(String::new(), |a| a.1.clone()), ligne: v.ligne() })
+            .collect()
     }
 
     /// Les applets de la barre du bas, dans l'ordre des modules.

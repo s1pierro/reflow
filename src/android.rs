@@ -222,6 +222,10 @@ fn render_loop() -> Result<(), String> {
             relire = true;
         }
         again = false;
+        // Même sans écran : ce qui travaille, pour la notification
+        if let Some((app, _)) = &app {
+            crate::veille::suivre(env, &app.noyau.travaux());
+        }
 
         if changed {
             if !egl.surface.is_null() {
