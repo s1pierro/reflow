@@ -1,5 +1,6 @@
 //! Un clavier de notes : un son continu, calculé pendant qu'on joue. Un fil verse au mixeur un
-//! peu d'avance ; les touches, plusieurs à la fois, viennent des doigts bruts.
+//! peu d'avance ; les touches, plusieurs à la fois, viennent des doigts bruts. Le timbre et
+//! l'octave sont retenus : ils reviennent à la prochaine ouverture.
 //!
 //! À essayer : un accord, glisser d'une touche à l'autre, réduire la fenêtre. Changez AVANCE :
 //! plus petite, la note répond plus vite, mais le son peut se trouer.
@@ -36,6 +37,7 @@ struct Jeu {
 }
 
 struct Notes {
+    noyau: Noyau,
     jeu: Arc<Jeu>,
     fil: Option<JoinHandle<()>>,
     /// Un carré d'un dp, son coin en haut à gauche.
@@ -111,7 +113,7 @@ fn sous(x: f32, y: f32, l: f32, h: f32) -> Option<usize> {
 impl Module for Notes {
     const NOM: &'static str = "notes";
     const TITRE: &'static str = "Clavier de notes";
-    const VERSION: &'static str = "1";
+    const VERSION: &'static str = "2";
 
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Notes> {
         noyau.decouper("lignes(reglages interface 150dp, clavier graphique 1)");
@@ -123,7 +125,7 @@ impl Module for Notes {
         let carre = noyau.graphique().maillage(0, &[coin(0.0, 0.0), coin(1.0, 0.0), coin(0.0, 1.0), coin(1.0, 1.0)], &[0, 1, 2, 2, 1, 3]);
         let j = jeu.clone();
         let fil = std::thread::spawn(move || garder(noyau, || (), || sonner(noyau, &j)));
-        Some(Notes { jeu, fil: Some(fil), carre })
+        Some(Notes { noyau, jeu, fil: Some(fil), carre })
     }
 
     fn sauver(&self, etat: &mut Etat) {
@@ -135,11 +137,12 @@ impl Module for Notes {
         if s.nom() == "reglages" {
             let ui = s.interface();
             let (mut timbre, mut octave) = (self.jeu.timbre.load(Relaxed), self.jeu.octave.load(Relaxed) as i64);
-            if ui.onglets(&TIMBRES.map(|t| t.0), &mut timbre) {
+            let change = ui.onglets(&TIMBRES.map(|t| t.0), &mut timbre) | ui.curseur_entier("Octave", &mut octave, 1, 6);
+            if change {
                 self.jeu.timbre.store(timbre, Relaxed);
-            }
-            if ui.curseur_entier("Octave", &mut octave, 1, 6) {
                 self.jeu.octave.store(octave as u32, Relaxed);
+                // L'état n'a que ces deux réglages : le suivant commencera par eux
+                self.noyau.retenir(|r| self.sauver(r));
             }
             return;
         }
