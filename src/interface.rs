@@ -156,6 +156,8 @@ pub fn icone(nom: &str) -> Icon {
         "horloge" => Icon::Horloge,
         "lecture" => Icon::Lecture,
         "pause" => Icon::Pause,
+        "son" => Icon::Son,
+        "muet" => Icon::Muet,
         _ => Icon::Help,
     }
 }

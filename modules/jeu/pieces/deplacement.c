@@ -41,7 +41,13 @@ static void avancer(const ReflowNoyau *noyau, Jeu *j, float dt) {
     /* Tombé à l'eau */
     if (j->y < -3) placer(noyau, j);
     const int i = (int)floorf(j->x), k = (int)floorf(j->z);
-    if (monde->lire(noyau, i, k) == '*' && j->y < 1) j->prises[k] |= 1u << i;
+    if (monde->lire(noyau, i, k) == '*' && j->y < 1 && !(j->prises[k] >> i & 1)) {
+        j->prises[k] |= 1u << i;
+        /* Chaque étoile tinte un peu plus haut que la précédente, d'un demi-ton */
+        int prises = 0;
+        for (int n = 0; n < COTE; n++) prises += __builtin_popcount(j->prises[n]);
+        reflow_son(noyau)->jouer(noyau, j->effets, j->etoile, 0.7f, powf(2, (float)(prises - 1) / 12), false);
+    }
 }
 
 static const Deplacement FONCTIONS = { placer, avancer };

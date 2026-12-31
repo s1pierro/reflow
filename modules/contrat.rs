@@ -293,6 +293,25 @@ pub struct TableGraphique {
     pub animer: extern "C" fn(*const TableSurface) -> f32,
 }
 
+/// La pièce du système `reflow.son`.
+#[repr(C)]
+pub struct TableSon {
+    pub contrat: u32,
+    pub taille: u32,
+    pub entree: extern "C" fn(*const TableNoyau, Texte) -> u32,
+    pub regler: extern "C" fn(*const TableNoyau, u32, f32, f32),
+    pub preparer: extern "C" fn(*const TableNoyau, u32, *const f32, usize, u32, u32) -> u32,
+    pub fichier: extern "C" fn(*const TableNoyau, Texte) -> u32,
+    pub liberer: extern "C" fn(*const TableNoyau, u32),
+    pub jouer: extern "C" fn(*const TableNoyau, u32, u32, f32, f32, bool) -> u32,
+    pub arreter: extern "C" fn(*const TableNoyau, u32),
+    pub verser: extern "C" fn(*const TableNoyau, u32, *const f32, usize) -> usize,
+    pub reste: extern "C" fn(*const TableNoyau, u32) -> usize,
+}
+
+/// Trames par seconde d'un son continu. Une trame : deux nombres de -1 à 1, à gauche et à droite.
+pub const FREQUENCE: u32 = 48000;
+
 // ---- Ce dont un module se sert ----
 
 /// Le noyau, vu d'un exemplaire. Il se copie, et sert depuis n'importe quel fil.
@@ -389,6 +408,10 @@ impl Noyau {
     pub fn graphique(&self) -> Graphique {
         Graphique { noyau: *self, t: self.table_graphique() }
     }
+    /// De quoi se faire entendre.
+    pub fn son(&self) -> Son {
+        Son { noyau: *self, t: (self.table().piece)(self.0, Texte::de("reflow.son")) as *const TableSon }
+    }
     fn table_graphique(&self) -> *const TableGraphique {
         (self.table().piece)(self.0, Texte::de("reflow.graphique")) as *const TableGraphique
     }
@@ -432,6 +455,69 @@ impl Graphique {
     /// Rend un maillage, une image ou un nuanceur avant la fin de l'exemplaire.
     pub fn liberer(&self, numero: u32) {
         (self.table().liberer)(self.noyau.0, numero)
+    }
+}
+
+/// Le mixeur. Un module y ouvre des entrées, que l'utilisateur règle dans la table de mixage, et
+/// y joue des sons préparés ou y verse un son continu. Sert depuis n'importe quel fil. Chaque
+/// fonction rend 0 en cas de refus ; la fenêtre dit pourquoi, et jouer le numéro 0 ne fait rien.
+///
+/// Les entrées et les sons s'ouvrent dans `creer`, et se ferment avec l'exemplaire. Le son
+/// continue quand la fenêtre est réduite.
+#[derive(Clone, Copy)]
+pub struct Son {
+    noyau: Noyau,
+    t: *const TableSon,
+}
+unsafe impl Send for Son {}
+unsafe impl Sync for Son {}
+
+impl Son {
+    fn table(&self) -> &TableSon {
+        unsafe { &*self.t }
+    }
+    /// L'entrée de ce nom (« Musique », « Effets »), ouverte au premier appel ; seize au plus.
+    pub fn entree(&self, nom: &str) -> u32 {
+        (self.table().entree)(self.noyau.0, Texte::de(nom))
+    }
+    /// Le volume d'une entrée, de 0 à 1, et son équilibre, de -1 (à gauche) à 1 (à droite). Ceux
+    /// de l'utilisateur s'y ajoutent.
+    pub fn regler(&self, entree: u32, volume: f32, equilibre: f32) {
+        (self.table().regler)(self.noyau.0, entree, volume, equilibre)
+    }
+    /// Un son court, 60 secondes au plus, calculé par le module : des nombres de -1 à 1. `voies` :
+    /// 1, ou 2 pour gauche et droite tour à tour. `frequence` : trames par seconde. `numero` : 0
+    /// en crée un, sinon il est remplacé.
+    pub fn preparer(&self, numero: u32, echantillons: &[f32], voies: u32, frequence: u32) -> u32 {
+        (self.table().preparer)(self.noyau.0, numero, echantillons.as_ptr(), echantillons.len() / voies.max(1) as usize, voies, frequence)
+    }
+    /// Le son du fichier `sons/<nom>.wav`. Le fichier changé, « Compiler et charger » le remplace
+    /// sous le même numéro ; s'il est faux, l'ancien reste.
+    pub fn fichier(&self, nom: &str) -> u32 {
+        (self.table().fichier)(self.noyau.0, Texte::de(nom))
+    }
+    /// Rend un son avant la fin de l'exemplaire ; s'il se joue, il va à son bout.
+    pub fn liberer(&self, son: u32) {
+        (self.table().liberer)(self.noyau.0, son)
+    }
+    /// Joue un son préparé, une fois ou en boucle ; `volume`, de 0 à 1 ; `vitesse`, 1 pour tel
+    /// quel, 2 pour une octave plus haut. Rend de quoi l'arrêter.
+    pub fn jouer(&self, entree: u32, son: u32, volume: f32, vitesse: f32, boucle: bool) -> u32 {
+        (self.table().jouer)(self.noyau.0, entree, son, volume, vitesse, boucle)
+    }
+    /// Éteint ce que `jouer` a commencé.
+    pub fn arreter(&self, lecture: u32) {
+        (self.table().arreter)(self.noyau.0, lecture)
+    }
+    /// Verse la suite d'un son continu, sans attendre ; rend combien de trames ont tenu dans la
+    /// réserve d'une seconde. Un fil du module la garde un peu remplie : plus il y en a, moins il
+    /// risque un trou, et plus le son répond tard.
+    pub fn verser(&self, entree: u32, trames: &[[f32; 2]]) -> usize {
+        (self.table().verser)(self.noyau.0, entree, trames.as_ptr() as *const f32, trames.len())
+    }
+    /// Ce qui attend encore dans cette réserve, en trames.
+    pub fn reste(&self, entree: u32) -> usize {
+        (self.table().reste)(self.noyau.0, entree)
     }
 }
 
@@ -621,7 +707,7 @@ impl Interface<'_> {
         (self.table().bouton)(self.s, Texte::de(libelle))
     }
     /// Les icônes : `liste`, `reglages`, `aide`, `fermer`, `menu`, `plus`, `dossier`,
-    /// `fichier`, `haut`, `modules`, `horloge`, `lecture`, `pause`.
+    /// `fichier`, `haut`, `modules`, `horloge`, `lecture`, `pause`, `son`, `muet`.
     pub fn bouton_icone(&self, icone: &str, libelle: &str) -> bool {
         (self.table().bouton_icone)(self.s, Texte::de(icone), Texte::de(libelle))
     }

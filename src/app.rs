@@ -14,8 +14,10 @@ use crate::draw::{Color, Rect};
 use crate::gestes::ReglagesGestes;
 use crate::math::Mat4;
 use crate::mesure;
+use crate::mixage;
 use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
+use crate::son;
 use crate::ui::{id, sub_id, Id};
 use crate::widgets::{Cx, Icon, Scrolls, Theme, ACCENTS};
 use std::path::PathBuf;
@@ -30,7 +32,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, applet <module> [numéro], plein <module> [numéro], mesure [oui|non|tout|fenetre], retour, decharger";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, applet <module> [numéro], plein <module> [numéro], mesure [oui|non|tout|fenetre], son [table | <voie> <volume>|muet|sonore], retour, decharger";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -89,6 +91,9 @@ pub struct App {
     a_livrer: bool,
     /// Le côté du dernier panneau ouvert : Retour le referme en premier.
     dernier: Side,
+    /// La table de mixage est ouverte, dans un volet elle aussi ; un seul s'ouvre à la fois.
+    mixage: bool,
+    table: mixage::Table,
     /// L'applet dont le volet est ouvert, où il est dans la barre, et la hauteur de ce qu'il montre.
     volet: Option<Cle>,
     ancre: Rect,
@@ -140,6 +145,8 @@ impl App {
             releve: 0.0,
             a_livrer: false,
             dernier: Side::Start,
+            mixage: false,
+            table: mixage::Table::default(),
             volet: None,
             ancre: Rect::default(),
             hauteur_volet: 0.0,
@@ -157,7 +164,7 @@ impl App {
 
     /// Vrai s'il faut redessiner sans attendre un événement.
     pub fn animating(&self) -> bool {
-        self.shell.animating() || self.clavier.anime()
+        self.shell.animating() || self.clavier.anime() || (self.mixage && son::bouge())
     }
 
     /// Les réglages de l'interface à enregistrer.
@@ -166,6 +173,7 @@ impl App {
             theme: self.theme,
             clavier: self.clavier.reglages,
             gestes: self.gestes,
+            son: son::reglages(),
             pilote_memorise: self.pilote_memorise,
             pilote_arme: self.pilote_memorise && crate::pilote::arme(),
         }
@@ -176,6 +184,7 @@ impl App {
         self.theme = r.theme;
         self.clavier.reglages = r.clavier;
         self.gestes = r.gestes;
+        son::appliquer(r.son);
         self.pilote_memorise = r.pilote_memorise;
         self.pilote_arme = r.pilote_arme;
     }
@@ -218,7 +227,7 @@ impl App {
             self.clavier.fermer();
             return;
         }
-        if self.volet.take().is_some() {
+        if std::mem::take(&mut self.mixage) | self.volet.take().is_some() {
             return;
         }
         if self.fenetres.quitter_plein() {
@@ -287,7 +296,7 @@ impl App {
         let (screen, zone_clavier) = self.clavier.reserver(cx, screen);
         let flottant = self.clavier.reglages.flottant;
         self.preter_clavier(cx);
-        self.fenetres.couverte = self.volet.is_some() || !self.dessus.is_empty();
+        self.fenetres.couverte = self.mixage || self.volet.is_some() || !self.dessus.is_empty();
         if !flottant {
             self.frappes(cx, zone_clavier, dt);
         }
@@ -302,7 +311,7 @@ impl App {
             self.poignees(cx, &l, screen);
             self.montrer_volet(cx, screen);
         } else {
-            self.volet = None;
+            (self.volet, self.mixage) = (None, false);
             self.applets.clear();
         }
         self.dessus = crate::dessus::montrer(cx, &mut self.scrolls, screen, std::mem::take(&mut self.replier));
@@ -358,7 +367,7 @@ impl App {
         let n = PANNEAUX.len();
         if cx.pastille_plate(sub_id(PASTILLES, n), Rect::new(r.x + n as f32 * r.h, r.y, r.h, r.h), Icon::Maison, false) {
             self.fenetres.accueil();
-            self.volet = None;
+            (self.volet, self.mixage) = (None, false);
             crate::android::reveiller();
         }
         // À droite : la batterie, puis l'heure tout au bord
@@ -378,6 +387,15 @@ impl App {
             cx.icon(Rect::new(x, r.cy() - ic / 2.0, ic, ic), Icon::Batterie { niveau, charge }, col.texte);
             x -= cx.pad();
         }
+        // Le haut-parleur ouvre la table de mixage
+        x -= r.h;
+        let (case, icone) = (Rect::new(x, r.y, r.h, r.h), if son::muet() { Icon::Muet } else { Icon::Son });
+        if cx.pastille_plate(sub_id(PASTILLES, n + 1), case, icone, self.mixage) {
+            self.basculer_mixage();
+        }
+        if self.mixage {
+            self.ancre = case;
+        }
         let debut = r.x + (n + 1) as f32 * r.h + cx.pad();
         // Les applets des modules, dans la moitié droite de ce qui reste
         let limite = debut + (x - debut) / 2.0;
@@ -394,6 +412,7 @@ impl App {
             let ouvert = self.volet.as_ref() == Some(&a.qui);
             if cx.ui.click(k, case, None) {
                 (self.volet, self.hauteur_volet) = (if ouvert { None } else { Some(a.qui.clone()) }, 0.0);
+                self.mixage = false;
                 self.clavier.fermer();
             }
             if ouvert || cx.ui.pressed(k) {
@@ -412,13 +431,22 @@ impl App {
         self.fenetres.taches(cx, Rect::new(debut, r.y, (x - debut).max(0.0), r.h));
     }
 
-    /// Le volet de l'applet ouvert, au-dessus de la barre : aussi haut que ce qu'il montre, dans
-    /// la limite de `r`.
+    fn basculer_mixage(&mut self) {
+        (self.mixage, self.volet, self.hauteur_volet) = (!self.mixage, None, 0.0);
+        self.clavier.fermer();
+        crate::android::reveiller();
+    }
+
+    /// Le volet ouvert, celui d'un applet ou la table de mixage, au-dessus de la barre : aussi
+    /// haut que ce qu'il montre, dans la limite de `r`.
     fn montrer_volet(&mut self, cx: &mut Cx, r: Rect) {
-        let Some(c) = self.volet.clone() else { return };
+        if !self.mixage && self.volet.is_none() {
+            return;
+        }
         // L'applet a été retiré, ou son module s'est arrêté ; toucher à côté referme aussi
-        if !self.applets.iter().any(|a| a.0 == c) || cx.ui.click(sub_id(VOLET, 0), r, None) {
-            self.volet = None;
+        let retire = self.volet.as_ref().is_some_and(|c| !self.applets.iter().any(|a| a.0 == *c));
+        if retire || cx.ui.click(sub_id(VOLET, 0), r, None) {
+            (self.volet, self.mixage) = (None, false);
             crate::android::reveiller();
             return;
         }
@@ -432,7 +460,11 @@ impl App {
         cx.dl.shadow(Rect::new(m.x, m.y + 2.0 * d, m.w, m.h), 10.0 * d, 10.0 * d, col.ombre);
         cx.dl.rrect(Rect::new(m.x - d, m.y - d, m.w + 2.0 * d, m.h + 2.0 * d), 11.0 * d, col.ligne);
         cx.dl.rrect(m, 10.0 * d, col.surface);
-        if let Some(h) = self.noyau.volet(cx, &mut self.scrolls, &c, m) {
+        let hauteur = match self.volet.clone() {
+            Some(c) => self.noyau.volet(cx, &mut self.scrolls, &c, m),
+            None => self.table.montrer(cx, &mut self.scrolls, m),
+        };
+        if let Some(h) = hauteur {
             // La hauteur juste, dès l'image suivante
             if (h - self.hauteur_volet).abs() > 0.5 {
                 self.hauteur_volet = h;
@@ -597,7 +629,7 @@ impl App {
                     if let Some(x) = &e.refus {
                         cx.paragraph(&mut b, &format!("Découpage refusé : {x}."));
                     }
-                    for l in e.graphique.iter().flat_map(|x| x.lines()) {
+                    for l in e.refuses.iter().flat_map(|x| x.lines()) {
                         cx.paragraph(&mut b, l);
                     }
                     Ok(())
@@ -847,6 +879,9 @@ impl App {
                 for (_, e) in self.noyau.elements().iter().filter(|(k, e)| e.surface == APPLET && Some(k) == self.volet.as_ref()) {
                     r += &format!("  volet {:.0} {:.0} {} « {} »\n", e.rect.cx(), e.rect.cy(), e.sorte, e.libelle);
                 }
+                for (nom, q) in self.table.places.iter().filter(|_| self.mixage) {
+                    r += &format!("  mixage {:.0} {:.0} {nom}\n", q.cx(), q.cy());
+                }
                 for (nom, q) in &self.dessus {
                     r += &format!("  dessus {:.0} {:.0} « {nom} »\n", q.cx(), q.cy());
                 }
@@ -860,6 +895,7 @@ impl App {
                     return Err(format!("{nom} {n} n'a pas d'applet dans la barre"));
                 }
                 (self.volet, self.hauteur_volet) = (if self.volet.as_ref() == Some(&c) { None } else { Some(c) }, 0.0);
+                self.mixage = false;
                 Ok(if self.volet.is_some() { "volet ouvert" } else { "volet fermé" }.to_string())
             })(),
             "ouvrir" | "relancer" | "fermer" => (|| {
@@ -896,6 +932,16 @@ impl App {
                 }
                 Some(v) => Err(format!("« {v} » : oui, non, tout ou fenetre")),
             },
+            "son" => (|| {
+                match &m[1..] {
+                    [] => {}
+                    [t] if t == "table" => self.basculer_mixage(),
+                    // Le nom d'une entrée peut avoir des espaces
+                    [voie @ .., v] if !voie.is_empty() => son::commander(&voie.join(" "), v)?,
+                    _ => return Err("son [table | <voie> <volume>|muet|sonore]".to_string()),
+                }
+                Ok(format!("table de mixage {}\n{}", if self.mixage { "ouverte" } else { "fermée" }, son::etat()))
+            })(),
             "retour" => {
                 self.retour();
                 Ok(if self.arriere_plan { "à l'arrière-plan" } else { "refermé" }.to_string())

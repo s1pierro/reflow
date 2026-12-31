@@ -1,5 +1,5 @@
 /* Un minuteur : des molettes, un menu d'actions, et un fil qui met à jour l'applet chaque
- * seconde, même si la fenêtre est réduite.
+ * seconde, même si la fenêtre est réduite. À la fin, il sonne.
  *
  * L'état garde l'heure de la fin, pas le temps qui reste : le minuteur continue si Reflow est
  * fermée puis relancée. */
@@ -21,7 +21,30 @@ struct ReflowExemplaire {
      * s'arrêter */
     int64_t fin;
     bool quitter;
+    /* L'entrée et le son de la sonnerie ; et la sonnerie en cours, au fil seul */
+    uint32_t entree, son, sonne;
 };
+
+/* La sonnerie s'arrête d'elle-même après ce temps, en secondes */
+#define SONNERIE 30
+
+/* Trois notes de cloche, puis un silence : de quoi se répéter */
+static uint32_t faire_sonnerie(const ReflowNoyau *noyau) {
+    enum { F = 24000, N = F * 2 };
+    float *v = calloc(N, sizeof *v);
+    if (!v) return 0;
+    for (int k = 0; k < 3; k++) {
+        const float hauteur = k == 2 ? 1318.5f : 1046.5f;
+        for (int i = 0, j = k * F / 5; j < N; i++, j++) {
+            const float t = (float)i / F, a = 6.2831853f * hauteur * t;
+            /* Une cloche : des sons voisins qui ne s'accordent pas tout à fait, vite éteints */
+            v[j] += 0.3f * fminf(t * 400, 1) * (expf(-5 * t) * sinf(a) + 0.5f * expf(-8 * t) * sinf(2.76f * a) + 0.25f * expf(-12 * t) * sinf(5.4f * a));
+        }
+    }
+    const uint32_t son = reflow_son(noyau)->preparer(noyau, 0, v, N, 1, F);
+    free(v);
+    return son;
+}
 
 /* Le temps qui reste avant `fin` */
 static void ecrire_reste(int64_t fin, char *t, size_t n) {
@@ -42,10 +65,21 @@ static void dire(const ReflowExemplaire *e) {
 
 static void *compter(void *p) {
     ReflowExemplaire *e = p;
+    const ReflowSon *son = reflow_son(e->noyau);
+    /* La fin attendue : déjà passée quand Reflow se relance, elle ne sonne pas */
+    int64_t attendue = 0;
     pthread_mutex_lock(&e->verrou);
     while (!e->quitter) {
         dire(e);
-        if (e->fin > (int64_t)time(NULL)) {
+        const int64_t ici = (int64_t)time(NULL);
+        if (e->fin > ici) attendue = e->fin;
+        const bool sonner = e->fin && e->fin == attendue && ici >= e->fin && ici < e->fin + SONNERIE;
+        if (sonner && !e->sonne) e->sonne = son->jouer(e->noyau, e->entree, e->son, 1, 1, true);
+        if (!sonner && e->sonne) {
+            son->arreter(e->noyau, e->sonne);
+            e->sonne = 0;
+        }
+        if (e->fin > ici || sonner) {
             /* Jusqu'à la seconde suivante, ou un signal */
             struct timespec t;
             clock_gettime(CLOCK_REALTIME, &t);
@@ -67,6 +101,8 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     e->minutes = (double)reflow_lire_entier(etat, "minutes", 3);
     e->secondes = (double)reflow_lire_entier(etat, "secondes", 0);
     e->fin = reflow_lire_entier(etat, "fin", 0);
+    e->entree = reflow_son(noyau)->entree(noyau, T("Sonnerie"));
+    e->son = faire_sonnerie(noyau);
     pthread_mutex_init(&e->verrou, NULL);
     pthread_cond_init(&e->signal, NULL);
     if (pthread_create(&e->fil, NULL, compter, e)) {
@@ -136,7 +172,7 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
 
 static const ReflowModule MODULE = {
     REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("minuteur"), REFLOW_T("Minuteur"), REFLOW_T("1"),
+    REFLOW_T("minuteur"), REFLOW_T("Minuteur"), REFLOW_T("2"),
     creer, sauver, detruire, dessiner,
 };
 

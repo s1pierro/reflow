@@ -126,6 +126,9 @@ pub enum Icon {
     Horloge,
     Lecture,
     Pause,
+    /// Un haut-parleur, et le même barré d'une croix.
+    Son,
+    Muet,
 }
 
 /// La miniature des modules : pour chaque pixel, la part de la couleur des légendes, en
@@ -405,6 +408,21 @@ impl Cx<'_> {
             Icon::Pause => {
                 for x in [-6.5, 2.5] {
                     self.dl.rrect(Rect::new(cx + x * u, cy - 8.0 * u, 4.0 * u, 16.0 * u), 1.2 * u, color);
+                }
+            }
+            Icon::Son | Icon::Muet => {
+                let v = [(-10.0, -3.5), (-6.0, -3.5), (0.0, -8.5), (0.0, 8.5), (-6.0, 3.5), (-10.0, 3.5)];
+                for i in 0..v.len() {
+                    let (a, b) = (v[i], v[(i + 1) % v.len()]);
+                    self.dl.line(p(a.0, a.1), p(b.0, b.1), t, color);
+                }
+                if icon == Icon::Muet {
+                    self.dl.line(p(4.0, -3.0), p(10.0, 3.0), t, color);
+                    self.dl.line(p(4.0, 3.0), p(10.0, -3.0), t, color);
+                } else {
+                    for r in [4.5, 9.0] {
+                        self.dl.secteur(p(0.5, 0.0), r * u, r * u + t, -0.8, 0.8, 0.0, color);
+                    }
                 }
             }
             Icon::PleinEcran => {

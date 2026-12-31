@@ -21,6 +21,8 @@ typedef struct {
     float temps;
     /* Les numéros donnés par le processeur graphique */
     uint32_t cube, carre, herbe, eau, carte;
+    /* Et par le mixeur : une entrée, et le son d'une étoile */
+    uint32_t effets, etoile;
 } Jeu;
 
 /* pieces/monde.c */

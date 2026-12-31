@@ -14,6 +14,7 @@ module, commencer par `modules/guide.md`.
 | 5 | Les gestes : TnT, pièce du système | accepté le 2026-12-29 |
 | 6 | Les fenêtres : Full flow, Free flow, plein écran | accepté le 2026-12-29 |
 | 7 | Les pannes | accepté le 2026-12-29 |
+| 8 | Le son : le mixeur, pièce du système | accepté le 2026-12-31 |
 
 ## 1. La vie d'un module
 
@@ -631,6 +632,45 @@ ne sont pas gardés : un nuanceur faux laisse déjà l'ancien en place.
 - **La version précédente de chaque module et de chaque pièce est gardée** : une seule, la
   dernière qui a marché, avec un bouton « Revenir à la version précédente ».
 
+## 8. Le son
+
+Une seule sortie, tenue par Reflow : un module ne l'ouvre pas, il donne ses sons au mixeur.
+
+### Les entrées
+
+La pièce du système `reflow.son` ouvre des **entrées**, chacune avec un nom : « Musique »,
+« Effets ». Un exemplaire en a seize au plus. Le module donne à chacune un volume et un équilibre
+entre la gauche et la droite ; l'utilisateur y ajoute les siens. Reflow additionne le tout.
+
+- **Sons préparés** : courts, 60 secondes au plus, calculés par le module ou lus dans
+  `sons/*.wav`. On les joue une fois ou en boucle, plus ou moins vite, trente-deux à la fois sur
+  une entrée.
+- **Son continu** : le module le verse d'avance dans une réserve d'une seconde, où Reflow puise
+  dix millisecondes à la fois. S'il est en retard, seule son entrée se tait : le fil du son
+  n'appelle jamais un module.
+
+Tout est permis depuis n'importe quel fil. Un refus se lit en bas de la fenêtre, comme ceux du
+processeur graphique. Un fichier `.wav` changé remplace l'ancien sans recompiler le module.
+
+### Quand il s'arrête
+
+Fenêtre réduite ou couverte, le son continue. Fenêtre fermée, module en panne ou remplacé, ses
+entrées se ferment, en s'éteignant sur dix millisecondes. À l'arrière-plan, Android peut endormir
+Reflow : le son n'y est pas garanti.
+
+### La table de mixage
+
+Le haut-parleur, dans la barre du bas, ouvre un volet : le volume de l'ensemble, puis de chaque
+module, avec son niveau en direct et un bouton muet ; toucher le nom d'un module montre ses
+entrées. Les fenêtres d'un même module partagent leurs réglages, gardés dans `interface.txt`.
+
+### Décidé
+
+- **L'ensemble ne sature pas** : un limiteur le baisse quand la somme est trop forte.
+- **Après trois secondes de silence, la sortie se ferme** ; elle se rouvre au son suivant.
+- **Un curseur suit l'oreille** : à la moitié, il laisse passer le quart du son.
+- **Le micro** aura sa place dans cette pièce ; il n'y est pas encore.
+
 ## L'ordre d'écriture
 
 Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
@@ -648,5 +688,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.0 | reste du 3 et du 6 | champ de texte, menus, molettes, rubriques, rangées ; applets ; guide pour écrire un module | écrire un module sans aide |
 | 1.1 | suite du 6 | le bureau peut rester vide ; l'Accueil s'ouvre depuis la barre du bas | fermer toutes ses fenêtres |
 | 1.2 | suite du 3 | chaque fenêtre ne se redessine que si elle le demande ; durée d'une image et part de chaque fenêtre | un jeu qui tourne sans redessiner ses voisines |
+| 1.3 | 8 | le mixeur et sa table de mixage, les sons préparés, le son continu | un minuteur qui sonne pendant qu'on joue des notes |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

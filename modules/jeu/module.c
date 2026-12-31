@@ -66,6 +66,18 @@ static uint32_t faire_herbe(const ReflowNoyau *noyau) {
     return reflow_graphique(noyau)->image(noyau, 0, 32, 32, px, 0);
 }
 
+/* Deux notes claires, l'une après l'autre */
+static uint32_t faire_etoile(const ReflowNoyau *noyau) {
+    enum { F = 24000, N = F * 6 / 10 };
+    static float v[N];
+    for (int i = 0; i < N; i++) {
+        const float t = (float)i / F, u = t - 0.07f;
+        v[i] = 0.4f * fminf(t * 500, 1) * expf(-14 * t) * sinf(6.2831853f * 880 * t);
+        if (u > 0) v[i] += 0.5f * fminf(u * 500, 1) * expf(-8 * u) * (sinf(6.2831853f * 1318.5f * u) + 0.3f * sinf(6.2831853f * 2637 * u));
+    }
+    return reflow_son(noyau)->preparer(noyau, 0, v, N, 1, F);
+}
+
 static const Deplacement *deplacement(const ReflowExemplaire *e) { return e->noyau->piece(e->noyau, T("deplacement")); }
 
 static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
@@ -91,6 +103,8 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     j->herbe = faire_herbe(noyau);
     j->eau = reflow_graphique(noyau)->nuanceur(noyau, T("eau"));
     j->carte = reflow_graphique(noyau)->image(noyau, 0, 256, 256, NULL, 0);
+    j->effets = reflow_son(noyau)->entree(noyau, T("Effets"));
+    j->etoile = faire_etoile(noyau);
     reflow_surfaces(noyau)->decouper(noyau, T("lignes(monde graphique)"));
     reflow_fenetre(noyau)->minimum(noyau, 280, 240);
     return e;

@@ -28,6 +28,7 @@ use crate::interface::{self, Element};
 use crate::mesure;
 use crate::pannes::{self, pendant, Constat};
 use crate::reveils;
+use crate::son::{self, Fichiers, Poste};
 use crate::surfaces::{Nature, Noeud, Parts};
 use crate::tnt;
 use crate::ui::{id, sub_id, Id, Region};
@@ -96,12 +97,32 @@ struct Service {
     applet: Mutex<Option<(String, String)>>,
     /// Ce qu'il a confié au processeur graphique.
     carnet: Carnet,
+    /// Ses entrées dans le mixeur, et ses sons.
+    poste: Poste,
+}
+
+impl Service {
+    /// L'exemplaire s'arrête : ses images et ses sons aussi.
+    fn rendre(&self) {
+        self.carnet.fermer();
+        self.poste.fermer();
+    }
+    /// Ce que le processeur graphique et le mixeur n'ont pas accepté.
+    fn refuses(&self) -> Vec<String> {
+        [self.carnet.refus(), self.poste.refus()].concat()
+    }
 }
 
 /// # Safety
 /// `n` est la table donnée à un exemplaire qui vit encore.
 pub unsafe fn carnet<'a>(n: *const TableNoyau) -> &'a Carnet {
     &(*(n as *const Service)).carnet
+}
+
+/// # Safety
+/// `n` est la table donnée à un exemplaire qui vit encore.
+pub unsafe fn poste<'a>(n: *const TableNoyau) -> &'a Poste {
+    &(*(n as *const Service)).poste
 }
 
 fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -116,6 +137,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
         "reflow.applet" => return &raw const APPLETS as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
         "reflow.graphique" => return &raw const graphique::TABLE as *const c_void,
+        "reflow.son" => return &raw const son::TABLE as *const c_void,
         "reflow.tnt" => return &raw const tnt::TABLE as *const c_void,
         _ => {}
     }
@@ -220,7 +242,7 @@ impl Vivant {
             panne: dire_panne,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place) }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place) }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -231,7 +253,7 @@ impl Vivant {
             None => Ok(v),
         };
         if r.is_err() {
-            v.service().carnet.fermer();
+            v.service().rendre();
         }
         r
     }
@@ -265,7 +287,7 @@ impl Vivant {
     /// Après `detruire`, le module n'a plus de fil : sa table peut être rendue, sauf panne.
     fn detruire(self) {
         self.pendant("sa fermeture", "", || (self.table.detruire)(self.corps));
-        self.service().carnet.fermer();
+        self.service().rendre();
         if let Some(p) = self.panne() {
             crate::android::log(&format!("module, à la destruction : {p}"));
         } else {
@@ -335,7 +357,7 @@ impl Exemplaire {
         self.fenetre = self.a_fenetre();
         self.panne = Some(panne);
         if let Some(v) = self.vivant.take() {
-            v.service().carnet.fermer();
+            v.service().rendre();
         }
     }
     fn retenir(&mut self, empreinte: u64, panne: String) {
@@ -371,13 +393,15 @@ struct Charge {
     table: &'static TableModule,
     pieces: Pieces,
     nuanceurs: Nuanceurs,
+    sons: Fichiers,
 }
 
 struct Module {
     nom: String,
     charge: Option<Charge>,
-    /// Leurs textes, relus à chaque livraison ; les exemplaires les partagent.
+    /// Leurs textes, relus à chaque livraison ; les exemplaires les partagent. De même ses sons.
     nuanceurs: Nuanceurs,
+    sons: Fichiers,
     exemplaires: Vec<Exemplaire>,
     /// Ce que la dernière livraison a changé, ou pourquoi elle n'a rien changé.
     dit: String,
@@ -408,8 +432,8 @@ pub struct VueExemplaire {
     pub panne: Option<String>,
     /// Pourquoi le dernier découpage demandé a été refusé.
     pub refus: Option<String>,
-    /// Ce que le processeur graphique n'a pas accepté.
-    pub graphique: Vec<String>,
+    /// Ce que le processeur graphique ou le mixeur n'a pas accepté.
+    pub refuses: Vec<String>,
 }
 
 /// Ce qu'il y a à montrer d'un module.
@@ -602,7 +626,7 @@ impl Noyau {
 
     fn module(&mut self, nom: &str) -> &mut Module {
         let i = self.modules.iter().position(|m| m.nom == nom).unwrap_or_else(|| {
-            self.modules.push(Module { nom: nom.into(), charge: None, nuanceurs: Nuanceurs::default(), exemplaires: Vec::new(), dit: String::new(), erreur: None, banni: None, depuis: None });
+            self.modules.push(Module { nom: nom.into(), charge: None, nuanceurs: Nuanceurs::default(), sons: Fichiers::default(), exemplaires: Vec::new(), dit: String::new(), erreur: None, banni: None, depuis: None });
             self.modules.len() - 1
         });
         &mut self.modules[i]
@@ -611,14 +635,23 @@ impl Noyau {
     /// Met en place ce que l'atelier livre. `outils` : où est la bibliothèque du C++.
     pub fn livrer(&mut self, l: Livraison, outils: &Path) {
         let m = self.module(&l.module);
-        // Les nuanceurs se changent sans rien compiler, même si le module, lui, ne compile pas
-        let change = {
+        // Les nuanceurs et les sons se changent sans rien compiler, même si le module, lui, ne
+        // compile pas
+        let mut change = {
             let mut place = m.nuanceurs.write().unwrap_or_else(|p| p.into_inner());
-            let change: Vec<String> = l.nuanceurs.iter().filter(|n| place.iter().any(|a| a.0 == n.0 && a.1 != n.1)).map(|n| format!("« {} »", n.0)).collect();
+            let change: Vec<String> = l.nuanceurs.iter().filter(|n| place.iter().any(|a| a.0 == n.0 && a.1 != n.1)).map(|n| format!("Nuanceur « {} »", n.0)).collect();
             *place = l.nuanceurs;
             change
         };
-        m.exemplaires.iter().filter_map(|e| e.vivant).for_each(|v| v.service().carnet.actualiser());
+        {
+            let mut place = m.sons.write().unwrap_or_else(|p| p.into_inner());
+            change.extend(l.sons.iter().filter(|n| place.iter().any(|a| a.0 == n.0 && a.1 != n.1)).map(|n| format!("Son « {} »", n.0)));
+            *place = l.sons;
+        }
+        m.exemplaires.iter().filter_map(|e| e.vivant).for_each(|v| {
+            v.service().carnet.actualiser();
+            v.service().poste.actualiser();
+        });
         let mut jeu = Vec::new();
         let r = l.unites.and_then(|(module, pieces)| {
             jeu.extend([module.clone()].into_iter().chain(pieces.iter().cloned()));
@@ -649,7 +682,7 @@ impl Noyau {
                     m.depuis = Some(Instant::now());
                 }
                 if !change.is_empty() {
-                    let dit = format!("Nuanceur {} changé, sans compiler.", change.join(", "));
+                    let dit = format!("Changé sans compiler : {}.", change.join(", "));
                     quoi = if quoi == INCHANGE { dit } else { format!("{quoi} {dit}") };
                 }
                 m.dit = if l.dit.is_empty() { quoi } else { format!("{quoi} {}", l.dit) };
@@ -701,7 +734,7 @@ impl Noyau {
             return Ok(r);
         }
 
-        let neuve = Charge { nom: nom.into(), empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)), nuanceurs: m.nuanceurs.clone() };
+        let neuve = Charge { nom: nom.into(), empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)), nuanceurs: m.nuanceurs.clone(), sons: m.sons.clone() };
         let premiere = m.charge.is_none();
         // Un module tout neuf se montre ; un module connu ne rouvre pas une fenêtre qu'on a fermée
         if premiere && !connu && m.exemplaires.is_empty() {
@@ -983,8 +1016,8 @@ impl Noyau {
                     break;
                 }
             }
-            // Ce que le processeur graphique a refusé, en bas de la fenêtre
-            if let Some(x) = e.vivant.and_then(|v| v.service().carnet.refus().into_iter().next()) {
+            // Ce que le processeur graphique ou le mixeur a refusé, en bas de la fenêtre
+            if let Some(x) = e.vivant.and_then(|v| v.service().refuses().into_iter().next()) {
                 let (dp, px) = (cx.dp, cx.px(13.0));
                 let lignes: Vec<String> = x.lines().flat_map(|l| cx.text.wrap(l, px, r.w - 24.0 * dp)).take(6).collect();
                 let (pas, bas) = (20.0 * dp, r.bottom() - 8.0 * dp);
@@ -1121,7 +1154,7 @@ impl Noyau {
                 dit: m.dit.clone(),
                 erreur: m.erreur.clone(),
                 precedente: self.versions.a_precedente(&m.nom),
-                exemplaires: m.exemplaires.iter().map(|e| VueExemplaire { numero: e.numero, en_marche: e.vivant.is_some(), fenetre: e.vivant.map_or(e.fenetre, |v| v.arbre().is_some()), ligne: e.vivant.map(|v| v.ligne()).unwrap_or_default(), panne: e.panne.clone(), refus: e.vivant.and_then(|v| verrou(&v.service().refus).clone()), graphique: e.vivant.map(|v| v.service().carnet.refus()).unwrap_or_default() }).collect(),
+                exemplaires: m.exemplaires.iter().map(|e| VueExemplaire { numero: e.numero, en_marche: e.vivant.is_some(), fenetre: e.vivant.map_or(e.fenetre, |v| v.arbre().is_some()), ligne: e.vivant.map(|v| v.ligne()).unwrap_or_default(), panne: e.panne.clone(), refus: e.vivant.and_then(|v| verrou(&v.service().refus).clone()), refuses: e.vivant.map(|v| v.service().refuses()).unwrap_or_default() }).collect(),
             })
             .collect()
     }
@@ -1153,7 +1186,7 @@ impl Noyau {
                 if let Some(x) = &e.refus {
                     r += &format!("    découpage refusé : {x}\n");
                 }
-                for x in &e.graphique {
+                for x in &e.refuses {
                     r += &format!("    refusé : {}\n", x.replace('\n', "\n      "));
                 }
             }

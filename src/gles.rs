@@ -11,10 +11,11 @@ use std::sync::OnceLock;
 
 extern "C" {
     fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    pub(crate) fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 const RTLD_NOW: i32 = 2;
 
+/// Une table de fonctions du système, chargée par leurs noms. Le son s'en sert aussi (`son`).
 macro_rules! api {
     ($name:ident { $($f:ident : fn($($a:ty),*) $(-> $r:ty)?;)* }) => {
         pub struct $name { $(pub $f: unsafe extern "C" fn($($a),*) $(-> $r)?,)* }
@@ -29,6 +30,7 @@ macro_rules! api {
         }
     };
 }
+pub(crate) use api;
 
 type P = *mut c_void;
 
@@ -146,7 +148,7 @@ impl Direct {
     }
 }
 
-unsafe fn open(names: &[&str]) -> Result<P, String> {
+pub(crate) unsafe fn open(names: &[&str]) -> Result<P, String> {
     for n in names {
         let c = CString::new(*n).unwrap();
         let h = dlopen(c.as_ptr(), RTLD_NOW);

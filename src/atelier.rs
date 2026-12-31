@@ -55,7 +55,7 @@ const CONTRATS: [(&str, &str); 3] = [
 ];
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
-const EXEMPLES: [(&str, &[(&str, &str)]); 7] = [
+const EXEMPLES: [(&str, &[(&str, &str)]); 8] = [
     ("carnet", &[("module.rs", include_str!("../modules/carnet/module.rs"))]),
     ("minuteur", &[("module.c", include_str!("../modules/minuteur/module.c"))]),
     (
@@ -75,6 +75,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 7] = [
         ],
     ),
     ("gestes", &[("module.rs", include_str!("../modules/gestes/module.rs"))]),
+    ("notes", &[("module.rs", include_str!("../modules/notes/module.rs"))]),
     ("pannes", &[("module.rs", include_str!("../modules/pannes/module.rs"))]),
     (
         "jeu",
@@ -91,7 +92,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 7] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 5] = [("jeu", 0xdd75602f9c8eb1ef), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+const EXEMPLES_PASSES: [(&str, u64); 7] = [("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
@@ -144,6 +145,8 @@ pub struct Livraison {
     pub dit: String,
     /// Ses nuanceurs, `nuanceurs/*.glsl` : leur nom et leur texte.
     pub nuanceurs: Vec<(String, String)>,
+    /// Ses sons, `sons/*.wav` : leur nom et leur fichier.
+    pub sons: Vec<(String, Arc<Vec<u8>>)>,
 }
 
 /// Où l'atelier travaille.
@@ -303,12 +306,13 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String
         // Une erreur dans un module n'arrête pas les autres
         let mut livraison = match sources {
             Ok(s) => match registre.gardee(nom, signature(s.iter().map(|s| s.empreinte))) {
-                Some(mut pieces) => Livraison { module: nom.clone(), unites: Ok((pieces.remove(0), pieces)), dit: "Version précédente, gardée jusqu'à ce que ses sources changent.".into(), nuanceurs: Vec::new() },
+                Some(mut pieces) => Livraison { module: nom.clone(), unites: Ok((pieces.remove(0), pieces)), dit: "Version précédente, gardée jusqu'à ce que ses sources changent.".into(), nuanceurs: Vec::new(), sons: Vec::new() },
                 None => livrer(etat, l, montrer, nom, s),
             },
-            Err(e) => Livraison { module: nom.clone(), unites: Err(e.clone()), dit: String::new(), nuanceurs: Vec::new() },
+            Err(e) => Livraison { module: nom.clone(), unites: Err(e.clone()), dit: String::new(), nuanceurs: Vec::new(), sons: Vec::new() },
         };
         livraison.nuanceurs = nuanceurs(&l.sources().join(nom));
+        livraison.sons = sons(&l.sources().join(nom));
         verrou(etat).livraisons.push(livraison);
         montrer();
     }
@@ -321,7 +325,7 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String
 /// Un module dont le dossier n'existe plus ne revient pas.
 pub fn deja_en_place(l: &Lieux, registre: &Registre) -> Vec<Livraison> {
     let la = registre.en_place().filter(|(nom, _)| l.sources().join(nom).is_dir());
-    la.map(|(nom, mut jeu)| Livraison { nuanceurs: nuanceurs(&l.sources().join(&nom)), module: nom, unites: Ok((jeu.remove(0), jeu)), dit: String::new() }).collect()
+    la.map(|(nom, mut jeu)| Livraison { nuanceurs: nuanceurs(&l.sources().join(&nom)), sons: sons(&l.sources().join(&nom)), module: nom, unites: Ok((jeu.remove(0), jeu)), dit: String::new() }).collect()
 }
 
 /// Compile ce qui doit l'être d'un module. Tous ses morceaux, ou aucun.
@@ -342,7 +346,7 @@ fn livrer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn(), nom: &str, sources: &[So
                         so
                     }
                     // Sans le chemin du dossier des modules, qui se répète à chaque ligne
-                    Err(e) => return Livraison { module: nom.into(), unites: Err(e.replace(&format!("{}/", l.sources().display()), "")), dit: String::new(), nuanceurs: Vec::new() },
+                    Err(e) => return Livraison { module: nom.into(), unites: Err(e.replace(&format!("{}/", l.sources().display()), "")), dit: String::new(), nuanceurs: Vec::new(), sons: Vec::new() },
                 }
             }
         };
@@ -351,13 +355,19 @@ fn livrer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn(), nom: &str, sources: &[So
     }
     let dit = if dit.is_empty() { dit.concat() } else { format!("Compilé : {}.", dit.join(" ; ")) };
     let module = unites.remove(0);
-    Livraison { module: nom.into(), unites: Ok((module, unites)), dit, nuanceurs: Vec::new() }
+    Livraison { module: nom.into(), unites: Ok((module, unites)), dit, nuanceurs: Vec::new(), sons: Vec::new() }
 }
 
 /// Les nuanceurs d'un module. Le processeur graphique les lit tels quels : rien à compiler ici.
 fn nuanceurs(d: &Path) -> Vec<(String, String)> {
     let v = lister(&d.join("nuanceurs")).unwrap_or_default();
     v.into_iter().filter_map(|(n, p)| Some((n.strip_suffix(".glsl").filter(|n| !n.starts_with('.'))?.to_string(), String::from_utf8_lossy(&std::fs::read(p).ok()?).into_owned()))).collect()
+}
+
+/// Les sons d'un module, tels quels : le mixeur les lit quand le module les demande.
+fn sons(d: &Path) -> Vec<(String, Arc<Vec<u8>>)> {
+    let v = lister(&d.join("sons")).unwrap_or_default();
+    v.into_iter().filter_map(|(n, p)| Some((n.strip_suffix(".wav").filter(|n| !n.starts_with('.'))?.to_string(), Arc::new(std::fs::read(p).ok()?)))).collect()
 }
 
 /// Une empreinte de 64 bits (FNV-1a), la même d'un lancement à l'autre.

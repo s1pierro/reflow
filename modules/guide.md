@@ -169,6 +169,29 @@ valeur vient de changer.
 Le toucher ouvre un volet : `dessiner` reçoit alors une surface nommée `applet`. En C,
 `reflow_applet(noyau)->montrer(…)` et `REFLOW_APPLET`.
 
+## Se faire entendre
+
+`noyau.son()` donne le mixeur ; en C, `reflow_son(noyau)`. Le module y ouvre une ou plusieurs
+entrées, que l'utilisateur retrouve dans la table de mixage, derrière le haut-parleur de la barre
+du bas :
+
+```rust
+// dans `creer`
+let effets = noyau.son().entree("Effets");
+let ding = noyau.son().fichier("ding"); // sons/ding.wav
+// quand il le faut, depuis n'importe quel fil
+noyau.son().jouer(effets, ding, 1.0, 1.0, false);
+```
+
+- **Un son préparé** vient d'un fichier `sons/<nom>.wav`, ou d'un calcul (`preparer`). Il se joue
+  une fois ou en boucle, à la vitesse voulue ; `arreter` l'éteint.
+- **Un son continu** se calcule au fur et à mesure : un fil du module le verse d'avance
+  (`verser`), et regarde ce qui attend (`reste`). S'il est en retard, seule son entrée se tait.
+- Le son continue quand la fenêtre est réduite, et s'arrête quand elle se ferme. À l'arrière-plan,
+  Android peut endormir Reflow, et le son avec elle.
+- Changer un fichier `.wav` ne demande pas de recompiler le module, seulement de toucher
+  « Compiler et charger ».
+
 ## Quand la fenêtre se redessine
 
 Après un doigt sur elle, un changement de taille ou d'apparence, et quand le module appelle
@@ -202,10 +225,11 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 | Dossier | Ce qu'il montre |
 |---|---|
 | `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
-| `minuteur` | molettes, menu d'actions, fil, applet (C) |
+| `minuteur` | molettes, menu d'actions, fil, applet, sonnerie (C) |
 | `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |
 | `gestes` | les gestes, sur une surface graphique |
-| `jeu` | des maillages, des images, un nuanceur, le plein écran, plusieurs pièces |
+| `notes` | un son continu, versé par un fil ; plusieurs doigts à la fois |
+| `jeu` | des maillages, des images, un nuanceur, le plein écran, un son préparé, plusieurs pièces |
 | `pannes` | toutes les façons de tomber en panne |
 
 La liste complète des fonctions, avec leur mode d'emploi, est dans `contrat.rs` et `contrat.h`.

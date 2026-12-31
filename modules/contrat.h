@@ -36,7 +36,7 @@ struct ReflowNoyau {
     /* La table de fonctions de la pièce en place, ou NULL. À redemander à chaque fois :
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
      * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_applet`,
-     * `reflow_interface`, `reflow_tnt` et `reflow_graphique`. */
+     * `reflow_interface`, `reflow_tnt`, `reflow_graphique` et `reflow_son`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -129,7 +129,7 @@ typedef struct {
     void (*paragraphe)(const ReflowSurface *s, ReflowTexte texte);
     bool (*bouton)(const ReflowSurface *s, ReflowTexte libelle);
     /* Les icônes : liste, reglages, aide, fermer, menu, plus, dossier, fichier, haut, modules,
-     * horloge, lecture, pause */
+     * horloge, lecture, pause, son, muet */
     bool (*bouton_icone)(const ReflowSurface *s, ReflowTexte icone, ReflowTexte libelle);
     bool (*interrupteur)(const ReflowSurface *s, ReflowTexte libelle, bool *valeur);
     bool (*curseur)(const ReflowSurface *s, ReflowTexte libelle, double *valeur, double min, double max);
@@ -273,6 +273,46 @@ typedef struct {
     float (*animer)(const ReflowSurface *s);
 } ReflowGraphique;
 
+/* Trames par seconde d'un son continu. Une trame : deux nombres de -1 à 1, à gauche et à
+ * droite. */
+#define REFLOW_FREQUENCE 48000u
+
+/* `reflow.son` : le mixeur. Un module y ouvre des entrées, que l'utilisateur règle dans la table
+ * de mixage, et y joue des sons préparés ou y verse un son continu. Tout sert depuis n'importe
+ * quel fil. En cas de refus, chaque fonction rend 0 et la fenêtre dit pourquoi ; jouer le
+ * numéro 0 ne fait rien.
+ *
+ * Les entrées et les sons s'ouvrent dans `creer`, et se ferment avec l'exemplaire. Le son
+ * continue quand la fenêtre est réduite. */
+typedef struct {
+    uint32_t contrat, taille;
+    /* L'entrée de ce nom (« Musique », « Effets »), ouverte au premier appel ; seize au plus */
+    uint32_t (*entree)(const ReflowNoyau *noyau, ReflowTexte nom);
+    /* Le volume d'une entrée, de 0 à 1, et son équilibre, de -1 (à gauche) à 1 (à droite). Ceux
+     * de l'utilisateur s'y ajoutent. */
+    void (*regler)(const ReflowNoyau *noyau, uint32_t entree, float volume, float equilibre);
+    /* Un son court, 60 secondes au plus, calculé par le module : des nombres de -1 à 1.
+     * `voies` : 1, ou 2 pour gauche et droite tour à tour. `frequence` : trames par seconde.
+     * `numero` : 0 en crée un, sinon il est remplacé. */
+    uint32_t (*preparer)(const ReflowNoyau *noyau, uint32_t numero, const float *echantillons, size_t trames, uint32_t voies, uint32_t frequence);
+    /* Le son du fichier `sons/<nom>.wav`. Le fichier changé, « Compiler et charger » le remplace
+     * sous le même numéro ; s'il est faux, l'ancien reste. */
+    uint32_t (*fichier)(const ReflowNoyau *noyau, ReflowTexte nom);
+    /* Rend un son avant la fin de l'exemplaire ; s'il se joue, il va à son bout */
+    void (*liberer)(const ReflowNoyau *noyau, uint32_t son);
+    /* Joue un son préparé, une fois ou en boucle ; `volume`, de 0 à 1 ; `vitesse`, 1 pour tel
+     * quel, 2 pour une octave plus haut. Rend de quoi l'arrêter. */
+    uint32_t (*jouer)(const ReflowNoyau *noyau, uint32_t entree, uint32_t son, float volume, float vitesse, bool boucle);
+    /* Éteint ce que `jouer` a commencé */
+    void (*arreter)(const ReflowNoyau *noyau, uint32_t lecture);
+    /* Verse la suite d'un son continu, sans attendre ; rend combien de trames ont tenu dans la
+     * réserve d'une seconde. Un fil du module la garde un peu remplie : plus il y en a, moins il
+     * risque un trou, et plus le son répond tard. */
+    size_t (*verser)(const ReflowNoyau *noyau, uint32_t entree, const float *trames, size_t nombre);
+    /* Ce qui attend encore dans cette réserve, en trames */
+    size_t (*reste)(const ReflowNoyau *noyau, uint32_t entree);
+} ReflowSon;
+
 /* Le seul symbole cherché : l'un dans un module, l'autre dans une pièce */
 const ReflowModule *reflow_module(void);
 const ReflowPiece *reflow_piece(void);
@@ -309,6 +349,10 @@ static inline const ReflowTnt *reflow_tnt(const ReflowNoyau *noyau) {
 
 static inline const ReflowGraphique *reflow_graphique(const ReflowNoyau *noyau) {
     return (const ReflowGraphique *)noyau->piece(noyau, reflow_texte("reflow.graphique"));
+}
+
+static inline const ReflowSon *reflow_son(const ReflowNoyau *noyau) {
+    return (const ReflowSon *)noyau->piece(noyau, reflow_texte("reflow.son"));
 }
 
 /* Copie un texte dans `tampon`, avec un zéro final ; trop long, il est coupé entre deux
