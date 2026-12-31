@@ -22,7 +22,7 @@
 use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
 use crate::contrat::{TableApplet, TableFenetre, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
 use crate::draw::{Morceau, Rect};
-use crate::fenetres::{bouton_atelier, id_de, Cle, Modele, Titre};
+use crate::fenetres::{bouton_atelier, ecrire_place, id_de, lire_place, Cle, Modele, Place, Titre};
 use crate::graphique::{self, Carnet, Nuanceurs};
 use crate::interface::{self, Element};
 use crate::mesure;
@@ -347,6 +347,8 @@ struct Exemplaire {
     fenetre: bool,
     /// On a fermé sa fenêtre, et il continue sans elle.
     sans: bool,
+    /// Où était cette fenêtre, en Free flow.
+    place: Option<Place>,
     /// Les parts des surfaces que l'utilisateur a changées.
     parts: Parts,
     /// La limite tenue du doigt, et l'écart du doigt à elle.
@@ -370,7 +372,7 @@ const MINI: f32 = 48.0;
 
 impl Exemplaire {
     fn neuf(numero: u32, etat: String) -> Exemplaire {
-        Exemplaire { numero, vivant: None, etat, panne: None, retenu: None, fenetre: false, sans: false, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut(), souvenir: None, touchables: Vec::new(), elements: Vec::new(), montre: false }
+        Exemplaire { numero, vivant: None, etat, panne: None, retenu: None, fenetre: false, sans: false, place: None, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut(), souvenir: None, touchables: Vec::new(), elements: Vec::new(), montre: false }
     }
     fn a_fenetre(&self) -> bool {
         self.vivant.map_or(self.fenetre && self.panne.is_some(), |v| !self.sans && v.arbre().is_some())
@@ -565,7 +567,9 @@ impl Noyau {
                     e.retenir(r, p);
                 }
                 let cle = format!("sans-fenetre {nom}.{numero}");
-                e.sans = e.retenu.is_none() && tete.iter().any(|(c, _)| *c == cle);
+                if let Some((_, v)) = tete.iter().find(|(c, _)| *c == cle) {
+                    (e.sans, e.place) = (e.retenu.is_none(), lire_place(v.split_whitespace()));
+                }
                 m.exemplaires.push(e);
             }
         }
@@ -663,7 +667,7 @@ impl Noyau {
         }
         for m in &self.modules {
             for e in m.exemplaires.iter().filter(|e| e.sans) {
-                r += &format!("sans-fenetre {}.{} = oui\n", m.nom, e.numero);
+                r += &format!("sans-fenetre {}.{} = {}\n", m.nom, e.numero, e.place.map_or("oui".into(), ecrire_place));
             }
         }
         // Une panne qui a arrêté Reflow se retient d'un lancement à l'autre
@@ -910,6 +914,11 @@ impl Noyau {
         self.modules.iter().find(|m| m.nom == c.0).is_some_and(|m| m.exemplaires.iter().any(|e| e.numero == c.1 && e.sans))
     }
 
+    /// La place qu'avait en Free flow la fenêtre qu'on lui a fermée.
+    pub fn place(&self, c: &Cle) -> Option<Place> {
+        self.modules.iter().find(|m| m.nom == c.0)?.exemplaires.iter().find(|e| e.numero == c.1)?.place
+    }
+
     /// Lui rend sa fenêtre.
     pub fn rouvrir(&mut self, c: &Cle) {
         if let Ok((_, e)) = self.exemplaire(&c.0, c.1) {
@@ -919,11 +928,11 @@ impl Noyau {
     }
 
     /// Sa fenêtre se ferme : il s'arrête et son état est oublié, sauf s'il a dit continuer sans
-    /// elle.
-    pub fn fermer_fenetre(&mut self, c: &Cle) -> Result<(), String> {
+    /// elle. `place` : celle qu'elle avait en Free flow, à retrouver.
+    pub fn fermer_fenetre(&mut self, c: &Cle, place: Option<Place>) -> Result<(), String> {
         let (_, e) = self.exemplaire(&c.0, c.1)?;
         if e.vivant.is_some_and(|v| v.arriere() == CONTINUE) {
-            (e.sans, e.souvenir) = (true, None);
+            (e.sans, e.souvenir, e.place) = (true, None, place.or(e.place));
             return Ok(());
         }
         self.fermer(&c.0, c.1)

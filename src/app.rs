@@ -483,7 +483,7 @@ impl App {
         let lien = Rect::new(m.x, m.bottom() - bas, m.w, bas);
         if let Some(c) = sans.as_ref().filter(|_| cx.ui.click(sub_id(VOLET, 2), lien, None)) {
             self.noyau.rouvrir(c);
-            self.fenetres.amener(&Vue::Module(c.clone()));
+            self.fenetres.amener(&Vue::Module(c.clone()), self.noyau.place(c));
             self.volet = None;
             crate::android::reveiller();
             return;
@@ -715,7 +715,8 @@ impl App {
                 Some("Ouvrir la fenêtre") => {
                     let c = (m.nom.clone(), e.numero);
                     self.noyau.rouvrir(&c);
-                    self.fenetres.amener(&Vue::Module(c));
+                    let place = self.noyau.place(&c);
+                    self.fenetres.amener(&Vue::Module(c), place);
                     Ok(())
                 }
                 Some(l) => self.noyau.relancer(&m.nom, e.numero, l == "Relancer"),
@@ -974,7 +975,8 @@ impl App {
                         let deja = self.noyau.unique(nom);
                         self.noyau.ouvrir(nom)?;
                         if let Some(c) = deja {
-                            self.fenetres.amener(&Vue::Module(c));
+                            let place = self.noyau.place(&c);
+                            self.fenetres.amener(&Vue::Module(c), place);
                         }
                     }
                     "relancer" => self.noyau.relancer(nom, n, true)?,

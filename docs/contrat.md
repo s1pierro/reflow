@@ -539,8 +539,9 @@ Tant qu'un module le demande, par `arriere_plan`, fermer sa fenêtre n'arrête p
 garde son état, ses fils, ses sons et son applet, et ne dessine plus que le volet de celui-ci.
 
 - **Il retrouve sa fenêtre** par le lien que Reflow ajoute sous le volet de son applet, ou par le
-  panneau Modules ; s'il est unique, aussi par l'Accueil. Lui-même ne peut pas la rouvrir :
-  `decouper` ne fait alors que changer l'arbre.
+  panneau Modules ; s'il est unique, aussi par l'Accueil. En Free flow, elle revient à la place et
+  à la taille qu'elle avait. Lui-même ne peut pas la rouvrir : `decouper` ne fait alors que changer
+  l'arbre.
 - **Il s'arrête** depuis le panneau Modules, ou de lui-même : quand il dit ne plus rien avoir à
   faire et qu'il n'a pas de fenêtre, Reflow le ferme.
 - **Au lancement suivant**, il revient comme il était, sans fenêtre. En panne, il en retrouve une

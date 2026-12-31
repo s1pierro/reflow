@@ -26,6 +26,21 @@ use std::time::Instant;
 
 /// L'exemplaire que montre une fenêtre : son module et son numéro.
 pub type Cle = (String, u32);
+
+/// La place d'une fenêtre du Free flow, en part de l'espace : x, y, largeur, hauteur.
+pub type Place = [f32; 4];
+
+pub fn ecrire_place([x, y, w, h]: Place) -> String {
+    format!("{x:.4} {y:.4} {w:.4} {h:.4}")
+}
+
+/// Relit `ecrire_place`. Une fenêtre reste toujours à portée du doigt.
+pub fn lire_place<'a>(mots: impl Iterator<Item = &'a str>) -> Option<Place> {
+    let n: Vec<f32> = mots.take(4).map(|x| x.parse().ok().filter(|v: &f32| v.is_finite())).collect::<Option<_>>()?;
+    let [x, y, w, h] = n[..] else { return None };
+    let (w, h) = (w.clamp(0.05, 1.0), h.clamp(0.05, 1.0));
+    Some([x.clamp(0.02 - w, 0.98), y.clamp(0.0, 1.0 - h), w, h])
+}
 /// L'identifiant stable d'une fenêtre.
 pub type FenetreId = u64;
 
@@ -94,12 +109,12 @@ enum Noeud {
     Partage { colonnes: bool, ratio: f32, a: Box<Noeud>, b: Box<Noeud> },
 }
 
-/// Une fenêtre du Free flow : sa place, en part de l'espace (x, y, largeur, hauteur).
+/// Une fenêtre du Free flow.
 #[derive(Clone, PartialEq, Debug)]
 struct Flottante {
     id: FenetreId,
     vue: Vue,
-    place: [f32; 4],
+    place: Place,
     /// Cachée, mais toujours ouverte : la barre des tâches la rend.
     reduite: bool,
 }
@@ -442,10 +457,7 @@ impl Fenetres {
         let Some(l) = &self.libres else { return self.racine.as_ref().map_or("vide".into(), |n| n.ecrire()) };
         let f: Vec<String> = l
             .iter()
-            .map(|f| {
-                let [x, y, w, h] = f.place;
-                format!("F{}:{} {x:.4} {y:.4} {w:.4} {h:.4}{}", f.id, f.vue.ecrire(), if f.reduite { " reduite" } else { "" })
-            })
+            .map(|f| format!("F{}:{} {}{}", f.id, f.vue.ecrire(), ecrire_place(f.place), if f.reduite { " reduite" } else { "" }))
             .collect();
         format!("libre({})", f.join(";"))
     }
@@ -464,16 +476,13 @@ impl Fenetres {
         for f in corps.split(';').filter(|_| !corps.is_empty()) {
             let mut m = f.split_whitespace();
             let (id, vue) = m.next()?.strip_prefix('F')?.split_once(':')?;
-            let n: Vec<f32> = m.by_ref().take(4).map(|x| x.parse().ok().filter(|v: &f32| v.is_finite())).collect::<Option<_>>()?;
-            let [x, y, w, h] = n[..] else { return None };
-            // Une fenêtre reste toujours à portée du doigt
-            let (w, h) = (w.clamp(0.05, 1.0), h.clamp(0.05, 1.0));
+            let place = lire_place(m.by_ref())?;
             let reduite = match m.next() {
                 None => false,
                 Some("reduite") => true,
                 Some(_) => return None,
             };
-            l.push(Flottante { id: id.parse().ok()?, vue: Vue::lire(vue)?, place: [x.clamp(0.02 - w, 0.98), y.clamp(0.0, 1.0 - h), w, h], reduite });
+            l.push(Flottante { id: id.parse().ok()?, vue: Vue::lire(vue)?, place, reduite });
         }
         let mut f = Fenetres::de(pavage(&l));
         f.libres = Some(l);
@@ -498,8 +507,9 @@ impl Fenetres {
     }
 
     /// Une fenêtre de plus. En Full flow, sur le bord gauche (paysage) ou bas (portrait), avec
-    /// une part égale à celle des autres ; en Free flow, en cascade sur celle de devant.
-    fn inserer(&mut self, vue: Vue) {
+    /// une part égale à celle des autres ; en Free flow, à `place`, sinon en cascade sur celle de
+    /// devant.
+    fn inserer(&mut self, vue: Vue, place: Option<Place>) {
         let id = self.suivant;
         self.suivant += 1;
         let paysage = self.rect.w >= self.rect.h;
@@ -509,7 +519,7 @@ impl Fenetres {
             if x + w > 1.0 || y + h > 1.0 {
                 (x, y) = (0.03, 0.03);
             }
-            l.push(Flottante { id, vue, place: [x, y, w, h], reduite: false });
+            l.push(Flottante { id, vue, place: place.unwrap_or([x, y, w, h]), reduite: false });
             return;
         }
         let nouvelle = Noeud::Fenetre { id, vue };
@@ -563,7 +573,7 @@ impl Fenetres {
         }
         let ouvert = self.disposer(Rect::default()).iter().rev().find(|x| x.1 == Vue::Accueil).map(|x| x.0);
         if ouvert.is_none() {
-            self.inserer(Vue::Accueil);
+            self.inserer(Vue::Accueil, None);
         }
     }
 
@@ -605,16 +615,18 @@ impl Fenetres {
             }
         }
         for c in noyau.fenetres() {
+            // Celle qu'il avait, si on la lui avait fermée
+            let connue = noyau.place(&c).filter(|_| self.libre());
             let v = Vue::Module(c);
             let la = self.disposer(Rect::default());
             if la.iter().any(|x| x.1 == v) {
                 continue;
             }
             let reduite = |f: FenetreId| self.libres.as_ref().is_some_and(|l| l.iter().any(|x| x.id == f && x.reduite));
-            let accueil = la.iter().find(|x| x.1 == Vue::Accueil && !reduite(x.0)).map(|x| x.0);
+            let accueil = la.iter().find(|x| x.1 == Vue::Accueil && !reduite(x.0) && connue.is_none()).map(|x| x.0);
             match accueil.and_then(|f| self.vue(f)) {
                 Some(place) => *place = v,
-                None => self.inserer(v),
+                None => self.inserer(v, connue),
             }
         }
     }
@@ -626,8 +638,8 @@ impl Fenetres {
     }
 
     /// Passe devant la fenêtre qui montre `v`, réduite ou non. En Free flow, l'ouvre s'il n'y en
-    /// a pas ; en Full flow, `suivre` lui trouvera une place.
-    pub fn amener(&mut self, v: &Vue) {
+    /// a pas, à `place` si elle est connue ; en Full flow, `suivre` lui trouvera une place.
+    pub fn amener(&mut self, v: &Vue, place: Option<Place>) {
         let f = self.disposer(Rect::default()).iter().find(|x| x.1 == *v).map(|x| x.0);
         match f {
             Some(f) => {
@@ -636,7 +648,7 @@ impl Fenetres {
                 }
                 self.passer_devant(f);
             }
-            None if self.libre() => self.inserer(v.clone()),
+            None if self.libre() => self.inserer(v.clone(), place),
             None => {}
         }
     }
@@ -654,7 +666,7 @@ impl Fenetres {
             Demande::Fermer(f) => (f, None),
             Demande::Accueil(f) => (f, Some(Vue::Accueil)),
             Demande::Ouvrir(_, m) if self.montree(noyau, &m).is_some() => {
-                self.amener(&Vue::Module(noyau.unique(&m).unwrap_or_default()));
+                self.amener(&Vue::Module(noyau.unique(&m).unwrap_or_default()), None);
                 return Ok(());
             }
             Demande::Ouvrir(f, m) => {
@@ -664,10 +676,16 @@ impl Fenetres {
         };
         // Ce que la fenêtre montrait se ferme
         if let Some(Vue::Module(c)) = self.vue(f).cloned() {
-            noyau.fermer_fenetre(&c)?;
+            let place = self.libres.as_ref().and_then(|l| l.iter().find(|x| x.id == f)).map(|x| x.place);
+            noyau.fermer_fenetre(&c, place)?;
         }
         match vue {
             Some(v) => {
+                // Rouvert depuis l'Accueil, il retrouve la place qu'il avait
+                let connue = if let Vue::Module(c) = &v { noyau.place(c) } else { None };
+                if let Some(x) = self.libres.as_mut().and_then(|l| l.iter_mut().find(|x| x.id == f && x.vue == Vue::Accueil)) {
+                    x.place = connue.unwrap_or(x.place);
+                }
                 if let Some(place) = self.vue(f) {
                     *place = v;
                 }
@@ -1167,7 +1185,7 @@ mod tests {
     }
     fn deux() -> Fenetres {
         let mut f = Fenetres { rect: R, ..Fenetres::default() };
-        f.inserer(v(1));
+        f.inserer(v(1), None);
         f
     }
 
@@ -1250,7 +1268,7 @@ mod tests {
         let mut f = deux();
         f.mettre_libre(true);
         assert_eq!(f.disposer(R)[0].2, Rect::new(0., 0., 500., 800.));
-        f.inserer(v(2));
+        f.inserer(v(2), None);
         f.passer_devant(2);
         assert_eq!(f.libres.as_ref().unwrap().last().unwrap().id, 2);
         f.mettre_libre(false);
