@@ -146,6 +146,7 @@ valeur vient de changer.
 | Élément | Ce qu'il fait |
 |---|---|
 | `section`, `paragraphe` | un titre, un texte |
+| `grand_texte` | un résultat, une heure : ce qui se lit de loin, à gauche, au centre ou à droite |
 | `bouton`, `bouton_icone` | une action |
 | `ligne` | une ligne de liste, choisie ou non |
 | `interrupteur` | oui ou non |
@@ -225,7 +226,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 | Dossier | Ce qu'il montre |
 |---|---|
 | `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
-| `minuteur` | molettes, menu d'actions, fil, applet, sonnerie (C) |
+| `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie (C) |
 | `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |
 | `gestes` | les gestes, sur une surface graphique |
 | `notes` | un son continu, versé par un fil ; plusieurs doigts à la fois |

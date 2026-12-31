@@ -282,6 +282,7 @@ impl App {
     }
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
+        cx.text.renouveler();
         cx.theme = self.theme;
         cx.ui.reglages_gestes = self.gestes;
         self.mettre_en_place();
@@ -296,6 +297,8 @@ impl App {
         let (screen, zone_clavier) = self.clavier.reserver(cx, screen);
         let flottant = self.clavier.reglages.flottant;
         self.preter_clavier(cx);
+        // Taper sur le clavier flottant ne touche pas la fenêtre qui est dessous
+        cx.ui.couvrir(self.clavier.zone());
         self.fenetres.couverte = self.mixage || self.volet.is_some() || !self.dessus.is_empty();
         if !flottant {
             self.frappes(cx, zone_clavier, dt);
@@ -318,7 +321,12 @@ impl App {
         self.suivre_clavier(cx);
         // Flottant, le clavier déclare ses touches en dernier : elles passent devant tout
         if flottant {
-            self.frappes(cx, zone_clavier, dt);
+            // Le champ d'essai, lui, a déjà dit où il est
+            if self.clavier.cible != Some(ESSAI) {
+                self.clavier.ancre = cx.ui.saisie.ancre;
+            }
+            let zone = self.clavier.placer(cx);
+            self.frappes(cx, zone, dt);
         }
         self.clavier.dessiner(cx);
         crate::potentiometre::dessus(cx);

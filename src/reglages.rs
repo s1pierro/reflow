@@ -135,7 +135,8 @@ impl Reglages {
         s += &format!("clavier_apercu = {}\n\n", if c.apercu { "oui" } else { "non" });
         s += "# Clavier flottant, par-dessus l'interface, qu'on déplace en tirant son bandeau : oui ou non\n";
         s += &format!("clavier_flottant = {}\n\n", if c.flottant { "oui" } else { "non" });
-        s += "# Place du clavier flottant : horizontale puis verticale, de 0 (gauche, haut) à 1 (droite, bas)\n";
+        s += "# Il se pose à côté du champ ; tiré, il reste là jusqu'au champ suivant. Sa dernière\n";
+        s += "# place tirée : horizontale puis verticale, de 0 (gauche, haut) à 1 (droite, bas)\n";
         s += &format!("clavier_position = {:.3} {:.3}\n\n", c.position.0, c.position.1);
         let g = &self.gestes;
         s += "# Gestes : longueur de la barre du curseur déporté, en dp (24 à 160 ; 60)\n";

@@ -24,6 +24,11 @@ pub struct Text {
     pub atlas: Vec<u8>,
     pub dirty: bool,
     shelf: (usize, usize, usize), // x, y, hauteur de la rangée courante
+    /// Un glyphe n'a pas trouvé de place ; et les images dessinées depuis le dernier atlas neuf.
+    plein: bool,
+    images: u32,
+    /// Change avec chaque atlas neuf : un dessin gardé d'avant n'y retrouverait pas ses lettres.
+    pub generation: u32,
 }
 
 impl Text {
@@ -36,7 +41,20 @@ impl Text {
             })
         };
         let (font, mono) = (charger(&FONTS), charger(&MONO));
-        Text { font, mono, glyphs: HashMap::new(), atlas: vec![0; ATLAS * ATLAS], dirty: true, shelf: (1, 1, 0) }
+        Text { font, mono, glyphs: HashMap::new(), atlas: vec![0; ATLAS * ATLAS], dirty: true, shelf: (1, 1, 0), plein: false, images: 0, generation: 0 }
+    }
+
+    /// À chaque image, avant de dessiner : vide l'atlas s'il est plein. Les tailles et les
+    /// caractères qui ne servent plus rendent ainsi leur place.
+    pub fn renouveler(&mut self) {
+        self.images = self.images.saturating_add(1);
+        // Une seule image qui n'y tiendrait pas ne doit pas le vider sans fin
+        if self.plein && self.images > 60 {
+            self.glyphs.clear();
+            self.atlas.fill(0);
+            (self.shelf, self.plein, self.images, self.dirty) = ((1, 1, 0), false, 0, true);
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     fn glyph(&mut self, c: char, px: f32, mono: bool) -> Option<Glyph> {
@@ -52,7 +70,11 @@ impl Text {
             (x, y, row) = (1, y + row + 1, 0);
         }
         if y + h + 1 >= ATLAS {
-            return None; // atlas plein : le glyphe ne s'affiche pas, rien ne plante
+            // Atlas plein : le glyphe manque jusqu'à ce que `renouveler` lui fasse de la place
+            if !std::mem::replace(&mut self.plein, true) {
+                crate::android::reveiller();
+            }
+            return None;
         }
         for line in 0..h {
             let at = (y + line) * ATLAS + x;

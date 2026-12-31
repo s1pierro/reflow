@@ -194,6 +194,15 @@ extern "C" fn paragraphe(s: *const TableSurface, texte: Texte) {
     })
 }
 
+extern "C" fn grand_texte(s: *const TableSurface, texte: Texte, alignement: u32) {
+    let cote = match alignement {
+        1 => 0.5,
+        2 => 1.0,
+        _ => 0.0,
+    };
+    avec(s, (), |d| d.cx.grand_texte(&mut d.corps, &unsafe { texte.lire() }, cote))
+}
+
 extern "C" fn bouton(s: *const TableSurface, libelle: Texte) -> bool {
     avec(s, false, |d| poser_bouton(d, None, libelle))
 }
@@ -466,6 +475,7 @@ pub static TABLE: TableInterface = TableInterface {
     molettes,
     rubrique,
     confirmer,
+    grand_texte,
 };
 
 /// Dessine la surface `nom` dans `r` : `appel` la prête au module, qui la remplit. Rend ses

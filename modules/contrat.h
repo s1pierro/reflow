@@ -117,6 +117,9 @@ typedef struct {
     void (*retirer)(const ReflowNoyau *noyau);
 } ReflowApplet;
 
+/* De quel côté se range un grand texte */
+enum { REFLOW_GAUCHE = 0, REFLOW_CENTRE, REFLOW_DROITE };
+
 /* Ce que rend un champ de texte : rien, le texte vient de changer, la touche Entrée */
 enum { REFLOW_RIEN = 0, REFLOW_CHANGE, REFLOW_VALIDE };
 
@@ -161,6 +164,10 @@ typedef struct {
      * Une réponse remet `demandee` à faux ; rend true si c'est oui. À appeler à chaque image,
      * hors d'une rubrique repliée. */
     bool (*confirmer)(const ReflowSurface *s, ReflowTexte question, ReflowTexte oui, bool *demandee);
+    /* Un texte à lire de loin, deux fois et demie le texte courant : un résultat, une heure.
+     * `alignement` : REFLOW_GAUCHE, REFLOW_CENTRE ou REFLOW_DROITE. Trop long pour la largeur, il
+     * rétrécit, puis passe à la ligne. Vide, il garde sa place. */
+    void (*grand_texte)(const ReflowSurface *s, ReflowTexte texte, uint32_t alignement);
 } ReflowInterface;
 
 /* `nature` d'un geste. Tap, appui et appui long : au lever, selon la durée du contact.

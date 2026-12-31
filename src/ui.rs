@@ -118,6 +118,8 @@ pub struct Saisie {
     pub hauteur: f32,
     /// Un champ vient d'être touché.
     pub demande: Option<Id>,
+    /// Sa place à l'écran : le clavier flottant se pose à côté.
+    pub ancre: Option<Rect>,
     /// Il a été dessiné à cette image : sinon, il n'existe plus.
     pub vu: bool,
     /// Entrée : il rend le clavier.
@@ -449,6 +451,11 @@ impl Ui {
 
     pub fn appuis(&self) -> &[(f32, f32)] {
         &self.appuis
+    }
+
+    /// Oublie ceux tombés dans `r` : ce qui s'y montre couvre le reste.
+    pub fn couvrir(&mut self, r: Rect) {
+        self.appuis.retain(|&(x, y)| !r.contains(x, y));
     }
 
     /// Le nombre de doigts posés.

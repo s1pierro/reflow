@@ -12,7 +12,8 @@
 //!
 //! Le clavier occupe le bas de l'écran quand un champ a le focus : l'application lui
 //! retire sa hauteur avant de disposer le reste. Flottant (réglage), il ne retire rien :
-//! plus étroit, il passe par-dessus l'interface et se déplace en tirant son bandeau.
+//! plus étroit, il passe par-dessus l'interface, à côté du champ qui a le focus, et se déplace
+//! en tirant son bandeau.
 //! `saisir` lit les doigts et renvoie les frappes (en fin d'image s'il flotte, pour
 //! passer devant tout le reste) ; `dessiner` le dessine par-dessus tout.
 
@@ -32,8 +33,8 @@ pub struct ReglagesClavier {
     pub apercu: bool,
     /// Le clavier flotte par-dessus l'interface au lieu de prendre le bas de l'écran.
     pub flottant: bool,
-    /// La place du clavier flottant dans l'écran : de 0 (à gauche, en haut) à 1 (à
-    /// droite, en bas).
+    /// Où le clavier flottant a été tiré dans l'écran : de 0 (à gauche, en haut) à 1 (à
+    /// droite, en bas). Il y reste jusqu'au champ suivant.
     pub position: (f32, f32),
 }
 
@@ -127,6 +128,34 @@ pub struct Clavier {
     /// bandeau au coin du clavier.
     ecran: Rect,
     prise: Option<(f32, f32)>,
+    /// Le champ qui a le focus, tel qu'il est dessiné : le clavier flottant se pose à côté.
+    pub ancre: Option<Rect>,
+    /// Le côté du champ choisi (dessous, dessus, droite, gauche), gardé tant qu'il y tient.
+    cote: Option<u8>,
+    /// Tiré par son bandeau pendant cette saisie : il reste où on l'a mis.
+    deplace: bool,
+}
+
+/// La place d'un clavier `w` × `h` à côté du champ `a`, dans l'écran `e`, à l'écart `g` :
+/// dessous, dessus, à droite ou à gauche, le premier côté où il tient (`garde` d'abord), sinon
+/// le plus large ; toujours dans l'écran.
+fn pres_du_champ(e: Rect, w: f32, h: f32, a: Rect, g: f32, garde: Option<u8>) -> (Rect, u8) {
+    let place = [e.bottom() - a.bottom() - g, a.y - e.y - g, e.right() - a.right() - g, a.x - e.x - g];
+    let besoin = [h, h, w, w];
+    let tient = |c: usize| place[c] >= besoin[c];
+    let c = match garde.map(|c| c as usize) {
+        Some(c) if c < 4 && tient(c) => c,
+        _ => (0..4).find(|&c| tient(c)).unwrap_or_else(|| (0..4).max_by(|&i, &j| (place[i] / besoin[i]).total_cmp(&(place[j] / besoin[j]))).unwrap_or(0)),
+    };
+    let (x, y) = match c {
+        0 => (a.cx() - w / 2.0, a.bottom() + g),
+        1 => (a.cx() - w / 2.0, a.y - g - h),
+        2 => (a.right() + g, a.cy() - h / 2.0),
+        _ => (a.x - g - w, a.cy() - h / 2.0),
+    };
+    let x = x.clamp(e.x, (e.right() - w).max(e.x));
+    let y = y.clamp(e.y, (e.bottom() - h).max(e.y));
+    (Rect::new(x, y, w, h), c as u8)
 }
 
 /// Les variantes d'une touche, en minuscules.
@@ -193,7 +222,12 @@ impl Default for Clavier {
 
 impl Clavier {
     pub fn new(reglages: ReglagesClavier) -> Clavier {
-        Clavier { reglages, cible: None, symboles: false, maj: Maj::Non, dernier_maj: -1.0, temps: 0.0, tenues: Vec::new(), touches: Vec::new(), rect: Rect::default(), ecran: Rect::default(), prise: None }
+        Clavier { reglages, cible: None, symboles: false, maj: Maj::Non, dernier_maj: -1.0, temps: 0.0, tenues: Vec::new(), touches: Vec::new(), rect: Rect::default(), ecran: Rect::default(), prise: None, ancre: None, cote: None, deplace: false }
+    }
+
+    /// Où il se montrait à la dernière image ; vide s'il était fermé.
+    pub fn zone(&self) -> Rect {
+        self.rect
     }
 
     pub fn ouvert(&self) -> bool {
@@ -220,28 +254,53 @@ impl Clavier {
     }
 
     /// Le reste de l'écran une fois le clavier posé en bas, et la place du clavier.
-    /// Flottant, l'écran reste entier et le clavier se pose à sa place réglée.
+    /// Flottant, l'écran reste entier.
     pub fn reserver(&mut self, cx: &Cx, ecran: Rect) -> (Rect, Rect) {
         self.ecran = ecran;
-        let h = self.hauteur(cx).min(ecran.h * 0.6);
         if self.reglages.flottant {
-            let w = (8.4 * self.reglages.touche * cx.dp).min(ecran.w - 16.0 * cx.dp).max(1.0);
-            let (px, py) = self.reglages.position;
-            let r = Rect::new(ecran.x + px.clamp(0.0, 1.0) * (ecran.w - w).max(0.0), ecran.y + py.clamp(0.0, 1.0) * (ecran.h - h).max(0.0), w, h);
-            return (ecran, if h > 0.0 { r } else { Rect::default() });
+            return (ecran, self.placer(cx));
         }
+        let h = self.hauteur(cx).min(ecran.h * 0.6);
         (Rect::new(ecran.x, ecran.y, ecran.w, ecran.h - h), Rect::new(ecran.x, ecran.bottom() - h, ecran.w, h))
+    }
+
+    /// La place du clavier flottant : à côté du champ qui a le focus, ou là où il a été tiré
+    /// pendant cette saisie. À rappeler une fois les champs dessinés : le champ vient d'être
+    /// touché, ou a bougé avec sa fenêtre.
+    pub fn placer(&mut self, cx: &Cx) -> Rect {
+        let (e, d) = (self.ecran, cx.dp);
+        let h = self.hauteur(cx).min(e.h * 0.6);
+        if h <= 0.0 {
+            return Rect::default();
+        }
+        let w = (8.4 * self.reglages.touche * d).min(e.w - 16.0 * d).max(1.0).round();
+        let r = match self.ancre.filter(|_| !self.deplace) {
+            Some(a) => {
+                let (r, c) = pres_du_champ(e, w, h, a, 8.0 * d, self.cote);
+                self.cote = Some(c);
+                r
+            }
+            None => {
+                let (px, py) = self.reglages.position;
+                Rect::new(e.x + px.clamp(0.0, 1.0) * (e.w - w).max(0.0), e.y + py.clamp(0.0, 1.0) * (e.h - h).max(0.0), w, h)
+            }
+        };
+        // Au pixel près : le fond d'accent ne se voit pas entre les touches
+        Rect::new(r.x.round(), r.y.round(), r.w, r.h)
     }
 
     pub fn ouvrir(&mut self, cible: Id) {
         if self.cible != Some(cible) {
             self.cible = Some(cible);
             self.symboles = false;
+            // Un autre champ : le clavier flottant va se poser à côté de lui
+            (self.ancre, self.cote, self.deplace) = (None, None, false);
         }
     }
 
     pub fn fermer(&mut self) {
         self.cible = None;
+        (self.ancre, self.cote, self.deplace) = (None, None, false);
         self.tenues.clear();
         self.maj = Maj::Non;
     }
@@ -327,6 +386,7 @@ impl Clavier {
             match cx.ui.drag(DEPLACER, Rect::new(r.x, r.y, r.w, bh)) {
                 Some(g) => {
                     let (ox, oy) = *self.prise.get_or_insert((g.x - r.x, g.y - r.y));
+                    self.deplace = true;
                     let e = self.ecran;
                     let (lx, ly) = ((e.w - r.w).max(1.0), (e.h - r.h).max(1.0));
                     self.reglages.position = (((g.x - ox - e.x) / lx).clamp(0.0, 1.0), ((g.y - oy - e.y) / ly).clamp(0.0, 1.0));
@@ -353,7 +413,7 @@ impl Clavier {
             let total: f32 = rangee.iter().map(|t| t.1).sum();
             let mut x = r.x + pad + (10.0 - total) * unite / 2.0;
             for &(sorte, l) in rangee {
-                let k = Rect::new(x, y0 + i as f32 * kh, l * unite, kh);
+                let k = Rect::new(x.round(), y0 + i as f32 * kh, (x + l * unite).round() - x.round(), kh);
                 self.touches.push((k, sorte, sub_id(TOUCHE, n + if self.symboles { 1000 } else { 0 })));
                 x += l * unite;
                 n += 1;
@@ -437,17 +497,16 @@ impl Clavier {
         if self.reglages.flottant {
             let rr = cx.theme.rayon(bh) * 0.6;
             cx.dl.shadow(Rect::new(r.x, r.y + 3.0 * d, r.w, r.h), rr, 14.0 * d, col.ombre);
-            cx.dl.rrect(r, rr, col.fond);
+            cx.dl.rrect(r, rr, col.accent);
             // La poignée du bandeau
-            let tenu = self.prise.is_some();
-            cx.dl.rrect(Rect::new(r.cx() - 18.0 * d, r.y + bh / 2.0 - 2.0 * d, 36.0 * d, 4.0 * d), 2.0 * d, if tenu { col.accent } else { col.ligne });
+            let (tenu, s) = (self.prise.is_some(), col.sur_accent);
+            cx.dl.rrect(Rect::new(r.cx() - 18.0 * d, r.y + bh / 2.0 - 2.0 * d, 36.0 * d, 4.0 * d), 2.0 * d, if tenu { s } else { [s[0], s[1], s[2], s[3] / 2] });
         } else {
-            cx.dl.rrect(r, 0.0, col.fond);
-            cx.dl.rrect(Rect::new(r.x, r.y, r.w, d.max(1.0)), 0.0, col.ligne);
+            cx.dl.rrect(r, 0.0, col.accent);
         }
-        cx.text_at(r.x + 18.0 * d, r.y + bh / 2.0, self.reglages.disposition.nom(), 13.0, col.pale);
+        cx.text_at(r.x + 18.0 * d, r.y + bh / 2.0, self.reglages.disposition.nom(), 13.0, col.sur_accent);
         let b = Rect::new(r.right() - bh * 1.4, r.y, bh * 1.4, bh);
-        cx.icon(Rect::new(b.cx() - bh * 0.3, b.cy() - bh * 0.3, bh * 0.6, bh * 0.6), Icon::Baisser, col.pale);
+        cx.icon(Rect::new(b.cx() - bh * 0.3, b.cy() - bh * 0.3, bh * 0.6, bh * 0.6), Icon::Baisser, col.sur_accent);
         let rayon = cx.theme.rayon(self.reglages.touche * d) * 0.35;
         for &(k, sorte, tid) in &self.touches {
             let c = k.inset((cx.theme.marge * 0.25 * d).round());
@@ -456,7 +515,8 @@ impl Clavier {
             let fond = if appui {
                 col.ligne
             } else if sorte == Sorte::Maj && self.majuscule() {
-                col.accent
+                // Inversée, sur le fond d'accent
+                col.sur_accent
             } else if speciale {
                 col.puce
             } else {
@@ -482,9 +542,9 @@ impl Clavier {
                     }
                 }
                 Sorte::Maj => {
-                    cx.icon(ic, Icon::Maj, if self.majuscule() { col.sur_accent } else { col.texte });
+                    cx.icon(ic, Icon::Maj, if self.majuscule() { col.accent } else { col.texte });
                     if self.maj == Maj::Verrou {
-                        cx.dl.rrect(Rect::new(ic.x + ic.w * 0.25, ic.bottom() + 2.0 * d, ic.w * 0.5, 2.0 * d), d, col.sur_accent);
+                        cx.dl.rrect(Rect::new(ic.x + ic.w * 0.25, ic.bottom() + 2.0 * d, ic.w * 0.5, 2.0 * d), d, col.accent);
                     }
                 }
                 Sorte::Effacer => cx.icon(ic, Icon::Effacer, col.texte),
@@ -574,8 +634,12 @@ impl Edition {
 /// Un champ de texte d'une ligne dans une colonne de composants. Le toucher lui donne
 /// le focus et place le curseur ; le clavier s'ouvre alors pour lui.
 pub fn champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, clavier: &mut Clavier) {
-    if dessiner_champ(cx, b, cle, vide, ed, clavier.cible == Some(cle)) {
+    let (r, touche) = dessiner_champ(cx, b, cle, vide, ed, clavier.cible == Some(cle));
+    if touche {
         clavier.ouvrir(cle);
+    }
+    if clavier.cible == Some(cle) {
+        clavier.ancre = Some(r);
     }
 }
 
@@ -592,13 +656,17 @@ pub fn champ_prete(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, texte: &str) 
         }
     }
     let y = b.y;
-    let touche = dessiner_champ(cx, b, cle, vide, &mut ed, focus);
+    let (r, touche) = dessiner_champ(cx, b, cle, vide, &mut ed, focus);
     let zone = b.rect();
     let s = &mut cx.ui.saisie;
     if touche {
-        (s.demande, s.curseur, s.hauteur) = (Some(cle), ed.curseur, 0.0);
+        (s.demande, s.curseur, s.hauteur, s.ancre) = (Some(cle), ed.curseur, 0.0, Some(r));
     }
     if focus {
+        // Sauf si un autre champ vient de demander le clavier
+        if s.demande.is_none() {
+            s.ancre = Some(r);
+        }
         (s.vu, s.fini, s.curseur) = (true, s.fini | valide, ed.curseur);
         // Le clavier a pris de la place : ramener le champ dans ce qui reste
         if s.hauteur != zone.h {
@@ -613,8 +681,9 @@ pub fn champ_prete(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, texte: &str) 
     ((ed.texte != texte).then_some(ed.texte), valide)
 }
 
-/// Dessine le champ ; vrai s'il vient d'être touché, son curseur mis sous le doigt.
-fn dessiner_champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, focus: bool) -> bool {
+/// Dessine le champ ; rend sa place, et vrai s'il vient d'être touché, son curseur mis sous le
+/// doigt.
+fn dessiner_champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, focus: bool) -> (Rect, bool) {
     let (d, col) = (cx.dp, cx.couleurs());
     let r = Rect::new(b.x, b.y + (cx.theme.marge * 0.4 * d).round(), b.w, cx.commande());
     let mut touche = false;
@@ -659,7 +728,7 @@ fn dessiner_champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Editi
     // visible (et touchable) hors de la fenêtre
     cx.clip(Some(b.rect()));
     b.y += r.h + (cx.theme.marge * 1.2 * d).round();
-    touche
+    (r, touche)
 }
 
 #[cfg(test)]
@@ -722,6 +791,23 @@ mod tests {
             self.ui.event(Event::Up { id: 0 }, self.t);
             self.image(0.0);
         }
+    }
+
+    #[test]
+    fn le_clavier_flottant_se_pose_a_cote_du_champ() {
+        let (w, h) = (420.0, 240.0);
+        let place = |a: Rect, garde| pres_du_champ(ECRAN, w, h, a, 8.0, garde);
+        let ecart = |r: Rect, a: Rect| r.intersect(&a);
+        // Dessous s'il y a la place, sinon dessus ; jamais sur le champ, ni hors de l'écran
+        for (y, cote) in [(100.0, 0), (700.0, 1)] {
+            let a = Rect::new(10.0, y, 200.0, 48.0);
+            let (r, c) = place(a, None);
+            assert_eq!(c, cote);
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.bottom() <= ECRAN.bottom() && ecart(r, a).h <= 0.0);
+        }
+        // Un champ qui défile garde le côté choisi tant qu'il y tient
+        assert_eq!(place(Rect::new(10.0, 400.0, 200.0, 48.0), Some(1)).1, 1);
+        assert_eq!(place(Rect::new(10.0, 200.0, 200.0, 48.0), Some(1)).1, 0);
     }
 
     // AZERTY : a=0 z=1 e=2 … p=9 ; q=10 … m=19 ; maj=20 w=21 … '=27 effacer=28 ;

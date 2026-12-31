@@ -147,8 +147,7 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
     if (fin) {
         char t[40];
         ecrire_reste(fin, t, sizeof t);
-        ui->section(s, T("Il reste"));
-        ui->paragraphe(s, T(t));
+        ui->grand_texte(s, T(t), REFLOW_CENTRE);
         if (ui->bouton(s, T(fin > (int64_t)time(NULL) ? "Arrêter" : "Recommencer"))) fin = 0;
     } else {
         ui->rangee(s, NULL, 2);
@@ -172,7 +171,7 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
 
 static const ReflowModule MODULE = {
     REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("minuteur"), REFLOW_T("Minuteur"), REFLOW_T("2"),
+    REFLOW_T("minuteur"), REFLOW_T("Minuteur"), REFLOW_T("3"),
     creer, sauver, detruire, dessiner,
 };
 

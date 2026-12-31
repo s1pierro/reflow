@@ -156,6 +156,16 @@ pub struct TableInterface {
     pub molettes: extern "C" fn(*const TableSurface, Texte, Texte, *mut f64, u32, u32) -> bool,
     pub rubrique: extern "C" fn(*const TableSurface, Texte, *mut bool) -> bool,
     pub confirmer: extern "C" fn(*const TableSurface, Texte, Texte, *mut bool) -> bool,
+    pub grand_texte: extern "C" fn(*const TableSurface, Texte, u32),
+}
+
+/// De quel côté se range un grand texte.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Alignement {
+    Gauche = 0,
+    Centre,
+    Droite,
 }
 
 /// Ce que rend un champ de texte.
@@ -782,6 +792,11 @@ impl Interface<'_> {
     /// image, hors d'une rubrique repliée.
     pub fn confirmer(&self, question: &str, oui: &str, demandee: &mut bool) -> bool {
         (self.table().confirmer)(self.s, Texte::de(question), Texte::de(oui), demandee)
+    }
+    /// Un texte à lire de loin, deux fois et demie le texte courant : un résultat, une heure.
+    /// Trop long pour la largeur, il rétrécit, puis passe à la ligne. Vide, il garde sa place.
+    pub fn grand_texte(&self, texte: &str, alignement: Alignement) {
+        (self.table().grand_texte)(self.s, Texte::de(texte), alignement as u32)
     }
 }
 

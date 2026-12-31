@@ -305,6 +305,8 @@ struct Cadre {
     theme: Theme,
     vue: u32,
     reveils: u32,
+    /// L'atlas des lettres (`Text::generation`).
+    lettres: u32,
 }
 
 /// Le dernier dessin d'une fenêtre, à reposer tel quel tant que rien n'a changé.
@@ -945,7 +947,7 @@ impl Noyau {
         if let (Some(v), Some(arbre)) = (e.vivant, e.vivant.and_then(|v| v.arbre())) {
             e.montre = true;
             // Lu avant le dessin : un réveil demandé pendant vaut pour l'image suivante
-            let cadre = Cadre { r, socle: cx.ui.socle, dp: cx.dp, theme: cx.theme, vue: v.service().vue.load(Relaxed), reveils: v.reveils() };
+            let cadre = Cadre { r, socle: cx.ui.socle, dp: cx.dp, theme: cx.theme, vue: v.service().vue.load(Relaxed), reveils: v.reveils(), lettres: cx.text.generation };
             let touchee = cx.ui.concerne(&e.touchables);
             let bon = e.souvenir.take().filter(|s| s.cadre == cadre && Arc::ptr_eq(&s.arbre, &arbre));
             if let Some(s) = bon.filter(|_| !touchee && e.dessine == v.corps && v.panne().is_none() && !mesure::tout()) {

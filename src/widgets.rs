@@ -131,6 +131,10 @@ pub enum Icon {
     Muet,
 }
 
+/// Les tailles d'un grand texte, de la préférée à la plus petite, en dp : la première fait deux
+/// fois et demie le texte courant.
+const GRANDS: [f32; 4] = [40.0, 32.0, 25.0, 20.0];
+
 /// La miniature des modules : pour chaque pixel, la part de la couleur des légendes, en
 /// neuvièmes (0 : l'accent pur).
 const PIXELS: [[u8; 6]; 6] = [
@@ -566,6 +570,32 @@ impl Cx<'_> {
             b.y += 22.0 * self.dp * k;
         }
         b.y += 8.0 * self.dp;
+    }
+
+    /// Un texte à lire de loin : aussi grand que la largeur le permet, par paliers, puis sur
+    /// plusieurs lignes. `cote` : 0 à gauche, 0,5 au centre, 1 à droite. Vide, il garde sa place.
+    pub fn grand_texte(&mut self, b: &mut Body, s: &str, cote: f32) {
+        // Mesuré à la taille courante : les autres paliers n'ont pas à être dessinés pour rien
+        let large = s.lines().map(|l| self.measure(l, 16.0)).fold(0.0, f32::max);
+        let palier = GRANDS.into_iter().find(|t| large * t / 16.0 <= b.w);
+        let taille = palier.unwrap_or(GRANDS[GRANDS.len() - 1]);
+        let (px, c) = (self.px(taille), self.couleurs());
+        let mut lignes: Vec<String> = match palier {
+            Some(_) => s.lines().map(str::to_string).collect(),
+            None => s.lines().flat_map(|l| self.text.wrap(l, px, b.w)).collect(),
+        };
+        if lignes.is_empty() {
+            lignes.push(String::new());
+        }
+        // Une ligne seule garde la hauteur du premier palier : ce qui suit ne bouge pas quand
+        // elle rétrécit
+        let h = 1.25 * if lignes.len() == 1 { self.px(GRANDS[0]) } else { px };
+        for l in &lignes {
+            let reste = (b.w - self.measure(l, taille)).max(0.0);
+            self.label(b.x + reste * cote, b.y + h / 2.0, l, taille, c.texte);
+            b.y += h;
+        }
+        b.y = (b.y + 6.0 * self.dp).round();
     }
 
     /// Une rubrique : son titre bord à bord, un chevron à droite, vers le bas quand elle est

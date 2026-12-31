@@ -321,6 +321,7 @@ la même signature : chaque exemplaire reçoit la sienne.
 - **D'après Forg** : potentiomètre rond (ci-dessous).
 - **D'après Flow** : rubrique repliable, molettes pour une valeur précise.
 - **Depuis la 1.0** : rangée, champ de texte, menu, question à confirmer.
+- **Depuis la 1.4** : grand texte.
 
 ### Ce qui s'ajoute à la 1.0
 
@@ -336,6 +337,19 @@ la même signature : chaque exemplaire reçoit la sienne.
 - **Rubrique** : c'est le module qui retient si elle est dépliée, donc son état peut le garder.
 - **Question** : elle se montre tant que le module la demande. Toucher à côté, ou Retour, c'est
   non. Une seule liste ou question se montre à la fois, et l'ouvrir ferme le clavier.
+
+### Le grand texte
+
+Un résultat, une heure, un compte à rebours : ce qui se lit de loin. Le module donne le texte et
+son côté (gauche, centre, droite), Reflow choisit la taille : deux fois et demie le texte courant,
+puis trois paliers plus petits si la largeur manque, puis plusieurs lignes. Une ligne seule garde
+la même hauteur à tous les paliers, et même vide : ce qui suit ne bouge pas.
+
+### Le clavier flottant
+
+Il se pose à côté du champ touché : dessous, dessus, à droite ou à gauche, le premier côté où il
+tient. Tiré par son bandeau, il reste où on l'a mis jusqu'au champ suivant. Flottant ou en bas de
+l'écran, son fond a la couleur d'accent.
 
 ### Se faire reconnaître
 
@@ -689,5 +703,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.1 | suite du 6 | le bureau peut rester vide ; l'Accueil s'ouvre depuis la barre du bas | fermer toutes ses fenêtres |
 | 1.2 | suite du 3 | chaque fenêtre ne se redessine que si elle le demande ; durée d'une image et part de chaque fenêtre | un jeu qui tourne sans redessiner ses voisines |
 | 1.3 | 8 | le mixeur et sa table de mixage, les sons préparés, le son continu | un minuteur qui sonne pendant qu'on joue des notes |
+| 1.4 | suite du 3 | grand texte ; clavier flottant à côté du champ, au fond d'accent | la calculatrice, le minuteur et le carnet |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.
