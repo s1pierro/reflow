@@ -5,8 +5,9 @@
 
 #![allow(non_snake_case, clippy::too_many_arguments)]
 
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 
 extern "C" {
     fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
@@ -44,6 +45,7 @@ api!(EglApi {
     eglSwapBuffers: fn(P, P) -> u32;
     eglQuerySurface: fn(P, P, i32, *mut i32) -> u32;
     eglGetError: fn() -> i32;
+    eglGetProcAddress: fn(*const c_char) -> P;
 });
 
 api!(GlApi {
@@ -90,6 +92,7 @@ api!(GlApi {
     glGenRenderbuffers: fn(i32, *mut u32);
     glBindRenderbuffer: fn(u32, u32);
     glRenderbufferStorageMultisample: fn(u32, i32, u32, i32, i32);
+    glDeleteRenderbuffers: fn(i32, *const u32);
     glActiveTexture: fn(u32);
     glTexParameteri: fn(u32, u32, i32);
     glTexImage2D: fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
@@ -105,8 +108,43 @@ api!(GlApi {
     glDrawArrays: fn(u32, i32, i32);
     glDrawElements: fn(u32, i32, u32, *const c_void);
     glGetError: fn() -> u32;
+    glGetString: fn(u32) -> *const c_char;
     glReadPixels: fn(i32, i32, i32, i32, u32, u32, *mut c_void);
 });
+
+/// Où trouver les fonctions des extensions ; connu une fois EGL chargé.
+static CHERCHER: OnceLock<unsafe extern "C" fn(*const c_char) -> P> = OnceLock::new();
+
+/// Le lissage directement dans une texture (`GL_EXT_multisampled_render_to_texture`) : les
+/// échantillons restent dans la mémoire interne du processeur graphique, et n'en sortent pas.
+pub struct Direct {
+    /// cible, attache, sorte de texture, texture, niveau, échantillons
+    pub texture: unsafe extern "C" fn(u32, u32, u32, u32, i32, i32),
+    /// cible, échantillons, format, largeur, hauteur
+    pub memoire: unsafe extern "C" fn(u32, i32, u32, i32, i32),
+}
+
+impl Direct {
+    /// Rien si cet appareil ne le propose pas. À appeler avec un contexte courant.
+    pub fn charger(gl: &GlApi) -> Option<Direct> {
+        let chercher = *CHERCHER.get()?;
+        unsafe {
+            let e = (gl.glGetString)(0x1F03);
+            if e.is_null() || !CStr::from_ptr(e).to_string_lossy().split_whitespace().any(|x| x == "GL_EXT_multisampled_render_to_texture") {
+                return None;
+            }
+            let texture = chercher(c"glFramebufferTexture2DMultisampleEXT".as_ptr());
+            let memoire = chercher(c"glRenderbufferStorageMultisampleEXT".as_ptr());
+            if texture.is_null() || memoire.is_null() {
+                return None;
+            }
+            Some(Direct {
+                texture: std::mem::transmute::<P, unsafe extern "C" fn(u32, u32, u32, u32, i32, i32)>(texture),
+                memoire: std::mem::transmute::<P, unsafe extern "C" fn(u32, i32, u32, i32, i32)>(memoire),
+            })
+        }
+    }
+}
 
 unsafe fn open(names: &[&str]) -> Result<P, String> {
     for n in names {
@@ -139,6 +177,7 @@ impl Egl {
         unsafe {
             let names = if pbuffer { ["/system/lib64/libEGL.so", "libEGL.so"] } else { ["libEGL.so", "/system/lib64/libEGL.so"] };
             let api = EglApi::load(open(&names)?)?;
+            let _ = CHERCHER.set(api.eglGetProcAddress);
             let display = (api.eglGetDisplay)(null_mut());
             if (api.eglInitialize)(display, null_mut(), null_mut()) == 0 {
                 return Err(format!("eglInitialize : {:#x}", (api.eglGetError)()));

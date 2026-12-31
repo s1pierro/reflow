@@ -1,11 +1,13 @@
 //! Le côté OpenGL de `graphique` : les maillages, les images et les nuanceurs des modules, et
 //! l'image de chaque surface graphique, que l'interface pose ensuite dans sa fenêtre.
 //!
-//! Tout se calcule dans un même tampon lissé (quatre échantillons par pixel), puis se recopie
-//! dans l'image demandée. Un nuanceur peut donc relire l'image qu'il est en train de refaire.
+//! Les bords sont lissés : quatre échantillons par pixel. Quand l'appareil le permet (`Direct`),
+//! ils se fondent directement dans l'image demandée, sans passer par la mémoire : c'est ce qui
+//! coûtait le plus. Sinon, ou quand un nuanceur relit l'image qu'il est en train de refaire, tout
+//! se calcule dans un tampon à part, puis se recopie.
 
 use crate::contrat::{Point, BORD, NET, NUANCEUR_ECLAIRE, NUANCEUR_TEXTURE, NUANCEUR_UNI};
-use crate::gles::GlApi;
+use crate::gles::{Direct, GlApi};
 use crate::graphique::{Demande, Passe, Toile};
 use crate::renderer::{lieu, program};
 use std::collections::HashMap;
@@ -109,12 +111,35 @@ struct Faite {
     toile: Toile,
 }
 
+/// Les deux façons de lisser une image.
+#[derive(Clone, Copy, PartialEq)]
+enum Voie {
+    Directe,
+    Tampon,
+}
+
+/// Une passe qui continue l'image de la précédente, par-dessus.
+fn suite(a: &Passe, b: &Passe) -> bool {
+    a.cible == b.cible && b.ciel.is_none()
+}
+
+/// La première de ces passes et ses suites relisent-elles l'image qu'elles refont ?
+fn se_relit(passes: &[Passe]) -> bool {
+    let n = 1 + passes.windows(2).take_while(|p| suite(&p[0], &p[1])).count();
+    passes.iter().take(n).any(|p| p.cible.is_some_and(|c| p.dessins.iter().any(|d| d.image == c)))
+}
+
 #[derive(Default)]
 pub struct Toiles {
     maillages: HashMap<u32, Maillage>,
     images: HashMap<u32, Image>,
     nuanceurs: HashMap<u32, Nuanceur>,
     faites: HashMap<u64, Faite>,
+    /// Le lissage direct, s'il existe ici, et de quoi l'appliquer à une texture.
+    direct: Option<Direct>,
+    cadre: u32,
+    /// Une profondeur par taille d'image ; vrai si elle vient de servir.
+    profondeurs: HashMap<(i32, i32), (u32, bool)>,
     /// Le tampon lissé, ses deux mémoires et sa taille ; et de quoi écrire dans une texture.
     tampon: (u32, u32, u32),
     taille: (i32, i32),
@@ -158,11 +183,12 @@ unsafe fn texture(gl: &GlApi, largeur: i32, hauteur: i32, pixels: Option<&[u8]>,
 impl Toiles {
     /// À créer avec un contexte courant.
     pub fn new(gl: &GlApi) -> Result<Toiles, String> {
-        let mut t = Toiles::default();
+        let mut t = Toiles { direct: Direct::charger(gl), ..Toiles::default() };
         unsafe {
             for (n, quoi) in [(NUANCEUR_UNI, ""), (NUANCEUR_ECLAIRE, "#define AVEC_LUMIERE\n"), (NUANCEUR_TEXTURE, "#define AVEC_LUMIERE\n#define AVEC_IMAGE\n")] {
                 t.nuanceurs.insert(n, preparer(gl, &format!("{quoi}{PRETS}"))?);
             }
+            (gl.glGenFramebuffers)(1, &mut t.cadre);
             (gl.glGenFramebuffers)(1, &mut t.sortie);
             (gl.glGenFramebuffers)(1, &mut t.tampon.0);
             (gl.glGenRenderbuffers)(1, &mut t.tampon.1);
@@ -237,10 +263,21 @@ impl Toiles {
         let pareille = |s: &Toiles, t: &Toile| !t.anime && s.faites.get(&t.cle).is_some_and(|f| f.toile == *t);
         // Une image recalculée peut servir à une autre surface
         let tout = std::mem::take(&mut self.change) || toiles.iter().any(|t| !pareille(self, t) && t.passes.iter().any(|p| p.cible.is_some()));
+        let mut calcule = false;
         for t in toiles {
             if tout || !pareille(self, t) {
                 unsafe { self.toile(gl, t) };
+                calcule = true;
             }
+        }
+        if calcule {
+            // Les tailles qui ne servent plus : une fenêtre a changé de taille, ou s'est fermée
+            self.profondeurs.retain(|_, (p, sert)| {
+                if !*sert {
+                    unsafe { (gl.glDeleteRenderbuffers)(1, p) };
+                }
+                std::mem::take(sert)
+            });
         }
         unsafe {
             (gl.glBindFramebuffer)(FRAMEBUFFER, 0);
@@ -261,18 +298,28 @@ impl Toiles {
             let texture = garde.map_or_else(|| texture(gl, l, h, None, 0), |f| f.texture);
             self.faites.insert(t.cle, Faite { texture, toile: t.clone() });
         }
+        let mut voie = Voie::Tampon;
         for (i, p) in t.passes.iter().enumerate() {
             let cible = match p.cible {
                 None => self.faites.get(&t.cle).map(|f| (f.texture, l, h)),
                 Some(n) => self.images.get(&n).filter(|i| i.calculee).map(|i| (i.texture, i.largeur, i.hauteur)),
             };
             let Some((texture, l, h)) = cible else { continue };
-            let suite = |a: &Passe, b: &Passe| a.cible == b.cible && b.ciel.is_none();
             let dessus = i > 0 && suite(&t.passes[i - 1], p);
-            self.tampon(gl, l, h);
-            self.passe(gl, p, l, h, dessus);
-            // Recopiée une fois finie : la passe suivante peut encore dessiner par-dessus
-            if t.passes.get(i + 1).is_none_or(|n| !suite(p, n)) {
+            if !dessus {
+                voie = if !se_relit(&t.passes[i..]) && self.directe(gl, texture, l, h) { Voie::Directe } else { Voie::Tampon };
+            }
+            if voie == Voie::Tampon {
+                self.tampon(gl, l, h);
+            }
+            self.passe(gl, p, l, h, dessus, voie);
+            // La passe suivante peut encore dessiner par-dessus
+            if t.passes.get(i + 1).is_some_and(|n| suite(p, n)) {
+                continue;
+            }
+            if voie == Voie::Directe {
+                (gl.glInvalidateFramebuffer)(FRAMEBUFFER, 1, &PROFONDEUR);
+            } else {
                 (gl.glBindFramebuffer)(LECTURE, self.tampon.0);
                 (gl.glBindFramebuffer)(ECRITURE, self.sortie);
                 (gl.glFramebufferTexture2D)(ECRITURE, COULEUR, TEXTURE_2D, texture, 0);
@@ -280,6 +327,32 @@ impl Toiles {
                 (gl.glInvalidateFramebuffer)(LECTURE, 2, [COULEUR, PROFONDEUR].as_ptr());
             }
         }
+    }
+
+    /// Vise `texture` elle-même, lissée. Faux si l'appareil ne le permet pas.
+    unsafe fn directe(&mut self, gl: &GlApi, texture: u32, l: i32, h: i32) -> bool {
+        let Some(d) = &self.direct else { return false };
+        (gl.glBindFramebuffer)(FRAMEBUFFER, self.cadre);
+        (d.texture)(FRAMEBUFFER, COULEUR, TEXTURE_2D, texture, 0, 4);
+        let neuve = !self.profondeurs.contains_key(&(l, h));
+        let p = self.profondeurs.entry((l, h)).or_insert_with(|| {
+            let mut p = 0;
+            (gl.glGenRenderbuffers)(1, &mut p);
+            (gl.glBindRenderbuffer)(RENDERBUFFER, p);
+            (d.memoire)(RENDERBUFFER, 4, 0x81A6, l, h);
+            (p, true)
+        });
+        p.1 = true;
+        (gl.glFramebufferRenderbuffer)(FRAMEBUFFER, PROFONDEUR, RENDERBUFFER, p.0);
+        if neuve {
+            let etat = (gl.glCheckFramebufferStatus)(FRAMEBUFFER);
+            if etat != 0x8CD5 {
+                crate::android::log(&format!("lissage direct refusé en {l} × {h} : {etat:#x}"));
+                self.direct = None;
+                return false;
+            }
+        }
+        true
     }
 
     /// Le tampon, assez grand pour `l` × `h` ; il ne rétrécit pas.
@@ -302,10 +375,15 @@ impl Toiles {
         }
     }
 
-    unsafe fn passe(&self, gl: &GlApi, p: &Passe, l: i32, h: i32, dessus: bool) {
+    unsafe fn passe(&self, gl: &GlApi, p: &Passe, l: i32, h: i32, dessus: bool, voie: Voie) {
         (gl.glViewport)(0, 0, l, h);
-        (gl.glEnable)(0x0C11);
-        (gl.glScissor)(0, 0, l, h);
+        // Le tampon peut être plus grand que l'image ; sinon, tout effacer d'un coup coûte moins
+        if voie == Voie::Tampon {
+            (gl.glEnable)(0x0C11);
+            (gl.glScissor)(0, 0, l, h);
+        } else {
+            (gl.glDisable)(0x0C11);
+        }
         (gl.glEnable)(0x0B71);
         (gl.glEnable)(0x0BE2);
         (gl.glBlendFunc)(0x0302, 0x0303);
@@ -353,4 +431,27 @@ unsafe fn maillage(gl: &GlApi, points: &[Point], indices: &[u32]) -> Maillage {
     }
     (gl.glBindVertexArray)(0);
     Maillage { vao, vbo: b[0], ebo: b[1], combien: indices.len() as i32 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graphique::Dessin;
+
+    #[test]
+    fn une_image_qui_se_relit_passe_par_le_tampon() {
+        let passe = |cible, ciel: bool, image| Passe {
+            cible,
+            camera: Default::default(),
+            ciel: ciel.then_some([0.0; 4]),
+            dessins: vec![Dessin { maillage: 1, nuanceur: 1, image, place: Default::default(), couleur: [1.0; 4], nombres: [0.0; 4] }],
+        };
+        // Le jeu : la petite carte, puis la vue, qui la montre par-dessus
+        let jeu = [passe(Some(7), true, 3), passe(None, true, 3), passe(None, false, 7)];
+        assert!(!se_relit(&jeu) && !se_relit(&jeu[1..]));
+        // Relue par la passe elle-même, ou par sa suite ; pas par l'image d'après
+        assert!(se_relit(&[passe(Some(7), true, 7)]));
+        assert!(se_relit(&[passe(Some(7), true, 3), passe(Some(7), false, 7)]));
+        assert!(!se_relit(&[passe(Some(7), true, 3), passe(Some(8), true, 7)]));
+    }
 }
