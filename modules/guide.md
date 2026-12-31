@@ -283,6 +283,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 |---|---|
 | `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
 | `calculatrice` | grand texte, rangées de boutons, deux surfaces découpées, état gardé |
+| `editeur` | texte long, annuler et rétablir, menus, questions, texte gardé dans l'état (Rust) |
 | `explorateur` | fichiers, surfaces qui changent, actions, questions, travail dans un fil (Rust) |
 | `radio` | réseau, décodeur d'Android, son continu, sans fenêtre, liste (Rust) |
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |

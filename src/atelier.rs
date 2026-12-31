@@ -55,7 +55,7 @@ const CONTRATS: [(&str, &str); 3] = [
 ];
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
-const EXEMPLES: [(&str, &[(&str, &str)]); 11] = [
+const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
     ("calculatrice", &[("module.rs", include_str!("../modules/calculatrice/module.rs"))]),
     ("carnet", &[("module.rs", include_str!("../modules/carnet/module.rs"))]),
     ("minuteur", &[("module.c", include_str!("../modules/minuteur/module.c"))]),
@@ -75,6 +75,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 11] = [
             ("pieces/pas.cpp", include_str!("../modules/compteur-c/pieces/pas.cpp")),
         ],
     ),
+    ("editeur", &[("module.rs", include_str!("../modules/editeur/module.rs"))]),
     ("explorateur", &[("module.rs", include_str!("../modules/explorateur/module.rs"))]),
     ("gestes", &[("module.rs", include_str!("../modules/gestes/module.rs"))]),
     ("notes", &[("module.rs", include_str!("../modules/notes/module.rs"))]),
