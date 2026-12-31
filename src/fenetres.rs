@@ -17,7 +17,7 @@
 //! La disposition s'écrit en texte, comme dans Flow : `C0.4000(F1:accueil,F2:jeu.1)`, ou
 //! `libre(F1:accueil 0.05 0.05 0.5 0.6;F2:jeu.1 …)` de l'arrière vers l'avant.
 
-use crate::draw::Rect;
+use crate::draw::{Color, Rect};
 use crate::mesure;
 use crate::noyau::Noyau;
 use crate::ui::{id, sub_id, Id, Sense};
@@ -522,15 +522,49 @@ impl Fenetres {
         self.racine = Some(Noeud::Partage { colonnes: paysage, ratio, a: Box::new(a), b: Box::new(b) });
     }
 
-    /// Montre l'Accueil : celui qui est déjà ouvert passe devant, sinon une fenêtre s'ouvre.
+    /// L'Accueil que la maison de la barre représente en Free flow, le plus ancien : la barre des
+    /// tâches ne le montre pas une seconde fois. Un autre, né d'un partage, y garde son icône.
+    fn maison(&self) -> Option<&Flottante> {
+        self.libres.as_ref()?.iter().filter(|x| x.vue == Vue::Accueil).min_by_key(|x| x.id)
+    }
+
+    /// Le trait sous la maison, comme sous les autres icônes, si sa fenêtre se montre.
+    pub fn trait_accueil(&self, cx: &mut Cx, case: Rect) {
+        let Some(f) = self.maison().filter(|f| !f.reduite) else { return };
+        let col = cx.couleurs();
+        souligner(cx, case, if self.devant() == Some(f.id) { col.accent } else { col.texte });
+    }
+
+    /// La fenêtre de devant, en Free flow.
+    fn devant(&self) -> Option<FenetreId> {
+        self.libres.as_ref()?.iter().rev().find(|x| !x.reduite).map(|x| x.id)
+    }
+
+    /// Montre la fenêtre `f` et la passe devant ; si elle y est déjà, la réduit.
+    fn basculer(&mut self, f: FenetreId) {
+        let reduire = self.devant() == Some(f);
+        if let Some(x) = self.libres.as_mut().and_then(|l| l.iter_mut().find(|x| x.id == f)) {
+            x.reduite = reduire;
+        }
+        if reduire && self.menu == Some(f) {
+            self.menu = None;
+        }
+        if !reduire {
+            self.passer_devant(f);
+        }
+    }
+
+    /// Montre l'Accueil : celui qui est déjà ouvert passe devant, sinon une fenêtre s'ouvre. En
+    /// Free flow, celui qui est déjà devant se réduit.
     pub fn accueil(&mut self) {
         self.menu = None;
-        let ouvert = self.disposer(Rect::default()).iter().rev().find(|x| x.1 == Vue::Accueil).map(|x| x.0);
-        let Some(f) = ouvert else { return self.inserer(Vue::Accueil) };
-        if let Some(x) = self.libres.as_mut().and_then(|l| l.iter_mut().find(|x| x.id == f)) {
-            x.reduite = false;
+        if let Some(f) = self.maison().map(|x| x.id) {
+            return self.basculer(f);
         }
-        self.passer_devant(f);
+        let ouvert = self.disposer(Rect::default()).iter().rev().find(|x| x.1 == Vue::Accueil).map(|x| x.0);
+        if ouvert.is_none() {
+            self.inserer(Vue::Accueil);
+        }
     }
 
     /// Partage la fenêtre `f` en deux moitiés ; la nouvelle, à droite ou dessous, montre
@@ -562,7 +596,7 @@ impl Fenetres {
     }
 
     /// Met les fenêtres en accord avec les exemplaires : ferme celles de ceux qui n'existent
-    /// plus, montre ceux qui en demandent une, d'abord à la place d'un Accueil.
+    /// plus, montre ceux qui en demandent une, d'abord à la place d'un Accueil qui se voit.
     fn suivre(&mut self, noyau: &Noyau) {
         for (f, v, _) in self.disposer(Rect::default()) {
             if matches!(&v, Vue::Module(c) if !noyau.garde(c)) {
@@ -575,7 +609,9 @@ impl Fenetres {
             if la.iter().any(|x| x.1 == v) {
                 continue;
             }
-            match la.iter().find(|x| x.1 == Vue::Accueil).and_then(|x| self.vue(x.0)) {
+            let reduite = |f: FenetreId| self.libres.as_ref().is_some_and(|l| l.iter().any(|x| x.id == f && x.reduite));
+            let accueil = la.iter().find(|x| x.1 == Vue::Accueil && !reduite(x.0)).map(|x| x.0);
+            match accueil.and_then(|f| self.vue(f)) {
                 Some(place) => *place = v,
                 None => self.inserer(v),
             }
@@ -875,12 +911,13 @@ impl Fenetres {
     /// fenêtre et la passe devant, ou réduit celle de devant.
     pub fn taches(&mut self, cx: &mut Cx, r: Rect) {
         let Some(libres) = &self.libres else { return };
-        if libres.is_empty() || r.w < r.h * 0.6 {
+        // La maison de la barre tient déjà lieu d'icône à l'Accueil
+        let maison = self.maison().map(|x| x.id);
+        let mut l: Vec<&Flottante> = libres.iter().filter(|x| Some(x.id) != maison).collect();
+        if l.is_empty() || r.w < r.h * 0.6 {
             return;
         }
-        let (d, col) = (cx.dp, cx.couleurs());
-        let devant = libres.iter().rev().find(|x| !x.reduite).map(|x| x.id);
-        let mut l: Vec<&Flottante> = libres.iter().collect();
+        let (d, col, devant) = (cx.dp, cx.couleurs(), self.devant());
         l.sort_by_key(|f| f.id);
         let w = (r.w / l.len() as f32).clamp(r.h * 0.6, r.h);
         let mut touchee = None;
@@ -900,21 +937,12 @@ impl Fenetres {
             let ic = (r.h * 0.5).min(w * 0.7);
             cx.icon(Rect::new(case.cx() - ic / 2.0, case.cy() - ic / 2.0, ic, ic), f.vue.icone(), teinte);
             if !f.reduite {
-                let tw = (w * 0.4).round();
-                cx.dl.rrect(Rect::new(case.cx() - tw / 2.0, case.bottom() - 6.0 * d, tw, 2.5 * d), 1.25 * d, teinte);
+                souligner(cx, case, teinte);
             }
         }
-        let Some(f) = touchee else { return };
-        crate::android::reveiller();
-        let reduire = devant == Some(f);
-        if let Some(x) = self.libres.as_mut().and_then(|l| l.iter_mut().find(|x| x.id == f)) {
-            x.reduite = reduire;
-        }
-        if reduire && self.menu == Some(f) {
-            self.menu = None;
-        }
-        if !reduire {
-            self.passer_devant(f);
+        if let Some(f) = touchee {
+            crate::android::reveiller();
+            self.basculer(f);
         }
     }
 
@@ -1052,6 +1080,12 @@ pub fn bouton_atelier(cx: &mut Cx, b: &mut crate::widgets::Body, k: Id, etape: O
     cx.button(b, k, &libelle) && etape.is_none()
 }
 
+/// Le trait sous l'icône d'une fenêtre qui se montre.
+fn souligner(cx: &mut Cx, case: Rect, teinte: Color) {
+    let (d, w) = (cx.dp, (case.w * 0.4).round());
+    cx.dl.rrect(Rect::new(case.cx() - w / 2.0, case.bottom() - 6.0 * d, w, 2.5 * d), 1.25 * d, teinte);
+}
+
 /// L'Accueil : les modules chargés, en cartes. Rend celui qu'on ouvre dans cette fenêtre.
 fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], etape: Option<&str>, compiler: &mut bool) -> Option<String> {
     let (d, col) = (cx.dp, cx.couleurs());
@@ -1145,6 +1179,19 @@ mod tests {
         f.accueil();
         f.accueil();
         assert_eq!(f.ecrire(), "F2:accueil");
+    }
+
+    #[test]
+    fn la_maison_montre_puis_reduit_l_accueil() {
+        let mut f = deux();
+        f.mettre_libre(true);
+        f.passer_devant(2);
+        f.accueil();
+        assert_eq!(f.devant(), Some(1));
+        f.accueil();
+        assert!(f.devant() == Some(2) && f.maison().unwrap().reduite);
+        f.accueil();
+        assert_eq!(f.devant(), Some(1));
     }
 
     #[test]

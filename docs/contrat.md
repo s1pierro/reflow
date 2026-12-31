@@ -626,7 +626,7 @@ le module rend la main. Un travail long se fait donc dans un fil du module (poin
 ### La fenêtre d'une panne
 
 Le nom du module ou de la pièce, le message ou l'endroit, puis : **Relancer**, **Relancer sans
-son état** (s'il est la cause), **Revenir à la version précédente** (s'il y en a une),
+son état** (s'il est la cause), **Version précédente** (s'il y en a une),
 **Fermer**. Compiler une version corrigée relance le module.
 
 ### Revenir en arrière
@@ -644,7 +644,7 @@ ne sont pas gardés : un nuanceur faux laisse déjà l'ancien en place.
 - **Après une faute de mémoire, Reflow s'arrête et repart proprement.** Essayer de survivre
   laisserait tourner une mémoire peut-être abîmée, au risque d'écrire des fichiers faux.
 - **La version précédente de chaque module et de chaque pièce est gardée** : une seule, la
-  dernière qui a marché, avec un bouton « Revenir à la version précédente ».
+  dernière qui a marché, avec un bouton « Version précédente ».
 
 ## 8. Le son
 
@@ -704,5 +704,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.2 | suite du 3 | chaque fenêtre ne se redessine que si elle le demande ; durée d'une image et part de chaque fenêtre | un jeu qui tourne sans redessiner ses voisines |
 | 1.3 | 8 | le mixeur et sa table de mixage, les sons préparés, le son continu | un minuteur qui sonne pendant qu'on joue des notes |
 | 1.4 | suite du 3 | grand texte ; clavier flottant à côté du champ, au fond d'accent | la calculatrice, le minuteur et le carnet |
+| 1.5 | hors contrat | panneau Modules en une ligne par module, les problèmes en tête ; une seule maison dans la barre | un module qui ne compile pas |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

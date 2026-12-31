@@ -14,7 +14,8 @@ Pour en écrire un : [modules/guide.md](modules/guide.md), que Reflow pose aussi
 `/sdcard/Reflow/modules/`.
 
 Reflow compile elle-même ses modules, en Rust, en C et en C++, et les remplace à chaud, sans
-Termux : panneau Modules, « Compiler et charger ».
+Termux : panneau Modules, « Compiler et charger ». Le panneau montre une ligne par module ; la
+toucher la déplie. Un module qui ne compile pas ou qui est en panne y passe en tête, déjà déplié.
 
 1. Depuis Debian, `passerelle/reflow-outils` prépare la trousse de compilation
    (rustc, clang, lld ; environ 430 Mo) dans `/sdcard/Reflow/outils.tar`. À la première
@@ -41,7 +42,7 @@ Termux : panneau Modules, « Compiler et charger ».
    flow) ; le mode se choisit dans le panneau Interface. Toucher le titre d'une fenêtre, dans
    sa barre du bas, ouvre son menu : ce qu'elle montre, la partager en deux, lui donner tout
    l'écran, la fermer. Toutes peuvent se fermer : la maison, dans la barre du bas, rouvre
-   l'Accueil et ses modules. Le geste Retour sort du plein écran. Sa
+   l'Accueil et ses modules, et en Free flow le réduit ou le ramène devant. Le geste Retour sort du plein écran. Sa
    poignée, au coin, la redimensionne.
 5. Les états et la disposition des fenêtres sont dans `/sdcard/Reflow/espace.txt`, le compte rendu de la dernière
    compilation dans `/sdcard/Reflow/atelier.txt`. Au lancement, les modules déjà compilés

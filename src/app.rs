@@ -7,7 +7,7 @@
 
 use crate::atelier::{Atelier, Lieux};
 use crate::fenetres::{Cle, Fenetres, Vue};
-use crate::noyau::Noyau;
+use crate::noyau::{Noyau, VueModule, INCHANGE};
 use crate::contrat::APPLET;
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
@@ -19,7 +19,7 @@ use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
 use crate::son;
 use crate::ui::{id, sub_id, Id};
-use crate::widgets::{Cx, Icon, Scrolls, Theme, ACCENTS};
+use crate::widgets::{Body, Cx, Entete, Icon, Scrolls, Theme, ACCENTS};
 use std::path::PathBuf;
 
 /// Les panneaux de l'application.
@@ -89,6 +89,11 @@ pub struct App {
     releve: f32,
     /// Une version précédente attend que l'atelier soit libre pour la livrer.
     a_livrer: bool,
+    /// Dans le panneau Modules : le module déplié, ceux qui ont un problème mais qu'on a repliés,
+    /// et la rubrique Atelier.
+    deplie: Option<String>,
+    replies: Vec<String>,
+    atelier_ouvert: bool,
     /// Le côté du dernier panneau ouvert : Retour le referme en premier.
     dernier: Side,
     /// La table de mixage est ouverte, dans un volet elle aussi ; un seul s'ouvre à la fois.
@@ -144,6 +149,9 @@ impl App {
             fenetres: Fenetres::default(),
             releve: 0.0,
             a_livrer: false,
+            deplie: None,
+            replies: Vec::new(),
+            atelier_ouvert: false,
             dernier: Side::Start,
             mixage: false,
             table: mixage::Table::default(),
@@ -371,9 +379,13 @@ impl App {
                 self.basculer(p);
             }
         }
-        // Puis l'Accueil : le seul chemin vers les modules quand le bureau est vide
+        // Puis l'Accueil : le seul chemin vers les modules quand le bureau est vide. En Free
+        // flow, la maison est aussi l'icône de sa fenêtre
         let n = PANNEAUX.len();
-        if cx.pastille_plate(sub_id(PASTILLES, n), Rect::new(r.x + n as f32 * r.h, r.y, r.h, r.h), Icon::Maison, false) {
+        let case = Rect::new(r.x + n as f32 * r.h, r.y, r.h, r.h);
+        let touchee = cx.pastille_plate(sub_id(PASTILLES, n), case, Icon::Maison, false);
+        self.fenetres.trait_accueil(cx, case);
+        if touchee {
             self.fenetres.accueil();
             (self.volet, self.mixage) = (None, false);
             crate::android::reveiller();
@@ -569,13 +581,14 @@ impl App {
             self.noyau.livrer(x, &l.outils());
         }
         if fini {
+            self.noyau.oublier(|nom| l.sources().join(nom).exists());
             self.noyau.enregistrer();
             let _ = std::fs::write(l.partage.join("atelier.txt"), self.atelier.suivi().texte() + &self.noyau.texte());
         }
     }
 
-    /// Le panneau Modules : l'atelier, puis chaque module et ses exemplaires. Ceux qui ont une
-    /// fenêtre s'y relancent et s'y ferment.
+    /// Le panneau Modules : une ligne par module, qui se déplie sur son détail. Un seul à la
+    /// fois, plus ceux qui ont un problème.
     fn modules(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
         let couleur = cx.couleurs().texte;
         cx.text_at(onglets.x, onglets.cy(), "Modules", 17.0, couleur);
@@ -599,81 +612,99 @@ impl App {
             cx.section(&mut b, "DERNIER ARRÊT");
             a.lines().for_each(|l| cx.paragraph(&mut b, l));
         }
-        let vues = self.noyau.vues();
+        // Ce qui ne va pas d'abord, déjà déplié
+        let mut vues = self.noyau.vues();
+        vues.sort_by_key(|m| (!m.probleme(), m.titre.to_lowercase()));
+        self.replies.retain(|n| vues.iter().any(|m| m.nom == *n && m.probleme()));
         for m in &vues {
             let base = sub_id(id("module"), id(&m.nom) as usize);
-            cx.section(&mut b, &m.titre.to_uppercase());
-            if !m.charge {
-                cx.paragraph(&mut b, "Pas chargé.");
-            } else if !m.pieces.is_empty() {
-                cx.paragraph(&mut b, &format!("Pièces : {}.", m.pieces.join(", ")));
-            }
-            if let Some(e) = &m.erreur {
-                for ligne in e.lines() {
-                    cx.paragraph(&mut b, ligne);
-                }
-            } else if !m.dit.is_empty() {
-                cx.paragraph(&mut b, &m.dit);
-            }
-            for e in &m.exemplaires {
-                let ici = |i| sub_id(sub_id(base, e.numero as usize), i);
-                let fait = if let Some(p) = &e.panne {
-                    let mut l = p.lines();
-                    cx.paragraph(&mut b, &format!("{}. En panne : {}", e.numero, l.next().unwrap_or_default()));
-                    if !e.fenetre {
-                        l.for_each(|l| cx.paragraph(&mut b, l));
-                    }
-                    if e.fenetre {
-                        Ok(())
-                    } else if cx.button(&mut b, ici(1), "Relancer") {
-                        self.noyau.relancer(&m.nom, e.numero, true)
-                    } else if cx.button(&mut b, ici(2), "Relancer sans son état") {
-                        self.noyau.relancer(&m.nom, e.numero, false)
-                    } else {
-                        Ok(())
-                    }
-                } else if e.en_marche {
-                    cx.paragraph(&mut b, &format!("{}. {}", e.numero, e.ligne));
-                    if let Some(x) = &e.refus {
-                        cx.paragraph(&mut b, &format!("Découpage refusé : {x}."));
-                    }
-                    for l in e.refuses.iter().flat_map(|x| x.lines()) {
-                        cx.paragraph(&mut b, l);
-                    }
-                    Ok(())
+            let ouvert = if m.probleme() { !self.replies.contains(&m.nom) } else { self.deplie.as_ref() == Some(&m.nom) };
+            let version = if m.version.is_empty() { String::new() } else { format!("v{}", m.version) };
+            let entete = Entete { icone: Some(Icon::Module(id(&m.nom))), titre: &m.titre, suite: &version, etat: &m.etat(), alerte: m.probleme() };
+            if cx.entete(&mut b, sub_id(base, 0), entete, ouvert) {
+                if !m.probleme() {
+                    self.deplie = (!ouvert).then(|| m.nom.clone());
+                } else if ouvert {
+                    self.replies.push(m.nom.clone());
                 } else {
-                    cx.paragraph(&mut b, &format!("{}. En attente du module, son état est gardé.", e.numero));
-                    Ok(())
-                };
-                let fait = if !e.fenetre && cx.button(&mut b, ici(3), "Fermer") { self.noyau.fermer(&m.nom, e.numero) } else { fait };
-                if let Err(e) = fait {
-                    crate::android::log(&format!("{} : {e}", m.nom));
+                    self.replies.retain(|n| *n != m.nom);
                 }
+                crate::android::reveiller();
             }
-            // La fenêtre d'une panne l'offre déjà
-            let offert = m.exemplaires.iter().any(|e| e.fenetre && e.panne.is_some());
-            if m.precedente && !offert && cx.button(&mut b, sub_id(base, 1 << 20), "Revenir à la version précédente") {
-                match self.noyau.revenir(&m.nom) {
-                    Ok(()) => self.demander(),
-                    Err(e) => crate::android::log(&e),
-                }
-            }
-            if m.charge && cx.button(&mut b, sub_id(base, 0), "Ouvrir une fenêtre de plus") {
-                let _ = self.noyau.ouvrir(&m.nom);
+            if ouvert {
+                self.module(cx, &mut b, m, base);
             }
         }
-        if vues.iter().any(|m| m.charge) {
-            cx.section(&mut b, "TOUS LES MODULES");
-            if cx.button(&mut b, sub_id(scroll, 1), "Décharger") {
+        let k = sub_id(scroll, 1);
+        let etat = if s.outils.is_none() { "outils à installer" } else { "" };
+        if cx.entete(&mut b, k, Entete { titre: "Atelier", etat, ..Entete::default() }, self.atelier_ouvert) {
+            self.atelier_ouvert = !self.atelier_ouvert;
+            crate::android::reveiller();
+        }
+        if self.atelier_ouvert {
+            cx.paragraph(&mut b, s.outils.as_deref().unwrap_or("Les outils s'installent à la première compilation."));
+            if let Some(l) = self.dossier.as_ref() {
+                cx.paragraph(&mut b, &format!("Sources des modules : {}", l.join("modules").display()));
+            }
+            if vues.iter().any(|m| m.charge) && cx.liens(&mut b, sub_id(k, 1), &["Décharger tous les modules"]).is_some() {
                 self.noyau.decharger();
             }
         }
-        cx.section(&mut b, "OUTILS");
-        cx.paragraph(&mut b, s.outils.as_deref().unwrap_or("Pas encore installés : ils le seront à la première compilation."));
-        if let Some(l) = self.dossier.as_ref() {
-            cx.paragraph(&mut b, &format!("Sources des modules : {}", l.join("modules").display()));
-        }
         cx.body_end(b, &mut self.scrolls);
+    }
+
+    /// Le détail d'un module : ce qu'en dit l'atelier, ses exemplaires, sa version précédente. En
+    /// ouvrir une fenêtre se fait depuis l'Accueil.
+    fn module(&mut self, cx: &mut Cx, b: &mut Body, m: &VueModule, base: Id) {
+        if let Some(e) = &m.erreur {
+            e.lines().for_each(|l| cx.paragraph(b, l));
+        }
+        if !m.pieces.is_empty() {
+            cx.paragraph(b, &format!("Pièces : {}.", m.pieces.join(", ")));
+        }
+        if !m.dit.is_empty() && m.dit != INCHANGE {
+            cx.paragraph(b, &m.dit);
+        }
+        for e in &m.exemplaires {
+            let mut liens = Vec::new();
+            if let Some(p) = &e.panne {
+                let mut l = p.lines();
+                cx.paragraph(b, &format!("{}. En panne : {}", e.numero, l.next().unwrap_or_default()));
+                // Sa fenêtre, s'il en a une, dit la suite, le relance et le ferme
+                if !e.fenetre {
+                    l.for_each(|l| cx.paragraph(b, l));
+                    liens.extend(["Relancer", "Relancer sans son état"]);
+                }
+            } else if e.en_marche {
+                let quoi = if e.ligne.is_empty() { "En marche" } else { e.ligne.as_str() };
+                cx.paragraph(b, &format!("{}. {quoi}", e.numero));
+                if let Some(x) = &e.refus {
+                    cx.paragraph(b, &format!("Découpage refusé : {x}."));
+                }
+                e.refuses.iter().flat_map(|x| x.lines()).for_each(|l| cx.paragraph(b, l));
+            } else {
+                cx.paragraph(b, &format!("{}. En attente du module, son état est gardé.", e.numero));
+            }
+            if !e.fenetre {
+                liens.push("Fermer");
+            }
+            let fait = match cx.liens(b, sub_id(base, 10 + e.numero as usize), &liens).map(|i| liens[i]) {
+                Some("Fermer") => self.noyau.fermer(&m.nom, e.numero),
+                Some(l) => self.noyau.relancer(&m.nom, e.numero, l == "Relancer"),
+                None => Ok(()),
+            };
+            if let Err(e) = fait {
+                crate::android::log(&format!("{} : {e}", m.nom));
+            }
+        }
+        // La fenêtre d'une panne l'offre déjà
+        let offert = m.exemplaires.iter().any(|e| e.fenetre && e.panne.is_some());
+        if m.precedente && !offert && cx.liens(b, sub_id(base, 1), &["Version précédente"]).is_some() {
+            match self.noyau.revenir(&m.nom) {
+                Ok(()) => self.demander(),
+                Err(e) => crate::android::log(&e),
+            }
+        }
     }
 
     /// Le panneau Interface : l'apparence et le clavier, appliqués dès l'image suivante

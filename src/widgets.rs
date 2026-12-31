@@ -131,6 +131,17 @@ pub enum Icon {
     Muet,
 }
 
+/// Ce que montre la ligne d'une rubrique, en plus du chevron.
+#[derive(Default)]
+pub struct Entete<'a> {
+    pub icone: Option<Icon>,
+    pub titre: &'a str,
+    pub suite: &'a str,
+    pub etat: &'a str,
+    /// L'état demande qu'on s'en occupe : il prend la couleur d'accent.
+    pub alerte: bool,
+}
+
 /// Les tailles d'un grand texte, de la préférée à la plus petite, en dp : la première fait deux
 /// fois et demie le texte courant.
 const GRANDS: [f32; 4] = [40.0, 32.0, 25.0, 20.0];
@@ -601,19 +612,80 @@ impl Cx<'_> {
     /// Une rubrique : son titre bord à bord, un chevron à droite, vers le bas quand elle est
     /// dépliée. Vrai à l'appui.
     pub fn rubrique(&mut self, b: &mut Body, id: Id, titre: &str, ouverte: bool) -> bool {
+        self.entete(b, id, Entete { titre, ..Entete::default() }, ouverte)
+    }
+
+    /// Le titre d'une rubrique, avec une icône, une suite en pâle et un état à droite. Si la place
+    /// manque, le titre passe avant la suite et l'état, sauf si celui-ci alerte.
+    pub fn entete(&mut self, b: &mut Body, id: Id, e: Entete, ouverte: bool) -> bool {
         let r = b.bande((self.theme.ligne * self.dp).round());
         let (c, u) = (self.couleurs(), self.dp);
         let touche = self.ui.click(id, r, Some(b.id));
         if self.ui.pressed(id) {
             self.dl.rrect(r.inset(2.0 * u), self.theme.rayon(r.h) * 0.45, c.puce);
         }
-        self.label(b.x, r.cy(), titre, 16.0, if ouverte { c.accent } else { c.texte });
+        let mut x = b.x;
+        if let Some(i) = e.icone {
+            let cote = (r.h * 0.5).round();
+            self.icon(Rect::new(x, r.cy() - cote / 2.0, cote, cote), i, c.accent);
+            x += cote + 10.0 * u;
+        }
+        let mut fin = b.x + b.w - 26.0 * u;
+        let titre = self.measure(e.titre, 16.0);
+        let w = self.measure(e.etat, 13.0);
+        if !e.etat.is_empty() && (e.alerte || x + titre + 10.0 * u + w <= fin) {
+            self.label(fin - w, r.cy(), e.etat, 13.0, if e.alerte { c.accent } else { c.pale });
+            fin -= w + 10.0 * u;
+        }
+        let coupe = x + titre > fin;
+        if coupe {
+            self.clip(Some(Rect::new(x, r.y, (fin - x).max(0.0), r.h).intersect(&b.rect())));
+        }
+        self.label(x, r.cy(), e.titre, 16.0, if ouverte { c.accent } else { c.texte });
+        if coupe {
+            self.clip(Some(b.rect()));
+        }
+        x += titre + 8.0 * u;
+        if !e.suite.is_empty() && x + self.measure(e.suite, 13.0) <= fin {
+            self.label(x, r.cy(), e.suite, 13.0, c.pale);
+        }
         let (x, y, col) = (b.x + b.w - 10.0 * u, r.cy(), if ouverte { c.accent } else { c.pale });
         let v = if ouverte { [[-6.0, -3.0], [0.0, 3.0], [6.0, -3.0]] } else { [[-3.0, -6.0], [3.0, 0.0], [-3.0, 6.0]] }.map(|p| [x + p[0] * u, y + p[1] * u]);
         self.dl.line(v[0], v[1], 2.0 * u, col);
         self.dl.line(v[1], v[2], 2.0 * u, col);
         self.dl.rrect(Rect::new(b.x, r.bottom() - 1.0, b.w, 1.0), 0.0, c.ligne);
         b.y += r.h + if ouverte { 6.0 * u } else { 0.0 };
+        touche
+    }
+
+    /// Des actions en texte, rangées à droite ; elles vont à la ligne quand la largeur manque.
+    /// Rend celle qu'on vient de toucher.
+    pub fn liens(&mut self, b: &mut Body, id: Id, noms: &[&str]) -> Option<usize> {
+        let (h, c, pad) = (self.commande(), self.couleurs(), 8.0 * self.dp);
+        let larges: Vec<f32> = noms.iter().map(|n| self.measure(n, 15.0) + 2.0 * pad).collect();
+        let (mut i, mut touche) = (0, None);
+        while i < noms.len() {
+            let (mut fin, mut w) = (i + 1, larges[i]);
+            while fin < noms.len() && w + larges[fin] <= b.w + pad {
+                w += larges[fin];
+                fin += 1;
+            }
+            // Le texte, et non sa marge, s'aligne sur le bord de la colonne
+            let mut x = b.x + b.w + pad - w;
+            for j in i..fin {
+                let (r, k) = (Rect::new(x, b.y, larges[j], h), sub_id(id, j));
+                if self.ui.click(k, r, Some(b.id)) {
+                    touche = Some(j);
+                }
+                if self.ui.pressed(k) {
+                    self.dl.rrect(r, self.theme.rayon(h) * 0.45, c.puce);
+                }
+                self.centered(r, noms[j], 15.0, c.accent);
+                x += larges[j];
+            }
+            b.y += h;
+            i = fin;
+        }
         touche
     }
 

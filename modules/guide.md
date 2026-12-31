@@ -216,7 +216,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 
 ## En cas d'erreur
 
-- **Ne compile pas** : le message est dans le panneau Modules, et dans `atelier.txt` ; l'ancienne
+- **Ne compile pas** : le message est en tête du panneau Modules, et dans `atelier.txt` ; l'ancienne
   version continue.
 - **En panne** : la fenêtre dit où. On peut relancer, repartir sans l'état, ou revenir à la
   version précédente. Les autres modules continuent.

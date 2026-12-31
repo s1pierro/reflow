@@ -342,7 +342,7 @@ struct Exemplaire {
     montre: bool,
 }
 
-const INCHANGE: &str = "Rien n'a changé.";
+pub const INCHANGE: &str = "Rien n'a changé.";
 
 /// L'épaisseur touchable d'une limite, et ce que garde chaque voisine, en dp.
 const LIMITE: f32 = 20.0;
@@ -442,6 +442,8 @@ pub struct VueExemplaire {
 pub struct VueModule {
     pub nom: String,
     pub titre: String,
+    /// Vide si le module n'est pas chargé.
+    pub version: String,
     pub charge: bool,
     pub pieces: Vec<String>,
     pub dit: String,
@@ -449,6 +451,33 @@ pub struct VueModule {
     /// Une version précédente est gardée.
     pub precedente: bool,
     pub exemplaires: Vec<VueExemplaire>,
+}
+
+impl VueModule {
+    /// Il y a quelque chose à corriger ou à relancer.
+    pub fn probleme(&self) -> bool {
+        self.erreur.is_some() || self.exemplaires.iter().any(|e| e.panne.is_some() || e.refus.is_some() || !e.refuses.is_empty())
+    }
+
+    /// En deux mots, le plus grave d'abord ; vide s'il n'y a rien à dire.
+    pub fn etat(&self) -> String {
+        let fenetres = self.exemplaires.iter().filter(|e| e.fenetre).count();
+        if self.exemplaires.iter().any(|e| e.panne.is_some()) {
+            "en panne".into()
+        } else if self.probleme() {
+            "erreur".into()
+        } else if !self.charge {
+            "pas chargé".into()
+        } else if self.exemplaires.len() > fenetres {
+            "sans fenêtre".into()
+        } else {
+            match fenetres {
+                0 => String::new(),
+                1 => "1 fenêtre".into(),
+                n => format!("{n} fenêtres"),
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -624,6 +653,11 @@ impl Noyau {
             }
         }
         r
+    }
+
+    /// Oublie les modules dont le dossier a disparu, sauf ceux qui tournent encore.
+    pub fn oublier(&mut self, existe: impl Fn(&str) -> bool) {
+        self.modules.retain(|m| m.charge.is_some() || !m.exemplaires.is_empty() || existe(&m.nom));
     }
 
     fn module(&mut self, nom: &str) -> &mut Module {
@@ -892,7 +926,7 @@ impl Noyau {
     /// Les modules chargés, à ouvrir depuis l'Accueil ou le menu d'une fenêtre.
     pub fn modeles(&self) -> Vec<Modele> {
         let charges = self.modules.iter().filter_map(|m| Some((m, m.charge.as_ref()?)));
-        charges
+        let mut l: Vec<Modele> = charges
             .map(|(m, c)| {
                 let (titre, version) = unsafe { (c.table.titre.lire(), c.table.version.lire()) };
                 let n = m.exemplaires.iter().filter(|e| e.a_fenetre()).count();
@@ -903,7 +937,9 @@ impl Noyau {
                 };
                 Modele { nom: m.nom.clone(), titre, legende: format!("Version {version}{ouvert}") }
             })
-            .collect()
+            .collect();
+        l.sort_by_key(|m| m.titre.to_lowercase());
+        l
     }
 
     /// Les exemplaires qui demandent une fenêtre, par module.
@@ -1150,7 +1186,8 @@ impl Noyau {
             .iter()
             .map(|m| VueModule {
                 nom: m.nom.clone(),
-                titre: m.charge.as_ref().map_or(m.nom.clone(), |c| unsafe { format!("{}, version {}", c.table.titre.lire(), c.table.version.lire()) }),
+                titre: m.charge.as_ref().map_or(m.nom.clone(), |c| unsafe { c.table.titre.lire() }),
+                version: m.charge.as_ref().map_or(String::new(), |c| unsafe { c.table.version.lire() }),
                 charge: m.charge.is_some(),
                 pieces: m.charge.as_ref().map_or(Vec::new(), |c| c.pieces.read().unwrap_or_else(|p| p.into_inner()).iter().map(|p| p.nom.clone()).collect()),
                 dit: m.dit.clone(),
@@ -1165,7 +1202,8 @@ impl Noyau {
     pub fn texte(&self) -> String {
         let mut r = self.arret.as_ref().map_or(String::new(), |a| format!("dernier arrêt : {}\n", a.replace('\n', "\n  ")));
         for m in self.vues() {
-            r += &format!("module {} {} ({})", m.nom, if m.charge { "chargé" } else { "déchargé" }, m.titre);
+            r += &format!("module {} ", m.nom);
+            r += &if m.charge { format!("chargé ({}, version {})", m.titre, m.version) } else { format!("déchargé ({})", m.titre) };
             if !m.pieces.is_empty() {
                 r += &format!(", pièces : {}", m.pieces.join(", "));
             }
@@ -1210,7 +1248,7 @@ fn montrer_panne(cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, panne: &s
     if cx.button(&mut b, sub_id(base, 1), "Relancer sans son état") {
         choix = Some(Remede::Relancer { avec_etat: false });
     }
-    if precedente && cx.button(&mut b, sub_id(base, 3), "Revenir à la version précédente") {
+    if precedente && cx.button(&mut b, sub_id(base, 3), "Version précédente") {
         choix = Some(Remede::Revenir);
     }
     if cx.button(&mut b, sub_id(base, 2), "Fermer") {
