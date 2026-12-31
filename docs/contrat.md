@@ -80,6 +80,11 @@ struct ReflowNoyau {
     uint32_t contrat, taille;
     /* Demande une nouvelle image ; permise depuis n'importe quel fil */
     void (*reveiller)(void);
+    /* La ligne d'état de l'exemplaire (point 6) */
+    void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
+    /* Déclare l'exemplaire en panne (point 7) : le noyau l'abandonne dès que l'appel en
+     * cours finit */
+    void (*panne)(const ReflowNoyau *noyau, ReflowTexte raison);
 };
 
 typedef struct {
@@ -133,6 +138,9 @@ En Rust, les fichiers finissent en `.rs`.
 - **Une pièce se demande au noyau, par son nom, à chaque image** (ou au début de chaque
   travail, dans un fil). Garder la réponse, ou une adresse de fonction dans les données,
   ferait continuer l'ancienne version.
+- **Chaque fonction d'une pièce reçoit d'abord le noyau.** Elle peut ainsi demander une autre
+  pièce, et déclarer une panne : une erreur ne peut pas passer d'un morceau à l'autre, chacun
+  rattrape les siennes et rend une valeur vide.
 - **Tout ce qui est partagé est décrit dans `commun`** : les données et les fonctions de
   chaque pièce. Un module et ses pièces écrits dans des langages différents tiennent un
   `commun` par langage, à garder identiques.

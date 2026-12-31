@@ -40,14 +40,14 @@ done
 # Ce qui sert à lier les modules
 lien $P/lib/libunwind.a "$D/lier/libunwind.a"
 lien "$(ls $P/lib/clang/*/lib/linux/libclang_rt.builtins-aarch64-android.a | tail -1)" "$D/lier/libbuiltins.a"
-# Les en-têtes : ceux de clang, et ceux d'Android en C (le C++ viendra plus tard)
+# Les en-têtes : ceux de clang, et ceux d'Android, en C et en C++
 mkdir "$D/lib/clang"
 lien "$(ls -d $P/lib/clang/*/include | tail -1)" "$D/lib/clang/include"
 while read -r f; do
   r=${f#$P/include/}
   mkdir -p "$D/include/$(dirname "$r")"
   ln -s "$f" "$D/include/$r"
-done < <(grep "^$P/include/" $P/var/lib/dpkg/info/ndk-sysroot.list | grep -vE "^$P/include/(c\+\+|x86_64-|i686-|riscv64-|arm-)" | while read -r f; do test -f "$f" && echo "$f"; done)
+done < <(grep "^$P/include/" $P/var/lib/dpkg/info/ndk-sysroot.list | grep -vE "^$P/include/(x86_64-|i686-|riscv64-|arm-)" | while read -r f; do test -f "$f" && echo "$f"; done)
 
 echo "$($P/bin/rustc --version | cut -d' ' -f1,2), clang ${CLANG##*-}, préparés le $(date '+%Y-%m-%d à %H:%M:%S')" > "$D/version.txt"
 # version.txt en premier : Reflow la lit sans parcourir l'archive

@@ -8,7 +8,8 @@
 //! - `math` : matrices de la 3D ;
 //! - `reglages` : les réglages de l'interface dans un fichier texte ;
 //! - `pilote` : le pilotage depuis Debian (Termux), par le bus d'Android ;
-//! - `atelier`, `archive` : compiler des modules sur l'appareil et les charger à chaud ;
+//! - `atelier`, `archive` : compiler des modules sur l'appareil ;
+//! - `noyau`, `contrat` : les charger à chaud, les faire vivre et les remplacer ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
@@ -17,9 +18,12 @@ pub mod app;
 pub mod archive;
 pub mod atelier;
 pub mod clavier;
+#[path = "../modules/contrat.rs"]
+pub mod contrat;
 pub mod draw;
 pub mod gles;
 pub mod math;
+pub mod noyau;
 pub mod pilote;
 pub mod reglages;
 pub mod renderer;

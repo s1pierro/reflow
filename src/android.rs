@@ -221,6 +221,10 @@ fn render_loop() -> Result<(), String> {
                 egl.detach();
             }
             if window.is_null() {
+                // En arrière-plan, Android peut arrêter l'application sans prévenir
+                if let Some((app, _)) = app.as_mut() {
+                    app.noyau.enregistrer();
+                }
                 SHARED.lock().unwrap().released = true;
                 WAKE.notify_all();
                 continue;

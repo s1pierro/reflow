@@ -6,6 +6,7 @@
 //! pastille, la coque (`shell`) l'ouvre, le referme et partage l'écran.
 
 use crate::atelier::{Atelier, Lieux};
+use crate::noyau::Noyau;
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
@@ -25,7 +26,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, compiler, modules, decharger";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, compiler, modules, ouvrir <module>, essai <module> [numéro] [fois], relancer <module> [numéro], fermer <module> [numéro], decharger";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -87,6 +88,8 @@ pub struct App {
     /// Le dossier privé de l'application, et l'atelier qui y compile les modules.
     pub interne: Option<PathBuf>,
     pub atelier: Atelier,
+    /// Les modules chargés et leurs exemplaires.
+    pub noyau: Noyau,
     /// Le pilotage garde son armement d'un lancement à l'autre ; il était armé.
     pub pilote_memorise: bool,
     pub pilote_arme: bool,
@@ -121,6 +124,7 @@ impl App {
             dossier: None,
             interne: None,
             atelier: Atelier::default(),
+            noyau: Noyau::default(),
             pilote_memorise: false,
             pilote_arme: false,
             heure: None,
@@ -186,6 +190,7 @@ impl App {
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
         cx.theme = self.theme;
+        self.mettre_en_place();
         // La barre de l'application, tout en bas
         let hb = cx.commande().min(screen.h / 4.0);
         let barre = Rect::new(screen.x, screen.bottom() - hb, screen.w, hb);
@@ -324,8 +329,22 @@ impl App {
         self.atelier.lancer(l, crate::android::reveiller)
     }
 
-    /// Le panneau Modules : l'état des outils et de chaque module, le bouton qui
-    /// compile et charge, celui qui décharge.
+    /// Donne au noyau ce que l'atelier vient de compiler. Entre deux images : aucun module
+    /// n'est alors en train de travailler dans ce fil.
+    fn mettre_en_place(&mut self) {
+        let Some(l) = self.lieux() else { return };
+        self.noyau.retrouver(&l.espace());
+        let (livraisons, fini) = self.atelier.prendre();
+        for x in livraisons {
+            self.noyau.livrer(x, &l.outils());
+        }
+        if fini {
+            self.noyau.enregistrer();
+            let _ = std::fs::write(l.partage.join("atelier.txt"), self.atelier.suivi().texte() + &self.noyau.texte());
+        }
+    }
+
+    /// Le panneau Modules : l'atelier, puis chaque module et ses exemplaires.
     fn modules(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
         let couleur = cx.couleurs().texte;
         cx.text_at(onglets.x, onglets.cy(), "Modules", 17.0, couleur);
@@ -345,27 +364,61 @@ impl App {
             cx.section(&mut b, "ERREUR");
             cx.paragraph(&mut b, e);
         }
-        for m in &s.modules {
-            cx.section(&mut b, &m.nom.to_uppercase());
-            if !m.reponse.is_empty() {
-                cx.paragraph(&mut b, &format!("« {} »", m.reponse));
+        let vues = self.noyau.vues();
+        for m in &vues {
+            let base = sub_id(id("module"), id(&m.nom) as usize);
+            cx.section(&mut b, &m.titre.to_uppercase());
+            if !m.charge {
+                cx.paragraph(&mut b, "Pas chargé.");
+            } else if !m.pieces.is_empty() {
+                cx.paragraph(&mut b, &format!("Pièces : {}.", m.pieces.join(", ")));
             }
-            let etat = match (m.charge, m.compile) {
-                (true, Some((ms, o))) => format!("Chargé ; compilé en {:.1} s, {} Ko.", ms as f32 / 1000.0, o.div_ceil(1024)),
-                _ => "Pas chargé.".to_string(),
-            };
-            cx.paragraph(&mut b, &etat);
             if let Some(e) = &m.erreur {
                 for ligne in e.lines() {
                     cx.paragraph(&mut b, ligne);
                 }
+            } else if !m.dit.is_empty() {
+                cx.paragraph(&mut b, &m.dit);
+            }
+            for e in &m.exemplaires {
+                let ici = |i| sub_id(sub_id(base, e.numero as usize), i);
+                let fait = if let Some(p) = &e.panne {
+                    cx.paragraph(&mut b, &format!("{}. En panne : {p}", e.numero));
+                    if cx.button(&mut b, ici(1), "Relancer") {
+                        self.noyau.relancer(&m.nom, e.numero, true)
+                    } else if cx.button(&mut b, ici(2), "Relancer sans son état") {
+                        self.noyau.relancer(&m.nom, e.numero, false)
+                    } else {
+                        Ok(())
+                    }
+                } else if e.en_marche {
+                    cx.paragraph(&mut b, &format!("{}. {}", e.numero, e.ligne));
+                    if cx.button(&mut b, ici(0), "Essai") {
+                        self.noyau.essai(&m.nom, e.numero)
+                    } else {
+                        Ok(())
+                    }
+                } else {
+                    cx.paragraph(&mut b, &format!("{}. En attente du module, son état est gardé.", e.numero));
+                    Ok(())
+                };
+                let fait = if cx.button(&mut b, ici(3), "Fermer") { self.noyau.fermer(&m.nom, e.numero) } else { fait };
+                if let Err(e) = fait {
+                    crate::android::log(&format!("{} : {e}", m.nom));
+                }
+            }
+            if m.charge && cx.button(&mut b, sub_id(base, 0), "Ouvrir un exemplaire de plus") {
+                let _ = self.noyau.ouvrir(&m.nom);
             }
         }
-        if s.etape.is_none() && s.modules.iter().any(|m| m.charge) && cx.button(&mut b, sub_id(scroll, 1), "Décharger") {
-            if let Err(e) = self.atelier.decharger() {
-                crate::android::log(&format!("atelier : {e}"));
+        if vues.iter().any(|m| m.charge) {
+            cx.section(&mut b, "TOUS LES MODULES");
+            if cx.button(&mut b, sub_id(scroll, 1), "Décharger") {
+                self.noyau.decharger();
             }
         }
+        // Les états changés par un appui
+        self.noyau.enregistrer();
         cx.section(&mut b, "OUTILS");
         cx.paragraph(&mut b, s.outils.as_deref().unwrap_or("Pas encore installés : ils le seront à la première compilation."));
         if let Some(l) = self.dossier.as_ref() {
@@ -503,6 +556,7 @@ impl App {
         let c = self.cam;
         r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
         r += &self.atelier.suivi().texte();
+        r += &self.noyau.texte();
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
         r
     }
@@ -536,8 +590,21 @@ impl App {
                 Ok(format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]))
             })(),
             "compiler" => self.compiler().map(|_| "compilation lancée ; suivre avec « modules »".to_string()),
-            "modules" => Ok(self.atelier.suivi().texte()),
-            "decharger" => self.atelier.decharger().map(|n| format!("modules déchargés : {n}")),
+            "modules" => Ok(self.atelier.suivi().texte() + &self.noyau.texte()),
+            "ouvrir" | "essai" | "relancer" | "fermer" => (|| {
+                let nom = m.get(1).ok_or(format!("{} <module>", m[0]))?;
+                let entier = |i: usize| m.get(i).map_or(Ok(1), |v| v.parse::<u32>().map_err(|_| format!("« {v} » : un nombre entier")));
+                let n = entier(2)?;
+                match m[0].as_str() {
+                    "ouvrir" => drop(self.noyau.ouvrir(nom)?),
+                    "relancer" => self.noyau.relancer(nom, n, true)?,
+                    "fermer" => self.noyau.fermer(nom, n)?,
+                    _ => (0..entier(3)?.min(1000)).try_for_each(|_| self.noyau.essai(nom, n))?,
+                }
+                self.noyau.enregistrer();
+                Ok(self.noyau.texte())
+            })(),
+            "decharger" => Ok(format!("modules déchargés : {}", self.noyau.decharger())),
             "recadrer" => {
                 self.cam = HOME;
                 Ok("vue recadrée".into())

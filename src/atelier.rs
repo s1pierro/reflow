@@ -1,20 +1,22 @@
-//! L'atelier : Reflow compile elle-même ses modules et les charge à chaud, sans Termux.
+//! L'atelier : Reflow compile elle-même ses modules, sans Termux.
 //!
 //! - **Les outils** (rustc, clang, lld, bibliothèque standard, en-têtes) arrivent dans
 //!   une archive, `Reflow/outils.tar`, dépliée une fois dans le dossier privé.
 //! - **Android interdit d'exécuter un fichier du dossier privé** : les programmes sont
 //!   ouverts par le chargeur du système, `/system/bin/linker64`. `rustc` lance lui-même
 //!   l'éditeur de liens : il passe par le relais livré dans l'APK (`src/bin/relais.rs`).
-//! - **Les sources** des modules sont dans `Reflow/modules/<nom>/`, modifiables ; le
-//!   résultat est écrit directement dans le dossier privé, d'où il peut être ouvert.
-//! - Chaque compilation porte un nom neuf : le système garde en mémoire une bibliothèque
-//!   déjà ouverte sous le même nom. **Décharger** un module, c'est l'arrêter et
-//!   l'oublier ; son code reste en mémoire jusqu'à la fin de l'application.
+//! - **Les sources** sont dans `Reflow/modules/<module>/` : `module.rs`, `.c` ou `.cpp`, les
+//!   pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Le résultat est écrit
+//!   directement dans le dossier privé, d'où il peut être ouvert.
+//! - **Rien n'est compilé deux fois** : le nom d'une bibliothèque porte l'empreinte de tout
+//!   ce dont elle dépend. Il porte aussi l'heure : le système garde en mémoire une
+//!   bibliothèque déjà ouverte sous le même nom.
+//! - Un module est livré au noyau entier, ou pas du tout (`Livraison`).
 //!
 //! Tout se fait dans un fil à part ; l'interface lit l'avancement (`Atelier::suivi`).
 
 use crate::archive;
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString, OsStr};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -22,13 +24,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 extern "C" {
-    fn dlopen(nom: *const c_char, drapeaux: c_int) -> *mut c_void;
-    fn dlsym(h: *mut c_void, nom: *const c_char) -> *mut c_void;
-    fn dlerror() -> *const c_char;
     fn dladdr(adresse: *const c_void, info: *mut DlInfo) -> c_int;
     fn statvfs(chemin: *const c_char, v: *mut u64) -> c_int;
 }
-const RTLD_NOW: c_int = 2;
 
 #[repr(C)]
 struct DlInfo {
@@ -45,34 +43,83 @@ const LIMITE: Duration = Duration::from_secs(180);
 /// La place à garder libre en plus des outils dépliés.
 const RESERVE: u64 = 200 << 20;
 
-/// Le contrat d'essai, tel que l'écrit `modules/contrat.h`.
-#[repr(C)]
-struct Contrat {
-    contrat: u32,
-    repondre: extern "C" fn(i32, *mut u8, usize) -> usize,
-    arreter: extern "C" fn(),
-}
-const CONTRAT: u32 = 1;
-const CONTRAT_H: &str = include_str!("../modules/contrat.h");
+/// Le contrat, dans chaque langage : ces fichiers suivent la version de Reflow.
+const CONTRATS: [(&str, &str); 3] = [
+    ("contrat.h", include_str!("../modules/contrat.h")),
+    ("contrat.hpp", include_str!("../modules/contrat.hpp")),
+    ("contrat.rs", include_str!("../modules/contrat.rs")),
+];
+
+/// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
+const EXEMPLES: [(&str, &[(&str, &str)]); 2] = [
+    (
+        "compteur-rust",
+        &[
+            ("module.rs", include_str!("../modules/compteur-rust/module.rs")),
+            ("commun.rs", include_str!("../modules/compteur-rust/commun.rs")),
+            ("pieces/pas.rs", include_str!("../modules/compteur-rust/pieces/pas.rs")),
+        ],
+    ),
+    (
+        "compteur-c",
+        &[
+            ("module.c", include_str!("../modules/compteur-c/module.c")),
+            ("commun.h", include_str!("../modules/compteur-c/commun.h")),
+            ("pieces/pas.cpp", include_str!("../modules/compteur-c/pieces/pas.cpp")),
+        ],
+    ),
+];
+
+/// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
+const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Langage {
     Rust,
     C,
+    Cpp,
 }
 
-/// Un module d'essai : son dossier, son langage, son fichier et la source de départ.
+impl Langage {
+    fn de(p: &Path) -> Option<Langage> {
+        match p.extension()?.to_str()? {
+            "rs" => Some(Langage::Rust),
+            "c" => Some(Langage::C),
+            "cpp" => Some(Langage::Cpp),
+            _ => None,
+        }
+    }
+}
+
+/// Un morceau à compiler : le module lui-même, ou une de ses pièces.
+#[derive(Debug)]
 struct Source {
-    nom: &'static str,
+    /// `module` ou `module.piece`, sans l'empreinte ni l'heure.
+    fichier: String,
+    /// Le nom de la pièce ; vide pour le module lui-même.
+    piece: String,
     langage: Langage,
-    fichier: &'static str,
-    depart: &'static str,
+    chemin: PathBuf,
+    empreinte: u64,
 }
 
-const SOURCES: [Source; 2] = [
-    Source { nom: "essai-rust", langage: Langage::Rust, fichier: "module.rs", depart: include_str!("../modules/essai-rust/module.rs") },
-    Source { nom: "essai-c", langage: Langage::C, fichier: "module.c", depart: include_str!("../modules/essai-c/module.c") },
-];
+/// Un morceau compilé.
+#[derive(Clone, Debug)]
+pub struct Unite {
+    pub nom: String,
+    pub empreinte: u64,
+    pub so: PathBuf,
+    pub cpp: bool,
+}
+
+/// Un module compilé : lui-même et ses pièces, ou l'erreur qui l'en a empêché.
+#[derive(Debug)]
+pub struct Livraison {
+    pub module: String,
+    pub unites: Result<(Unite, Vec<Unite>), String>,
+    /// Ce qui a été compilé, et en combien de temps ; vide si tout l'était déjà.
+    pub dit: String,
+}
 
 /// Où l'atelier travaille.
 #[derive(Clone, Debug)]
@@ -86,7 +133,7 @@ pub struct Lieux {
 }
 
 impl Lieux {
-    fn outils(&self) -> PathBuf {
+    pub fn outils(&self) -> PathBuf {
         self.interne.join("outils")
     }
     fn travail(&self) -> PathBuf {
@@ -101,8 +148,9 @@ impl Lieux {
     pub fn sources(&self) -> PathBuf {
         self.partage.join("modules")
     }
-    fn source(&self, s: &Source) -> PathBuf {
-        self.sources().join(s.nom).join(s.fichier)
+    /// Les exemplaires ouverts et leur état.
+    pub fn espace(&self) -> PathBuf {
+        self.partage.join("espace.txt")
     }
 }
 
@@ -117,74 +165,37 @@ pub fn dossier_programmes() -> Option<PathBuf> {
     }
 }
 
-/// L'état d'un module, à montrer.
-#[derive(Clone, Debug, Default)]
-pub struct EtatModule {
-    pub nom: String,
-    pub charge: bool,
-    pub tours: i32,
-    /// La dernière compilation : sa durée en ms, la taille du module en octets.
-    pub compile: Option<(u128, u64)>,
-    pub reponse: String,
-    pub erreur: Option<String>,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Suivi {
     /// L'étape en cours ; rien si l'atelier est libre.
     pub etape: Option<String>,
     /// La version des outils installés.
     pub outils: Option<String>,
-    pub modules: Vec<EtatModule>,
     pub erreur: Option<String>,
 }
 
 impl Suivi {
-    /// En texte : pour le pilote, et pour le fichier `atelier.txt`.
+    /// En texte ; le noyau dit la suite.
     pub fn texte(&self) -> String {
         let mut r = format!("atelier {}\noutils {}\n", self.etape.as_deref().unwrap_or("libre"), self.outils.as_deref().unwrap_or("non installés"));
         if let Some(e) = &self.erreur {
             r += &format!("erreur {e}\n");
         }
-        for m in &self.modules {
-            r += &format!("module {} {}, tour {}", m.nom, if m.charge { "chargé" } else { "déchargé" }, m.tours);
-            if let Some((ms, o)) = m.compile {
-                r += &format!(", compilé en {ms} ms, {o} octets");
-            }
-            r.push('\n');
-            if !m.reponse.is_empty() {
-                r += &format!("  réponse : {}\n", m.reponse);
-            }
-            if let Some(e) = &m.erreur {
-                r += &format!("  erreur : {}\n", e.replace('\n', "\n    "));
-            }
-        }
         r
     }
 }
 
-/// Une table de module ouverte. Elle vit dans une bibliothèque jamais refermée.
-struct Charge(&'static Contrat);
-
 #[derive(Default)]
 struct Etat {
     suivi: Suivi,
-    charges: Vec<Option<Charge>>,
+    livraisons: Vec<Livraison>,
+    /// L'atelier vient de finir : le noyau peut écrire `atelier.txt`.
+    fini: bool,
 }
 
+#[derive(Default)]
 pub struct Atelier {
     etat: Arc<Mutex<Etat>>,
-}
-
-impl Default for Atelier {
-    fn default() -> Atelier {
-        let mut e = Etat::default();
-        for s in &SOURCES {
-            e.suivi.modules.push(EtatModule { nom: s.nom.into(), ..Default::default() });
-            e.charges.push(None);
-        }
-        Atelier { etat: Arc::new(Mutex::new(e)) }
-    }
 }
 
 fn verrou(e: &Mutex<Etat>) -> MutexGuard<'_, Etat> {
@@ -202,8 +213,8 @@ impl Atelier {
         verrou(&self.etat).suivi.outils = v;
     }
 
-    /// Installe les outils s'il le faut, compile les modules et les charge, dans un fil
-    /// à part. `montrer` est appelé quand il y a du nouveau à dessiner.
+    /// Installe les outils s'il le faut, compile les modules, dans un fil à part.
+    /// Ils se prennent avec `prendre`. `montrer` est appelé quand il y a du nouveau à dessiner.
     pub fn lancer(&self, l: Lieux, montrer: fn()) -> Result<(), String> {
         {
             let mut e = verrou(&self.etat);
@@ -216,13 +227,12 @@ impl Atelier {
         let etat = self.etat.clone();
         let fil = std::thread::Builder::new().name("atelier".into()).spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tout_faire(&etat, &l, montrer))).unwrap_or_else(|_| Err("l'atelier s'est arrêté sur une erreur interne".into()));
-            let texte = {
+            {
                 let mut e = verrou(&etat);
                 e.suivi.erreur = r.err();
                 e.suivi.etape = None;
-                e.suivi.texte()
-            };
-            let _ = std::fs::write(l.partage.join("atelier.txt"), texte);
+                e.fini = true;
+            }
             montrer();
         });
         fil.map(|_| ()).map_err(|e| {
@@ -231,23 +241,10 @@ impl Atelier {
         })
     }
 
-    /// Arrête et oublie tous les modules chargés ; rend leur nombre.
-    pub fn decharger(&self) -> Result<usize, String> {
+    /// Les modules compilés depuis la dernière fois ; et vrai, une fois, quand l'atelier a fini.
+    pub fn prendre(&self) -> (Vec<Livraison>, bool) {
         let mut e = verrou(&self.etat);
-        if e.suivi.etape.is_some() {
-            return Err("l'atelier travaille : attendre qu'il ait fini".into());
-        }
-        let mut n = 0;
-        for i in 0..e.charges.len() {
-            if let Some(c) = e.charges[i].take() {
-                (c.0.arreter)();
-                n += 1;
-            }
-            let m = &mut e.suivi.modules[i];
-            m.charge = false;
-            m.reponse.clear();
-        }
-        Ok(n)
+        (std::mem::take(&mut e.livraisons), std::mem::take(&mut e.fini))
     }
 }
 
@@ -270,37 +267,133 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String
     dossier(&l.modules())?;
     let _ = std::fs::remove_dir_all(l.travail());
     dossier(&l.travail())?;
-    for (i, s) in SOURCES.iter().enumerate() {
-        etape(etat, montrer, format!("compilation de {}", s.nom));
-        let debut = Instant::now();
-        // Une erreur dans un module n'arrête pas les autres, et laisse en place celui
-        // qui était chargé
-        let r = compiler(l, s).and_then(|so| {
-            let compile = (debut.elapsed().as_millis(), std::fs::metadata(&so).map_or(0, |m| m.len()));
-            etape(etat, montrer, format!("chargement de {}", s.nom));
-            ouvrir(&so).map(|c| (c, compile, so))
-        });
-        let mut e = verrou(etat);
-        match r {
-            Ok((nouveau, compile, so)) => {
-                if let Some(ancien) = e.charges[i].take() {
-                    (ancien.0.arreter)();
-                }
-                let m = &mut e.suivi.modules[i];
-                m.tours += 1;
-                m.compile = Some(compile);
-                m.reponse = repondre(&nouveau, m.tours);
-                m.erreur = None;
-                m.charge = true;
-                e.charges[i] = Some(nouveau);
-                nettoyer(&l.modules(), s.nom, &so);
-            }
-            Err(x) => e.suivi.modules[i].erreur = Some(x),
-        }
-        drop(e);
+    let outils = version(l).unwrap_or_default();
+    let projets = chercher(&l.sources(), &outils)?;
+    for (nom, sources) in &projets {
+        // Une erreur dans un module n'arrête pas les autres
+        let livraison = match sources {
+            Ok(s) => livrer(etat, l, montrer, nom, s),
+            Err(e) => Livraison { module: nom.clone(), unites: Err(e.clone()), dit: String::new() },
+        };
+        verrou(etat).livraisons.push(livraison);
         montrer();
     }
+    nettoyer(&l.modules(), &projets);
     Ok(())
+}
+
+/// Compile ce qui doit l'être d'un module. Tous ses morceaux, ou aucun.
+fn livrer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn(), nom: &str, sources: &[Source]) -> Livraison {
+    let mut dit = Vec::new();
+    let mut unites = Vec::new();
+    for s in sources {
+        let so = match deja_compile(&l.modules(), s) {
+            Some(so) => so,
+            None => {
+                etape(etat, montrer, format!("compilation de {}", s.fichier));
+                let debut = Instant::now();
+                match compiler(l, s) {
+                    Ok(so) => {
+                        let ko = std::fs::metadata(&so).map_or(0, |m| m.len().div_ceil(1024));
+                        let quoi = if s.piece.is_empty() { "module".to_string() } else { format!("pièce {}", s.piece) };
+                        dit.push(format!("{quoi} en {:.1} s, {ko} Ko", debut.elapsed().as_secs_f32()));
+                        so
+                    }
+                    // Sans le chemin du dossier des modules, qui se répète à chaque ligne
+                    Err(e) => return Livraison { module: nom.into(), unites: Err(e.replace(&format!("{}/", l.sources().display()), "")), dit: String::new() },
+                }
+            }
+        };
+        let u = if s.piece.is_empty() { nom } else { &s.piece };
+        unites.push(Unite { nom: u.into(), empreinte: s.empreinte, so, cpp: s.langage == Langage::Cpp });
+    }
+    let dit = if dit.is_empty() { dit.concat() } else { format!("Compilé : {}.", dit.join(" ; ")) };
+    let module = unites.remove(0);
+    Livraison { module: nom.into(), unites: Ok((module, unites)), dit }
+}
+
+/// Une empreinte de 64 bits (FNV-1a), la même d'un lancement à l'autre.
+struct Empreinte(u64);
+
+impl Empreinte {
+    fn ajouter(mut self, nom: &str, contenu: &[u8]) -> Empreinte {
+        for b in nom.bytes().chain([0]).chain((contenu.len() as u64).to_le_bytes()).chain(contenu.iter().copied()) {
+            self.0 = (self.0 ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        self
+    }
+}
+
+type Projets = Vec<(String, Result<Vec<Source>, String>)>;
+
+/// Les modules du dossier des sources, chacun avec ses morceaux : le module d'abord, puis ses
+/// pièces par ordre alphabétique.
+fn chercher(sources: &Path, outils: &str) -> Result<Projets, String> {
+    let mut r = Vec::new();
+    for (nom, d) in lister(sources)? {
+        if d.is_dir() && !ANCIENS.contains(&nom.as_str()) && !nom.starts_with('.') {
+            r.push((nom.clone(), morceaux(&nom, &d, outils)));
+        }
+    }
+    Ok(r)
+}
+
+fn lister(d: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let e = std::fs::read_dir(d).map_err(|e| format!("{} : {e}", d.display()))?;
+    let mut v: Vec<_> = e.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect();
+    v.sort();
+    Ok(v)
+}
+
+fn morceaux(nom: &str, d: &Path, outils: &str) -> Result<Vec<Source>, String> {
+    let bon = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !bon(nom) {
+        return Err(format!("« {nom} » : lettres sans accent, chiffres, - et _ seulement"));
+    }
+    let lire = |p: &Path| std::fs::read(p).map_err(|e| format!("{} : {e}", p.display()));
+    let base = || CONTRATS.iter().fold(Empreinte(0xcbf2_9ce4_8422_2325).ajouter("outils", outils.as_bytes()), |e, (n, t)| e.ajouter(n, t.as_bytes()));
+    // Le module dépend de tous ses fichiers, une pièce d'elle-même et de `commun`
+    let (mut tout, mut commun, mut module) = (base(), base(), None);
+    for (n, p) in lister(d)?.into_iter().filter(|(n, p)| p.is_file() && !n.starts_with('.')) {
+        let c = lire(&p)?;
+        tout = tout.ajouter(&n, &c);
+        if n.starts_with("commun.") {
+            commun = commun.ajouter(&n, &c);
+        }
+        if let (Some(l), Some("module")) = (Langage::de(&p), p.file_stem().and_then(OsStr::to_str)) {
+            if module.replace((l, p)).is_some() {
+                return Err("il y a plusieurs fichiers « module »".into());
+            }
+        }
+    }
+    let (langage, chemin) = module.ok_or("il manque module.rs, module.c ou module.cpp")?;
+    let mut r = vec![Source { fichier: nom.into(), piece: String::new(), langage, chemin, empreinte: tout.0 }];
+    let pieces = d.join("pieces");
+    for (n, p) in if pieces.is_dir() { lister(&pieces)? } else { Vec::new() } {
+        let Some(langage) = Langage::de(&p).filter(|_| !n.starts_with('.')) else { continue };
+        let piece = p.file_stem().and_then(OsStr::to_str).unwrap_or_default().to_string();
+        if !bon(&piece) {
+            return Err(format!("pièce « {n} » : lettres sans accent, chiffres, - et _ seulement"));
+        }
+        if r.iter().any(|s| s.piece == piece) {
+            return Err(format!("il y a deux pièces « {piece} »"));
+        }
+        let empreinte = Empreinte(commun.0).ajouter(&n, &lire(&p)?).0;
+        r.push(Source { fichier: format!("{nom}.{piece}"), piece, langage, chemin: p, empreinte });
+    }
+    Ok(r)
+}
+
+/// Le morceau et l'empreinte que dit le nom d'une bibliothèque compilée.
+fn lire_nom(n: &str) -> Option<(&str, u64)> {
+    let (reste, heure) = n.strip_suffix(".so")?.rsplit_once('-')?;
+    let (fichier, e) = reste.rsplit_once('-')?;
+    (e.len() == 16 && heure.bytes().all(|b| b.is_ascii_digit())).then_some(())?;
+    Some((fichier, u64::from_str_radix(e, 16).ok()?))
+}
+
+fn deja_compile(modules: &Path, s: &Source) -> Option<PathBuf> {
+    lister(modules).ok()?.into_iter().find(|(n, _)| lire_nom(n) == Some((s.fichier.as_str(), s.empreinte))).map(|(_, p)| p)
 }
 
 /// Déplie les outils dans le dossier privé, si l'archive en apporte d'autres que ceux
@@ -351,17 +444,22 @@ fn place_libre(p: &Path) -> Option<u64> {
     (unsafe { statvfs(c.as_ptr(), v.as_mut_ptr()) } == 0).then(|| v[4].saturating_mul(v[1]))
 }
 
-/// Écrit les sources de départ qui manquent, sans jamais toucher à celles qui existent ;
-/// le contrat, lui, suit la version de Reflow.
+/// Pose les modules d'exemple dont le dossier manque, sans jamais toucher à un dossier qui
+/// existe ; le contrat, lui, suit la version de Reflow.
 fn poser_sources(l: &Lieux) -> Result<(), String> {
-    dossier(&l.sources())?;
-    let ecrire = |p: PathBuf, t: &str| std::fs::write(&p, t).map_err(|e| format!("{} : {e}", p.display()));
-    ecrire(l.sources().join("contrat.h"), CONTRAT_H)?;
-    for s in &SOURCES {
-        let p = l.source(s);
-        if !p.exists() {
-            dossier(&l.sources().join(s.nom))?;
-            ecrire(p, s.depart)?;
+    let ecrire = |p: PathBuf, t: &str| {
+        dossier(p.parent().unwrap_or(Path::new("/")))?;
+        std::fs::write(&p, t).map_err(|e| format!("{} : {e}", p.display()))
+    };
+    for (n, t) in CONTRATS {
+        ecrire(l.sources().join(n), t)?;
+    }
+    for (nom, fichiers) in EXEMPLES {
+        let d = l.sources().join(nom);
+        if !d.exists() {
+            for (n, t) in fichiers {
+                ecrire(d.join(n), t)?;
+            }
         }
     }
     Ok(())
@@ -377,41 +475,53 @@ fn outil(l: &Lieux, nom: &str) -> Command {
     c
 }
 
-/// Compile un module ; rend la bibliothèque produite, sous un nom neuf.
+/// Compile un morceau ; rend la bibliothèque produite, sous un nom neuf.
 fn compiler(l: &Lieux, s: &Source) -> Result<PathBuf, String> {
-    let (o, source) = (l.outils(), l.source(s));
+    let o = l.outils();
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let so = l.modules().join(format!("{}-{n}.so", s.nom));
-    match s.langage {
-        Langage::Rust => {
-            let mut c = outil(l, "rustc");
-            c.arg("--sysroot").arg(&o).args(["--edition", "2021", "--crate-type", "cdylib", "--crate-name"]).arg(s.nom.replace('-', "_"));
-            c.args(["--color", "never", "-C", "opt-level=2", "-C", "panic=unwind", "-C", "linker-flavor=ld.lld"]);
-            c.arg("-C").arg(format!("linker={}", l.programmes.join("librelais.so").display()));
-            c.arg("-L").arg(format!("native={}", o.join("lier").display())).args(["-L", "native=/system/lib64"]);
-            c.arg("-o").arg(&so).arg(&source);
-            executer(c, l, "rustc")?;
-        }
-        Langage::C => {
-            let objet = l.travail().join(format!("{}.o", s.nom));
-            let mut c = outil(l, "clang");
-            c.args(["--driver-mode=gcc", "-target", "aarch64-linux-android26", "-fno-color-diagnostics", "-Wall", "-O2", "-fPIC", "-nostdlibinc"]);
-            c.arg("-resource-dir").arg(o.join("lib/clang"));
-            c.arg("-isystem").arg(o.join("include/aarch64-linux-android")).arg("-isystem").arg(o.join("include"));
-            c.arg("-I").arg(l.sources()).arg("-c").arg(&source).arg("-o").arg(&objet);
-            executer(c, l, "clang")?;
-            let mut c = outil(l, "lld");
-            // --eh-frame-hdr : sans lui, une exception C++ ne serait pas rattrapée
-            c.args(["-flavor", "gnu", "-shared", "--eh-frame-hdr", "--no-undefined", "-o"]).arg(&so).arg(&objet);
-            c.args(["-L/system/lib64", "-lm", "-lc"]).arg(o.join("lier/libbuiltins.a"));
-            executer(c, l, "lld")?;
-        }
-    }
-    if so.exists() {
-        Ok(so)
+    let so = l.modules().join(format!("{}-{:016x}-{n}.so", s.fichier, s.empreinte));
+    // Produite à côté : une compilation coupée ne passe pas pour une bibliothèque finie
+    let neuf = l.modules().join("en-cours.tmp");
+    let _ = std::fs::remove_file(&neuf);
+    if s.langage == Langage::Rust {
+        let mut c = outil(l, "rustc");
+        c.arg("--sysroot").arg(&o).args(["--edition", "2021", "--crate-type", "cdylib", "--crate-name"]);
+        c.arg(format!("m_{}", s.fichier.replace(['-', '.'], "_")));
+        c.args(["--color", "never", "-C", "opt-level=2", "-C", "panic=unwind", "-C", "linker-flavor=ld.lld"]);
+        // Les messages disent « compteur-rust/module.rs », sans le chemin du dossier
+        c.arg(format!("--remap-path-prefix={}/=", l.sources().display()));
+        c.arg("-C").arg(format!("linker={}", l.programmes.join("librelais.so").display()));
+        c.arg("-L").arg(format!("native={}", o.join("lier").display())).args(["-L", "native=/system/lib64"]);
+        c.arg("-o").arg(&neuf).arg(&s.chemin);
+        executer(c, l, "rustc")?;
     } else {
-        Err("la compilation n'a rien produit".into())
+        let cpp = s.langage == Langage::Cpp;
+        let entetes = o.join("include/c++/v1");
+        if cpp && !entetes.exists() {
+            return Err("ces outils ne savent pas compiler le C++ : refaire outils.tar avec passerelle/reflow-outils".into());
+        }
+        let objet = l.travail().join("morceau.o");
+        let mut c = outil(l, "clang");
+        c.args([if cpp { "--driver-mode=g++" } else { "--driver-mode=gcc" }, "-target", "aarch64-linux-android26", "-fno-color-diagnostics", "-Wall", "-O2", "-fPIC", "-nostdlibinc"]);
+        c.arg("-resource-dir").arg(o.join("lib/clang"));
+        if cpp {
+            // Avant ceux du C, qu'ils complètent
+            c.args(["-std=c++20", "-nostdinc++", "-isystem"]).arg(entetes);
+        }
+        c.arg("-isystem").arg(o.join("include/aarch64-linux-android")).arg("-isystem").arg(o.join("include"));
+        c.arg("-I").arg(l.sources()).arg("-c").arg(&s.chemin).arg("-o").arg(&objet);
+        executer(c, l, "clang")?;
+        let mut c = outil(l, "lld");
+        // --eh-frame-hdr : sans lui, une exception C++ ne serait pas rattrapée
+        c.args(["-flavor", "gnu", "-shared", "--eh-frame-hdr", "--no-undefined", "-o"]).arg(&neuf).arg(&objet);
+        if cpp {
+            c.arg(o.join("lib/libc++_shared.so"));
+        }
+        c.args(["-L/system/lib64", "-lm", "-lc"]).arg(o.join("lier/libbuiltins.a"));
+        executer(c, l, "lld")?;
     }
+    std::fs::rename(&neuf, &so).map_err(|e| format!("la compilation n'a rien produit : {e}"))?;
+    Ok(so)
 }
 
 /// Lance un programme et attend sa fin ; en cas d'échec, rend la fin de ce qu'il a dit.
@@ -447,47 +557,27 @@ fn couper(s: &str, n: usize) -> String {
     }
 }
 
-/// Ouvre une bibliothèque et vérifie son contrat.
-fn ouvrir(so: &Path) -> Result<Charge, String> {
-    let c = CString::new(so.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
-    unsafe {
-        let h = dlopen(c.as_ptr(), RTLD_NOW);
-        if h.is_null() {
-            let e = dlerror();
-            return Err(format!("chargement refusé : {}", if e.is_null() { "?".into() } else { CStr::from_ptr(e).to_string_lossy() }));
-        }
-        let f = dlsym(h, c"reflow_module".as_ptr());
-        if f.is_null() {
-            return Err("le module n'a pas de fonction reflow_module".into());
-        }
-        let f: extern "C" fn() -> *const Contrat = std::mem::transmute(f);
-        // Le numéro d'abord, seul : un autre contrat peut avoir une autre forme
-        let t = f();
-        if t.is_null() {
-            return Err("reflow_module n'a rien rendu".into());
-        }
-        let numero = *(t as *const u32);
-        if numero != CONTRAT {
-            return Err(format!("contrat {numero} ; cette version de Reflow attend le {CONTRAT}"));
-        }
-        Ok(Charge(&*t))
-    }
-}
-
-fn repondre(c: &Charge, tour: i32) -> String {
-    let mut t = vec![0u8; 512];
-    let n = (c.0.repondre)(tour, t.as_mut_ptr(), t.len()).min(t.len());
-    String::from_utf8_lossy(&t[..n]).into_owned()
-}
-
-/// Efface les compilations précédentes d'un module, sauf `garder` : celles encore
-/// ouvertes restent en mémoire, mais ne prennent plus de place sur le disque.
-fn nettoyer(modules: &Path, nom: &str, garder: &Path) {
-    for e in std::fs::read_dir(modules).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        let sien = n.strip_prefix(nom).and_then(|r| r.strip_prefix('-')).and_then(|r| r.strip_suffix(".so")).is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()));
-        if sien && e.path() != garder {
-            let _ = std::fs::remove_file(e.path());
+/// Efface les bibliothèques qui ne correspondent plus à aucune source : celles encore ouvertes
+/// restent en mémoire, mais ne prennent plus de place sur le disque. Un module qui n'a pas
+/// compilé garde les siennes.
+fn nettoyer(modules: &Path, projets: &Projets) {
+    for (n, p) in lister(modules).unwrap_or_default() {
+        let Some((fichier, e)) = lire_nom(&n) else {
+            // Une bibliothèque de la 0.3, sans empreinte, ou une compilation coupée
+            let _ = std::fs::remove_file(p);
+            continue;
+        };
+        let nom = fichier.split('.').next().unwrap_or(fichier);
+        let garder = match projets.iter().find(|(m, _)| m == nom) {
+            Some((_, Ok(s))) => {
+                let actuelles = || s.iter().all(|s| deja_compile(modules, s).is_some());
+                s.iter().any(|s| (s.fichier.as_str(), s.empreinte) == (fichier, e)) || !actuelles()
+            }
+            Some((_, Err(_))) => true,
+            None => false,
+        };
+        if !garder {
+            let _ = std::fs::remove_file(p);
         }
     }
 }
@@ -495,6 +585,7 @@ fn nettoyer(modules: &Path, nom: &str, garder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::noyau::Noyau;
 
     fn lieux(nom: &str) -> Lieux {
         let d = std::env::temp_dir().join(format!("reflow-atelier-{nom}-{}", std::process::id()));
@@ -516,7 +607,7 @@ mod tests {
         let a = Atelier::default();
         a.lancer(l.clone(), || ()).unwrap();
         assert!(attendre(&a).erreur.unwrap().contains("les outils manquent"));
-        assert!(std::fs::read_to_string(l.partage.join("atelier.txt")).unwrap().contains("les outils manquent"));
+        assert!(a.prendre().1 && !a.prendre().1);
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
     }
 
@@ -524,12 +615,49 @@ mod tests {
     fn les_sources_modifiees_sont_gardees() {
         let l = lieux("sources");
         poser_sources(&l).unwrap();
-        let p = l.source(&SOURCES[0]);
-        std::fs::write(&p, "à moi").unwrap();
+        let d = l.sources().join("compteur-rust");
+        std::fs::write(d.join("module.rs"), "à moi").unwrap();
+        std::fs::remove_file(d.join("pieces/pas.rs")).unwrap();
         poser_sources(&l).unwrap();
-        assert_eq!(std::fs::read_to_string(p).unwrap(), "à moi");
-        assert_eq!(std::fs::read_to_string(l.source(&SOURCES[1])).unwrap(), SOURCES[1].depart);
+        assert_eq!(std::fs::read_to_string(d.join("module.rs")).unwrap(), "à moi");
+        assert!(!d.join("pieces/pas.rs").exists());
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn l_empreinte_suit_ce_dont_un_morceau_depend() {
+        let l = lieux("empreintes");
+        poser_sources(&l).unwrap();
+        std::fs::create_dir_all(l.sources().join("essai-c")).unwrap();
+        let e = || -> Vec<u64> {
+            let p = chercher(&l.sources(), "outils").unwrap();
+            assert_eq!(p.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["compteur-c", "compteur-rust"]);
+            p[1].1.as_ref().unwrap().iter().map(|s| s.empreinte).collect()
+        };
+        let ajouter = |f: &str| {
+            let p = l.sources().join("compteur-rust").join(f);
+            std::fs::write(&p, std::fs::read_to_string(&p).unwrap() + "// x\n").unwrap();
+        };
+        let a = e();
+        assert_eq!(a, e());
+        ajouter("pieces/pas.rs");
+        let b = e();
+        assert!(a[0] == b[0] && a[1] != b[1]);
+        ajouter("module.rs");
+        let c = e();
+        assert!(b[0] != c[0] && b[1] == c[1]);
+        ajouter("commun.rs");
+        let d = e();
+        assert!(c[0] != d[0] && c[1] != d[1]);
+        std::fs::write(l.sources().join("compteur-rust/module.c"), "").unwrap();
+        assert!(chercher(&l.sources(), "").unwrap()[1].1.as_ref().unwrap_err().contains("plusieurs"));
+        std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn le_nom_d_une_bibliotheque_se_relit() {
+        assert_eq!(lire_nom("a-b.c-00000000000000ff-123.so"), Some(("a-b.c", 255)));
+        assert_eq!(lire_nom("essai-rust-1798300000000.so"), None);
     }
 
     /// Toute la chaîne, avec les vrais outils (dans Termux) :
@@ -543,25 +671,70 @@ mod tests {
         std::fs::copy(relais, l.programmes.join("librelais.so")).unwrap();
         std::os::unix::fs::symlink(tar, l.archive()).unwrap();
         let a = Atelier::default();
-        a.lancer(l.clone(), || ()).unwrap();
-        let s = attendre(&a);
-        println!("{}", s.texte());
-        assert!(s.erreur.is_none() && s.modules.iter().all(|m| m.charge && m.erreur.is_none() && m.tours == 1));
-        assert!(s.modules[0].reponse.contains("= 204") && s.modules[1].reponse.contains("= 42"));
-        // Une source changée change la réponse ; l'archive n'est plus nécessaire
+        let mut n = Noyau::default();
+        n.retrouver(&l.espace());
+        let tour = |n: &mut Noyau| {
+            a.lancer(l.clone(), || ()).unwrap();
+            let s = attendre(&a);
+            assert!(s.erreur.is_none(), "{:?}", s.erreur);
+            a.prendre().0.into_iter().for_each(|x| n.livrer(x, &l.outils()));
+            println!("{}", n.texte());
+        };
+        let changer = |f: &str, de: &str, en: &str| {
+            let p = l.sources().join(f);
+            let t = std::fs::read_to_string(&p).unwrap();
+            assert!(t.contains(de), "{de}");
+            std::fs::write(p, t.replace(de, en)).unwrap();
+        };
+        let essai = |n: &mut Noyau| ["compteur-c", "compteur-rust"].iter().for_each(|m| n.essai(m, 1).unwrap());
+        let vu = |n: &Noyau, quoi: &str| assert!(n.vues().iter().all(|m| m.exemplaires[0].ligne == quoi), "{}", n.texte());
+
+        dossier(&l.modules()).unwrap();
+        std::fs::write(l.modules().join("essai-c-1798300000000.so"), "").unwrap();
+        tour(&mut n);
         std::fs::remove_file(l.archive()).unwrap();
-        let p = l.source(&SOURCES[0]);
-        std::fs::write(&p, SOURCES[0].depart.replace("Bonjour de Rust", "Re-bonjour")).unwrap();
-        // Une faute en C : dite clairement, et l'ancien module reste chargé
-        std::fs::write(l.source(&SOURCES[1]), "#include \"contrat.h\"\nint x = ;\n").unwrap();
-        a.lancer(l.clone(), || ()).unwrap();
-        let s = attendre(&a);
-        println!("{}", s.texte());
-        assert!(s.modules[0].reponse.starts_with("Re-bonjour ! Tour 2"));
-        assert!(s.modules[1].charge && s.modules[1].erreur.as_ref().unwrap().contains("module.c:2"));
-        assert_eq!(std::fs::read_dir(l.modules()).unwrap().count(), 2);
-        assert_eq!(a.decharger().unwrap(), 2);
-        assert_eq!(a.decharger().unwrap(), 0);
+        essai(&mut n);
+        vu(&n, "Valeur 1 après 1 touches");
+        // Une pièce changée : elle seule est recompilée, et les données restent
+        changer("compteur-rust/pieces/pas.rs", "PAS: i64 = 1", "PAS: i64 = 5");
+        changer("compteur-c/pieces/pas.cpp", "PAS = 1", "PAS = 5");
+        tour(&mut n);
+        assert!(n.vues().iter().all(|m| m.dit.contains("Pièce pas échangée") && !m.dit.contains("module en")));
+        essai(&mut n);
+        vu(&n, "Valeur 6 après 2 touches");
+        // Le module changé : il reprend de son état, sans recompiler la pièce
+        changer("compteur-rust/module.rs", "Valeur {}", "Total {}");
+        changer("compteur-c/module.c", "Valeur %lld", "Total %lld");
+        tour(&mut n);
+        assert!(n.vues().iter().all(|m| m.dit.contains("état repris") && !m.dit.contains("pièce pas en")));
+        vu(&n, "Total 6 après 2 touches");
+        // Une panne dans la pièce : panic en Rust, exception en C++
+        changer("compteur-rust/pieces/pas.rs", "// panic!", "panic!");
+        changer("compteur-c/pieces/pas.cpp", "// throw", "throw");
+        tour(&mut n);
+        essai(&mut n);
+        println!("{}", n.texte());
+        assert!(n.vues().iter().all(|m| m.exemplaires[0].panne.as_ref().unwrap().contains("panne essayée à la valeur 6")));
+        assert!(n.vues()[1].exemplaires[0].panne.as_ref().unwrap().starts_with("compteur-rust/pieces/pas.rs:"));
+        // Une faute de frappe : dite clairement, rien ne change
+        changer("compteur-c/pieces/pas.cpp", "compte->valeur += PAS", "compte->valeur += PAZ");
+        tour(&mut n);
+        assert!(n.vues()[0].erreur.as_ref().unwrap().contains("\ncompteur-c/pieces/pas.cpp:16") && n.vues()[0].dit.is_empty() && n.vues()[1].dit == "Rien n'a changé.");
+        // Corrigées, les pièces relancent les compteurs où ils en étaient
+        changer("compteur-c/pieces/pas.cpp", "PAZ", "PAS");
+        changer("compteur-c/pieces/pas.cpp", "throw", "// throw");
+        changer("compteur-rust/pieces/pas.rs", "panic!", "// panic!");
+        tour(&mut n);
+        essai(&mut n);
+        vu(&n, "Total 11 après 3 touches");
+        // Quatre bibliothèques, et rien d'autre ; un autre lancement ne recompile rien
+        assert_eq!(std::fs::read_dir(l.modules()).unwrap().count(), 4);
+        n.decharger();
+        let mut n = Noyau::default();
+        n.retrouver(&l.espace());
+        tour(&mut n);
+        assert!(n.vues().iter().all(|m| m.dit == "Module chargé."));
+        vu(&n, "Total 11 après 3 touches");
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
     }
 }

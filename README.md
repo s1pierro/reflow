@@ -8,21 +8,25 @@ depuis Debian).
 - Réglages : `/sdcard/Reflow/interface.txt`
 - Pilotage : `passerelle/reflow-pilote` (jeton dans `/sdcard/Reflow/pilote/jeton`)
 
-## Les modules (essai de la 0.3)
+## Les modules
 
-Reflow compile elle-même de petits modules, en Rust et en C, et les charge à chaud, sans
+Reflow compile elle-même ses modules, en Rust, en C et en C++, et les remplace à chaud, sans
 Termux : panneau Modules, « Compiler et charger ».
 
 1. Depuis Debian, `passerelle/reflow-outils` prépare la trousse de compilation
-   (rustc, clang, lld ; environ 415 Mo) dans `/sdcard/Reflow/outils.tar`. À la première
+   (rustc, clang, lld ; environ 430 Mo) dans `/sdcard/Reflow/outils.tar`. À la première
    compilation, Reflow la déplie dans son dossier privé ; l'archive peut alors être
    effacée.
-2. Les sources sont dans `/sdcard/Reflow/modules/` : modifiez une phrase, compilez de
-   nouveau, la réponse change sans réinstaller l'application.
-3. Le résultat est aussi écrit dans `/sdcard/Reflow/atelier.txt`.
+2. Un module est un dossier de `/sdcard/Reflow/modules/` : `module.rs` (ou `.c`, `.cpp`), ses
+   pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Deux compteurs servent
+   d'exemples ; Reflow les pose s'ils manquent et ne touche jamais à vos fichiers.
+3. Seul ce qui a changé est recompilé. Une pièce changée est échangée sans toucher aux
+   données ; un module changé reprend de son état sauvé.
+4. Les états sont dans `/sdcard/Reflow/espace.txt`, le compte rendu de la dernière
+   compilation dans `/sdcard/Reflow/atelier.txt`.
 
-Le contrat (`modules/contrat.h`) est provisoire : il sert seulement à cet essai.
-Le détail est en tête de `src/atelier.rs`.
+Le contrat entre Reflow et ses modules est décrit dans [docs/contrat.md](docs/contrat.md), avec
+l'ordre dans lequel il s'écrit. Aujourd'hui : la vie d'un module et ses pièces.
 
 ## Construire
 

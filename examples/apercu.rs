@@ -6,8 +6,10 @@
 //! Le second argument donne les réglages (thème, accent) à appliquer.
 
 use reflow::app::App;
+use reflow::contrat::{garder, table, Etat, Module, Noyau, TableModule};
 use reflow::draw::{DrawList, Rect};
 use reflow::gles::{load_gl, Egl};
+use reflow::noyau::Ouvert;
 use reflow::reglages::Reglages;
 use reflow::renderer::Renderer;
 use reflow::text::Text;
@@ -22,6 +24,28 @@ struct Shot {
     /// Ouvrir un panneau par un vrai appui sur sa pastille, la n-ième de la barre.
     pastille: Option<usize>,
 }
+
+/// Un compteur pour remplir le panneau Modules : le second exemplaire tombe en panne.
+struct Compteur(Noyau, i64);
+impl Module for Compteur {
+    const NOM: &'static str = "compteur-rust";
+    const TITRE: &'static str = "Compteur en Rust";
+    const VERSION: &'static str = "1";
+    fn creer(n: Noyau, _: &Etat) -> Option<Self> {
+        Some(Compteur(n, 0))
+    }
+    fn sauver(&self, e: &mut Etat) {
+        e.ecrire("valeur", self.1);
+    }
+    fn essai(&mut self) {
+        self.1 += 1;
+        if self.1 == 3 {
+            garder(self.0, || (), || panic!("panne essayée à la valeur 2"));
+        }
+        self.0.ligne(&format!("Valeur {} après {} touches", self.1, self.1));
+    }
+}
+static COMPTEUR: TableModule = table::<Compteur>();
 
 fn main() {
     let dir = std::env::args().nth(1).expect("dossier de sortie");
@@ -45,6 +69,11 @@ fn main() {
         let mut app = App::new(s.dp);
         if let Some(r) = &reglages {
             app.appliquer(r.clone());
+        }
+        if s.pastille == Some(0) {
+            app.noyau.installer(Compteur::NOM, Ouvert { empreinte: 1, table: &COMPTEUR, pieces: Vec::new() }).unwrap();
+            app.noyau.ouvrir(Compteur::NOM).unwrap();
+            [1, 1, 2, 2, 2].iter().for_each(|n| app.noyau.essai(Compteur::NOM, *n).unwrap());
         }
         let mut ui = Ui::new(s.dp);
         let mut dl = DrawList::default();
