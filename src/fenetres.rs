@@ -597,7 +597,8 @@ impl Fenetres {
 
     /// Met les fenêtres en accord avec les exemplaires : ferme celles de ceux qui n'existent
     /// plus, montre ceux qui en demandent une, d'abord à la place d'un Accueil qui se voit.
-    fn suivre(&mut self, noyau: &Noyau) {
+    fn suivre(&mut self, noyau: &mut Noyau) {
+        noyau.finir();
         for (f, v, _) in self.disposer(Rect::default()) {
             if matches!(&v, Vue::Module(c) if !noyau.garde(c)) {
                 self.retirer(f);
@@ -618,6 +619,28 @@ impl Fenetres {
         }
     }
 
+    /// La fenêtre où se montre déjà ce module, s'il ne veut qu'un exemplaire.
+    fn montree(&self, noyau: &Noyau, m: &str) -> Option<FenetreId> {
+        let v = Vue::Module(noyau.unique(m)?);
+        self.disposer(Rect::default()).iter().find(|x| x.1 == v).map(|x| x.0)
+    }
+
+    /// Passe devant la fenêtre qui montre `v`, réduite ou non. En Free flow, l'ouvre s'il n'y en
+    /// a pas ; en Full flow, `suivre` lui trouvera une place.
+    pub fn amener(&mut self, v: &Vue) {
+        let f = self.disposer(Rect::default()).iter().find(|x| x.1 == *v).map(|x| x.0);
+        match f {
+            Some(f) => {
+                if let Some(x) = self.libres.as_mut().and_then(|l| l.iter_mut().find(|x| x.id == f)) {
+                    x.reduite = false;
+                }
+                self.passer_devant(f);
+            }
+            None if self.libre() => self.inserer(v.clone()),
+            None => {}
+        }
+    }
+
     fn traiter(&mut self, noyau: &mut Noyau, d: Demande) -> Result<(), String> {
         let (f, vue) = match d {
             Demande::Scinder(f, colonnes) => {
@@ -630,6 +653,10 @@ impl Fenetres {
             }
             Demande::Fermer(f) => (f, None),
             Demande::Accueil(f) => (f, Some(Vue::Accueil)),
+            Demande::Ouvrir(_, m) if self.montree(noyau, &m).is_some() => {
+                self.amener(&Vue::Module(noyau.unique(&m).unwrap_or_default()));
+                return Ok(());
+            }
             Demande::Ouvrir(f, m) => {
                 let n = noyau.ouvrir(&m)?;
                 (f, Some(Vue::Module((m, n))))
@@ -637,7 +664,7 @@ impl Fenetres {
         };
         // Ce que la fenêtre montrait se ferme
         if let Some(Vue::Module(c)) = self.vue(f).cloned() {
-            noyau.fermer(&c.0, c.1)?;
+            noyau.fermer_fenetre(&c)?;
         }
         match vue {
             Some(v) => {
@@ -711,7 +738,7 @@ impl Fenetres {
         self.ecouter_plein(cx, noyau);
         let mut demande = self.menu(cx, noyau).or(demande);
         // Fermer perdrait un travail : demander d'abord
-        let perdrait = |f: &mut Fenetres, d: &Demande| d.ferme().and_then(|x| f.vue(x).cloned()).is_some_and(|v| matches!(&v, Vue::Module(c) if noyau.non_enregistre(c)));
+        let perdrait = |f: &mut Fenetres, d: &Demande| d.ferme().filter(|_| !matches!(d, Demande::Ouvrir(_, m) if f.montree(noyau, m).is_some())).and_then(|x| f.vue(x).cloned()).is_some_and(|v| matches!(&v, Vue::Module(c) if noyau.non_enregistre(c)));
         if demande.as_ref().is_some_and(|d| perdrait(self, d)) {
             self.confirmer = demande.take();
         }

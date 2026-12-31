@@ -99,7 +99,10 @@ typedef struct {
     void (*detruire)(ReflowExemplaire *e);
     /* Remplit une surface de la fenêtre (points 2 et 3) ; NULL pour un module sans fenêtre */
     void (*dessiner)(ReflowExemplaire *e, const ReflowSurface *s);
+    uint32_t options;           /* REFLOW_UNIQUE, ou rien */
 } ReflowModule;
+
+enum { REFLOW_UNIQUE = 1 };
 
 /* Le seul symbole que le noyau cherche */
 const ReflowModule *reflow_module(void);
@@ -107,11 +110,13 @@ const ReflowModule *reflow_module(void);
 
 ### Décidé
 
-- **Plusieurs fenêtres pour un module** : oui, chacune avec son propre état.
+- **Plusieurs fenêtres pour un module** : oui, chacune avec son propre état. Sauf s'il se
+  déclare **unique** dans sa table : l'ouvrir encore ramène alors la fenêtre qui existe, ou la
+  rouvre. S'il en avait déjà plusieurs quand il le devient, elles restent, mais aucune ne s'ajoute.
 - **L'état est du texte** `clé = valeur`, comme `interface.txt`. Il se lit et se corrige à
   la main ; une clé inconnue est ignorée, une clé absente prend sa valeur par défaut, donc
   une nouvelle version relit l'état de l'ancienne.
-- **Fermer une fenêtre oublie son état.** Quitter Reflow, au contraire, garde les fenêtres
+- **Fermer une fenêtre oublie son état**, sauf si le module continue sans elle (point 6). Quitter Reflow, au contraire, garde les fenêtres
   ouvertes et leurs états.
 - **Un exemplaire sans fenêtre** se voit et s'arrête depuis le panneau Modules.
 
@@ -333,7 +338,7 @@ la même signature : chaque exemplaire reçoit la sienne.
 - **Menu** : une ligne qui montre le choix en cours et déplie la liste par-dessus tout. Le même
   élément sert aux actions, où rien ne reste choisi.
 - **Molettes** : une valeur positive, neuf chiffres au plus. Chaque chiffre tourne de 9 à 0 sans
-  toucher aux autres.
+  toucher aux autres. Si la place manque, le libellé rétrécit un peu, puis passe au-dessus.
 - **Rubrique** : c'est le module qui retient si elle est dépliée, donc son état peut le garder.
 - **Question** : elle se montre tant que le module la demande. Toucher à côté, ou Retour, c'est
   non. Une seule liste ou question se montre à la fois, et l'ouvrir ferme le clavier.
@@ -525,6 +530,26 @@ rien à faire pour marcher dans les deux.
   sortir. Le menu de la fenêtre le propose aussi.
 - **« Travail non enregistré »** : fermer une fenêtre oublie son état (point 1), donc Reflow
   demande confirmation avant de la fermer, ou d'y montrer autre chose.
+- **« Je continue sans fenêtre »**, tant qu'il a un travail en cours, comme un minuteur qui
+  compte.
+
+### Continuer sans fenêtre
+
+Tant qu'un module le demande, par `arriere_plan`, fermer sa fenêtre n'arrête pas l'exemplaire : il
+garde son état, ses fils, ses sons et son applet, et ne dessine plus que le volet de celui-ci.
+
+- **Il retrouve sa fenêtre** par le lien que Reflow ajoute sous le volet de son applet, ou par le
+  panneau Modules ; s'il est unique, aussi par l'Accueil. Lui-même ne peut pas la rouvrir :
+  `decouper` ne fait alors que changer l'arbre.
+- **Il s'arrête** depuis le panneau Modules, ou de lui-même : quand il dit ne plus rien avoir à
+  faire et qu'il n'a pas de fenêtre, Reflow le ferme.
+- **Au lancement suivant**, il revient comme il était, sans fenêtre. En panne, il en retrouve une
+  pour le dire.
+- Fermer sa fenêtre ne perd rien : Reflow ne demande pas de confirmation.
+- Quand Reflow n'est plus à l'écran, Android peut l'endormir, et ces modules avec elle.
+
+Un module qui ne découpe jamais de surface n'a pas besoin de le demander : il n'a pas de fenêtre à
+fermer.
 
 ### Ce que le noyau dit
 
@@ -544,6 +569,7 @@ typedef struct {
     void (*plein_ecran)(const ReflowNoyau *noyau, bool oui);
     void (*non_enregistre)(const ReflowNoyau *noyau, bool oui);
     uint32_t (*vue)(const ReflowNoyau *noyau);
+    void (*arriere_plan)(const ReflowNoyau *noyau, bool oui);
 } ReflowFenetre;
 ```
 
@@ -579,7 +605,8 @@ d'interface.
 La pièce du système `reflow.applet` a deux fonctions, permises depuis n'importe quel fil :
 `montrer`, avec une icône et un mot, et `retirer`. Le volet est une surface nommée `applet`,
 donnée à `dessiner` comme les autres ; Reflow lui donne la hauteur de son contenu. Un exemplaire
-a un applet au plus. Fermer sa fenêtre l'arrête, et retire l'applet ; la réduire, non. En plein
+a un applet au plus. Fermer sa fenêtre l'arrête, et retire l'applet, sauf s'il continue sans
+elle ; la réduire, non. En plein
 écran, la barre et ses applets sont cachés.
 
 ## 7. Les pannes
@@ -705,5 +732,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.3 | 8 | le mixeur et sa table de mixage, les sons préparés, le son continu | un minuteur qui sonne pendant qu'on joue des notes |
 | 1.4 | suite du 3 | grand texte ; clavier flottant à côté du champ, au fond d'accent | la calculatrice, le minuteur et le carnet |
 | 1.5 | hors contrat | panneau Modules en une ligne par module, les problèmes en tête ; une seule maison dans la barre | un module qui ne compile pas |
+| 1.6 | suite du 1 et du 6 | module unique ; continuer sans fenêtre | un minuteur dont on ferme la fenêtre |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

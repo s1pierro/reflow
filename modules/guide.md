@@ -164,6 +164,21 @@ valeur vient de changer.
 - Reflow choisit les couleurs et les tailles, d'après les réglages de l'utilisateur.
 - Un champ vide montre son libellé ; rempli, il ne montre plus que son texte.
 
+## Un seul exemplaire
+
+Un module s'ouvre autant de fois qu'on veut, chacun avec son état. Pour qu'il n'y en ait qu'un, en
+Rust : `const UNIQUE: bool = true;` dans `impl Module`. En C, `REFLOW_UNIQUE` après `dessiner`,
+dans la table. L'ouvrir encore ramène alors sa fenêtre.
+
+## Continuer sans fenêtre
+
+Fermer la fenêtre arrête l'exemplaire, sauf s'il a dit `noyau.arriere_plan(true)` ; en C,
+`reflow_fenetre(noyau)->arriere_plan(noyau, true)`. Dites-le quand un travail commence, et `false`
+quand il finit : sans fenêtre, Reflow ferme alors l'exemplaire. Montrez un applet pendant ce temps :
+son volet porte le lien qui rouvre la fenêtre.
+
+Le travail se fait dans un fil du module : sans fenêtre, `dessiner` n'est appelée que pour le volet.
+
 ## Un applet dans la barre du bas
 
 `noyau.applet("horloge", "2:30")` montre une icône et un mot dans la barre, même sans fenêtre.
@@ -188,7 +203,7 @@ noyau.son().jouer(effets, ding, 1.0, 1.0, false);
   une fois ou en boucle, à la vitesse voulue ; `arreter` l'éteint.
 - **Un son continu** se calcule au fur et à mesure : un fil du module le verse d'avance
   (`verser`), et regarde ce qui attend (`reste`). S'il est en retard, seule son entrée se tait.
-- Le son continue quand la fenêtre est réduite, et s'arrête quand elle se ferme. À l'arrière-plan,
+- Le son continue quand la fenêtre est réduite, et s'arrête avec l'exemplaire. À l'arrière-plan,
   Android peut endormir Reflow, et le son avec elle.
 - Changer un fichier `.wav` ne demande pas de recompiler le module, seulement de toucher
   « Compiler et charger ».
@@ -227,7 +242,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 |---|---|
 | `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
 | `calculatrice` | grand texte, rangées de boutons, deux surfaces découpées, état gardé |
-| `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie (C) |
+| `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |
 | `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |
 | `gestes` | les gestes, sur une surface graphique |
 | `notes` | un son continu, versé par un fil ; plusieurs doigts à la fois |

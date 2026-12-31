@@ -20,7 +20,7 @@
 //! un exemplaire abandonné, qu'un de ses fils pourrait encore lire.
 
 use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
-use crate::contrat::{TableApplet, TableFenetre, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT};
+use crate::contrat::{TableApplet, TableFenetre, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
 use crate::draw::{Morceau, Rect};
 use crate::fenetres::{bouton_atelier, id_de, Cle, Modele, Titre};
 use crate::graphique::{self, Carnet, Nuanceurs};
@@ -90,6 +90,8 @@ struct Service {
     /// et sa dernière demande de plein écran (1 : tout l'écran, 2 : le rendre).
     minimum: Mutex<(f32, f32)>,
     non_enregistre: AtomicBool,
+    /// Ce qu'il dit de l'arrière-plan : rien (`TU`), oui (`CONTINUE`) ou non (`FINI`).
+    arriere: AtomicU32,
     plein: AtomicU32,
     /// Comment elle se montre : cachée, visible, en plein écran (`contrat::Vue`).
     vue: AtomicU32,
@@ -100,6 +102,11 @@ struct Service {
     /// Ses entrées dans le mixeur, et ses sons.
     poste: Poste,
 }
+
+/// Les réponses d'un exemplaire à « continuer sans fenêtre ? ».
+const TU: u32 = 0;
+const CONTINUE: u32 = 1;
+const FINI: u32 = 2;
 
 impl Service {
     /// L'exemplaire s'arrête : ses images et ses sons aussi.
@@ -190,7 +197,7 @@ extern "C" fn retirer_applet(n: *const TableNoyau) {
     poser_applet(n, None);
 }
 
-static FENETRE: TableFenetre = TableFenetre { contrat: CONTRAT, taille: std::mem::size_of::<TableFenetre>() as u32, minimum, plein_ecran, non_enregistre, vue };
+static FENETRE: TableFenetre = TableFenetre { contrat: CONTRAT, taille: std::mem::size_of::<TableFenetre>() as u32, minimum, plein_ecran, non_enregistre, vue, arriere_plan };
 
 extern "C" fn minimum(n: *const TableNoyau, largeur: f32, hauteur: f32) {
     let borne = |v: f32| if v.is_finite() { v.clamp(0.0, 4000.0) } else { 0.0 };
@@ -211,6 +218,14 @@ extern "C" fn plein_ecran(n: *const TableNoyau, oui: bool) {
 
 extern "C" fn non_enregistre(n: *const TableNoyau, oui: bool) {
     unsafe { &*(n as *const Service) }.non_enregistre.store(oui, Relaxed);
+}
+
+extern "C" fn arriere_plan(n: *const TableNoyau, oui: bool) {
+    let (s, dit) = (unsafe { &*(n as *const Service) }, if oui { CONTINUE } else { FINI });
+    // Sans fenêtre, il se peut qu'il doive se fermer
+    if s.arriere.swap(dit, Relaxed) != dit {
+        crate::android::reveiller();
+    }
 }
 
 extern "C" fn vue(n: *const TableNoyau) -> u32 {
@@ -242,7 +257,7 @@ impl Vivant {
             panne: dire_panne,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place) }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place) }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -274,6 +289,9 @@ impl Vivant {
     }
     fn ligne(&self) -> String {
         verrou(&self.service().ligne).clone()
+    }
+    fn arriere(&self) -> u32 {
+        self.service().arriere.load(Relaxed)
     }
     fn arbre(&self) -> Option<Arc<Noeud>> {
         verrou(&self.service().arbre).clone()
@@ -327,6 +345,8 @@ struct Exemplaire {
     retenu: Option<u64>,
     /// Il avait une fenêtre : en panne, il la garde pour le dire.
     fenetre: bool,
+    /// On a fermé sa fenêtre, et il continue sans elle.
+    sans: bool,
     /// Les parts des surfaces que l'utilisateur a changées.
     parts: Parts,
     /// La limite tenue du doigt, et l'écart du doigt à elle.
@@ -350,20 +370,22 @@ const MINI: f32 = 48.0;
 
 impl Exemplaire {
     fn neuf(numero: u32, etat: String) -> Exemplaire {
-        Exemplaire { numero, vivant: None, etat, panne: None, retenu: None, fenetre: false, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut(), souvenir: None, touchables: Vec::new(), elements: Vec::new(), montre: false }
+        Exemplaire { numero, vivant: None, etat, panne: None, retenu: None, fenetre: false, sans: false, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut(), souvenir: None, touchables: Vec::new(), elements: Vec::new(), montre: false }
     }
     fn a_fenetre(&self) -> bool {
-        self.vivant.map_or(self.fenetre && self.panne.is_some(), |v| v.arbre().is_some())
+        self.vivant.map_or(self.fenetre && self.panne.is_some(), |v| !self.sans && v.arbre().is_some())
     }
     fn abandonner(&mut self, panne: String) {
-        self.fenetre = self.a_fenetre();
+        // Sans fenêtre, il en retrouve une pour dire sa panne
+        self.fenetre = self.a_fenetre() || self.sans;
+        self.sans = false;
         self.panne = Some(panne);
         if let Some(v) = self.vivant.take() {
             v.service().rendre();
         }
     }
     fn retenir(&mut self, empreinte: u64, panne: String) {
-        (self.retenu, self.panne, self.fenetre) = (Some(empreinte), Some(panne), true);
+        (self.retenu, self.panne, self.fenetre, self.sans) = (Some(empreinte), Some(panne), true, false);
     }
     /// Relève la panne qu'un appel, ou un fil du module, a pu déclarer ; sinon, l'état.
     fn relever(&mut self) {
@@ -382,9 +404,16 @@ impl Exemplaire {
         (self.panne, self.retenu) = (None, None);
         self.dessine = std::ptr::null_mut();
         match Vivant::creer(c, self.numero, &self.etat) {
-            Ok(v) => self.vivant = Some(v),
+            Ok(v) => self.poser(v),
             Err(p) => self.panne = Some(p),
         }
+    }
+    fn poser(&mut self, v: Vivant) {
+        // Il continuait sans fenêtre : c'est à lui de dire quand il a fini
+        if self.sans {
+            _ = v.service().arriere.compare_exchange(TU, CONTINUE, Relaxed, Relaxed);
+        }
+        self.vivant = Some(v);
     }
 }
 
@@ -430,6 +459,8 @@ pub struct VueExemplaire {
     pub en_marche: bool,
     /// Il a une fenêtre, où il se relance et se ferme.
     pub fenetre: bool,
+    /// Il continue sans la fenêtre qu'on lui a fermée.
+    pub sans: bool,
     pub ligne: String,
     pub panne: Option<String>,
     /// Pourquoi le dernier découpage demandé a été refusé.
@@ -533,6 +564,8 @@ impl Noyau {
                 if let Some((r, p)) = tete.iter().find(|(c, _)| *c == cle).and_then(|(_, v)| lire_panne(v)) {
                     e.retenir(r, p);
                 }
+                let cle = format!("sans-fenetre {nom}.{numero}");
+                e.sans = e.retenu.is_none() && tete.iter().any(|(c, _)| *c == cle);
                 m.exemplaires.push(e);
             }
         }
@@ -626,6 +659,11 @@ impl Noyau {
             for e in m.exemplaires.iter().filter(|e| !e.parts.is_empty()) {
                 let p: Vec<String> = e.parts.iter().map(|(c, v)| format!("{c} {v:.4}")).collect();
                 r += &format!("parts {}.{} = {}\n", m.nom, e.numero, p.join(", "));
+            }
+        }
+        for m in &self.modules {
+            for e in m.exemplaires.iter().filter(|e| e.sans) {
+                r += &format!("sans-fenetre {}.{} = oui\n", m.nom, e.numero);
             }
         }
         // Une panne qui a arrêté Reflow se retient d'un lancement à l'autre
@@ -734,7 +772,8 @@ impl Noyau {
 
     /// Le cœur du remplacement à chaud ; dit ce qui a été fait, ou pourquoi rien ne change.
     pub fn installer(&mut self, nom: &str, o: Ouvert) -> Result<String, String> {
-        verifier(o.table.contrat, o.table.taille as usize, std::mem::size_of::<TableModule>(), o.table.nom, nom)?;
+        // `options` est venu après : une table d'avant reste bonne
+        verifier(o.table.contrat, o.table.taille as usize, std::mem::offset_of!(TableModule, options), o.table.nom, nom)?;
         let mut en_place = Vec::new();
         for (n, empreinte, t) in &o.pieces {
             verifier(t.contrat, t.taille as usize, std::mem::size_of::<TablePiece>(), t.nom, n).map_err(|e| format!("pièce {n} : {e}"))?;
@@ -798,7 +837,10 @@ impl Noyau {
                 v.detruire();
             }
             match n {
-                Ok(v) => (e.vivant, e.panne) = (Some(v), None),
+                Ok(v) => {
+                    e.poser(v);
+                    e.panne = None;
+                }
                 Err(p) => e.panne = Some(p),
             }
         }
@@ -826,8 +868,22 @@ impl Noyau {
         }
     }
 
-    /// Un exemplaire de plus, à l'état vide.
+    /// L'exemplaire à montrer plutôt que d'en ouvrir un autre, si ce module n'en veut qu'un.
+    pub fn unique(&self, nom: &str) -> Option<Cle> {
+        let m = self.modules.iter().find(|m| m.nom == nom)?;
+        let t = m.charge.as_ref()?.table;
+        // Une table d'avant la 1.6 s'arrête avant ses options
+        let unique = t.taille as usize >= std::mem::size_of::<TableModule>() && t.options & UNIQUE != 0;
+        m.exemplaires.first().filter(|_| unique).map(|e| (m.nom.clone(), e.numero))
+    }
+
+    /// Un exemplaire de plus, à l'état vide ; ou celui qui est déjà là, si le module n'en veut
+    /// qu'un.
     pub fn ouvrir(&mut self, nom: &str) -> Result<u32, String> {
+        if let Some(c) = self.unique(nom) {
+            self.rouvrir(&c);
+            return Ok(c.1);
+        }
         let m = self.modules.iter_mut().find(|m| m.nom == nom).ok_or(format!("module inconnu : {nom}"))?;
         let c = m.charge.as_ref().ok_or("ce module n'est pas chargé")?;
         let numero = m.exemplaires.iter().map(|e| e.numero).max().unwrap_or(0) + 1;
@@ -846,7 +902,40 @@ impl Noyau {
     /// La fenêtre de cet exemplaire a-t-elle encore lieu d'être ? Oui s'il attend son module ou
     /// s'il est en panne ; non s'il est fermé, ou en marche sans surface.
     pub fn garde(&self, c: &Cle) -> bool {
-        self.modules.iter().find(|m| m.nom == c.0).and_then(|m| m.exemplaires.iter().find(|e| e.numero == c.1)).is_some_and(|e| e.vivant.is_none_or(|v| v.arbre().is_some()))
+        self.modules.iter().find(|m| m.nom == c.0).and_then(|m| m.exemplaires.iter().find(|e| e.numero == c.1)).is_some_and(|e| e.vivant.is_none() || e.a_fenetre())
+    }
+
+    /// Cet exemplaire continue sans la fenêtre qu'on lui a fermée.
+    pub fn sans_fenetre(&self, c: &Cle) -> bool {
+        self.modules.iter().find(|m| m.nom == c.0).is_some_and(|m| m.exemplaires.iter().any(|e| e.numero == c.1 && e.sans))
+    }
+
+    /// Lui rend sa fenêtre.
+    pub fn rouvrir(&mut self, c: &Cle) {
+        if let Ok((_, e)) = self.exemplaire(&c.0, c.1) {
+            e.sans = false;
+            crate::android::reveiller();
+        }
+    }
+
+    /// Sa fenêtre se ferme : il s'arrête et son état est oublié, sauf s'il a dit continuer sans
+    /// elle.
+    pub fn fermer_fenetre(&mut self, c: &Cle) -> Result<(), String> {
+        let (_, e) = self.exemplaire(&c.0, c.1)?;
+        if e.vivant.is_some_and(|v| v.arriere() == CONTINUE) {
+            (e.sans, e.souvenir) = (true, None);
+            return Ok(());
+        }
+        self.fermer(&c.0, c.1)
+    }
+
+    /// Ferme ceux qui ont fini leur travail et n'ont pas de fenêtre.
+    pub fn finir(&mut self) {
+        let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().map(move |e| (m, e)));
+        let finis: Vec<Cle> = tous.filter(|(_, e)| !e.a_fenetre() && e.vivant.is_some_and(|v| v.arriere() == FINI)).map(|(m, e)| (m.nom.clone(), e.numero)).collect();
+        for c in finis {
+            _ = self.fermer(&c.0, c.1);
+        }
     }
 
     fn vivant(&self, c: &Cle) -> Option<Vivant> {
@@ -864,7 +953,7 @@ impl Noyau {
 
     /// Fermer sa fenêtre perdrait un travail.
     pub fn non_enregistre(&self, c: &Cle) -> bool {
-        self.vivant(c).is_some_and(|v| v.service().non_enregistre.load(Relaxed))
+        self.vivant(c).is_some_and(|v| v.service().non_enregistre.load(Relaxed) && v.arriere() != CONTINUE)
     }
 
     /// Les applets de la barre du bas, dans l'ordre des modules.
@@ -931,6 +1020,7 @@ impl Noyau {
                 let (titre, version) = unsafe { (c.table.titre.lire(), c.table.version.lire()) };
                 let n = m.exemplaires.iter().filter(|e| e.a_fenetre()).count();
                 let ouvert = match n {
+                    0 if m.exemplaires.iter().any(|e| e.vivant.is_some()) => " · sans fenêtre".into(),
                     0 => String::new(),
                     1 => " · 1 fenêtre".into(),
                     n => format!(" · {n} fenêtres"),
@@ -1193,7 +1283,7 @@ impl Noyau {
                 dit: m.dit.clone(),
                 erreur: m.erreur.clone(),
                 precedente: self.versions.a_precedente(&m.nom),
-                exemplaires: m.exemplaires.iter().map(|e| VueExemplaire { numero: e.numero, en_marche: e.vivant.is_some(), fenetre: e.vivant.map_or(e.fenetre, |v| v.arbre().is_some()), ligne: e.vivant.map(|v| v.ligne()).unwrap_or_default(), panne: e.panne.clone(), refus: e.vivant.and_then(|v| verrou(&v.service().refus).clone()), refuses: e.vivant.map(|v| v.service().refuses()).unwrap_or_default() }).collect(),
+                exemplaires: m.exemplaires.iter().map(|e| VueExemplaire { numero: e.numero, en_marche: e.vivant.is_some(), fenetre: e.vivant.map_or(e.fenetre, |_| e.a_fenetre()), sans: e.sans, ligne: e.vivant.map(|v| v.ligne()).unwrap_or_default(), panne: e.panne.clone(), refus: e.vivant.and_then(|v| verrou(&v.service().refus).clone()), refuses: e.vivant.map(|v| v.service().refuses()).unwrap_or_default() }).collect(),
             })
             .collect()
     }
@@ -1220,7 +1310,7 @@ impl Noyau {
             for e in &m.exemplaires {
                 r += &match &e.panne {
                     Some(p) => format!("  exemplaire {} en panne : {}\n", e.numero, p.replace('\n', "\n    ")),
-                    None if e.en_marche => format!("  exemplaire {} : {}\n", e.numero, e.ligne),
+                    None if e.en_marche => format!("  exemplaire {} : {}{}\n", e.numero, e.ligne, if e.sans { " (sans fenêtre)" } else { "" }),
                     None => format!("  exemplaire {} en attente\n", e.numero),
                 };
                 if let Some(x) = &e.refus {

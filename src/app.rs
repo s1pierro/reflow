@@ -473,13 +473,32 @@ impl App {
         let (d, col) = (cx.dp, cx.couleurs());
         let marge = 6.0 * d;
         let w = (320.0 * d * cx.theme.texte).min(r.w - 2.0 * marge);
-        let h = self.hauteur_volet.max(64.0 * d).min(r.h * 0.7);
+        // Sous le volet d'un exemplaire sans fenêtre, de quoi la rouvrir
+        let sans = self.volet.clone().filter(|c| self.noyau.sans_fenetre(c));
+        let bas = if sans.is_some() { cx.commande() } else { 0.0 };
+        let h = (self.hauteur_volet.max(64.0 * d) + bas).min(r.h * 0.7);
         let x = (self.ancre.right() - w).min(r.right() - w - marge).max(r.x + marge);
         let m = Rect::new(x.round(), (r.bottom() - h - marge).round(), w, h.round());
         cx.ui.region_add(sub_id(VOLET, 1), m, crate::ui::Sense::Sink);
+        let lien = Rect::new(m.x, m.bottom() - bas, m.w, bas);
+        if let Some(c) = sans.as_ref().filter(|_| cx.ui.click(sub_id(VOLET, 2), lien, None)) {
+            self.noyau.rouvrir(c);
+            self.fenetres.amener(&Vue::Module(c.clone()));
+            self.volet = None;
+            crate::android::reveiller();
+            return;
+        }
         cx.dl.shadow(Rect::new(m.x, m.y + 2.0 * d, m.w, m.h), 10.0 * d, 10.0 * d, col.ombre);
         cx.dl.rrect(Rect::new(m.x - d, m.y - d, m.w + 2.0 * d, m.h + 2.0 * d), 11.0 * d, col.ligne);
         cx.dl.rrect(m, 10.0 * d, col.surface);
+        if sans.is_some() {
+            if cx.ui.pressed(sub_id(VOLET, 2)) {
+                cx.dl.rrect(lien.inset(3.0 * d), 8.0 * d, col.puce);
+            }
+            cx.dl.rrect(Rect::new(lien.x, lien.y, lien.w, d.max(1.0)), 0.0, col.ligne);
+            cx.centered(lien, "Ouvrir la fenêtre", 15.0, col.accent);
+        }
+        let m = Rect::new(m.x, m.y, m.w, m.h - bas);
         let hauteur = match self.volet.clone() {
             Some(c) => self.noyau.volet(cx, &mut self.scrolls, &c, m),
             None => self.table.montrer(cx, &mut self.scrolls, m),
@@ -685,11 +704,20 @@ impl App {
             } else {
                 cx.paragraph(b, &format!("{}. En attente du module, son état est gardé.", e.numero));
             }
+            if e.sans {
+                liens.push("Ouvrir la fenêtre");
+            }
             if !e.fenetre {
-                liens.push("Fermer");
+                liens.push(if e.en_marche { "Arrêter" } else { "Fermer" });
             }
             let fait = match cx.liens(b, sub_id(base, 10 + e.numero as usize), &liens).map(|i| liens[i]) {
-                Some("Fermer") => self.noyau.fermer(&m.nom, e.numero),
+                Some("Fermer" | "Arrêter") => self.noyau.fermer(&m.nom, e.numero),
+                Some("Ouvrir la fenêtre") => {
+                    let c = (m.nom.clone(), e.numero);
+                    self.noyau.rouvrir(&c);
+                    self.fenetres.amener(&Vue::Module(c));
+                    Ok(())
+                }
                 Some(l) => self.noyau.relancer(&m.nom, e.numero, l == "Relancer"),
                 None => Ok(()),
             };
@@ -942,7 +970,13 @@ impl App {
                 let entier = |i: usize| m.get(i).map_or(Ok(1), |v| v.parse::<u32>().map_err(|_| format!("« {v} » : un nombre entier")));
                 let n = entier(2)?;
                 match m[0].as_str() {
-                    "ouvrir" => drop(self.noyau.ouvrir(nom)?),
+                    "ouvrir" => {
+                        let deja = self.noyau.unique(nom);
+                        self.noyau.ouvrir(nom)?;
+                        if let Some(c) = deja {
+                            self.fenetres.amener(&Vue::Module(c));
+                        }
+                    }
                     "relancer" => self.noyau.relancer(nom, n, true)?,
                     _ => self.noyau.fermer(nom, n)?,
                 }

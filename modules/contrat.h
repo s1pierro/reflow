@@ -65,7 +65,12 @@ typedef struct {
     /* Remplit une surface de la fenêtre. Appelée à chaque image, pour chaque surface ; NULL
      * pour un module sans fenêtre. */
     void (*dessiner)(ReflowExemplaire *e, const ReflowSurface *s);
+    /* REFLOW_UNIQUE, ou rien */
+    uint32_t options;
 } ReflowModule;
+
+/* Un seul exemplaire à la fois : l'ouvrir encore ramène sa fenêtre */
+enum { REFLOW_UNIQUE = 1 };
 
 /* `nom` est celui du fichier de la pièce ; `fonctions`, une table décrite dans `commun`,
  * dont chaque fonction reçoit d'abord le noyau */
@@ -103,6 +108,10 @@ typedef struct {
     void (*non_enregistre)(const ReflowNoyau *noyau, bool oui);
     /* REFLOW_CACHEE, REFLOW_VISIBLE ou REFLOW_PLEIN_ECRAN */
     uint32_t (*vue)(const ReflowNoyau *noyau);
+    /* Dit s'il y a un travail à continuer sans fenêtre : la fermer n'arrête alors pas
+     * l'exemplaire. Peut changer à tout moment ; sans fenêtre, dire non le ferme. Montrez un
+     * applet, pour qu'on le retrouve. */
+    void (*arriere_plan)(const ReflowNoyau *noyau, bool oui);
 } ReflowFenetre;
 
 /* `reflow.applet` : une icône et un mot dans la barre du bas, même sans fenêtre, et depuis

@@ -706,15 +706,22 @@ impl Cx<'_> {
         let hc = (self.commande() * 0.35).round();
         let largeur = n as f32 * (col + ecart) + suite;
         let h = hc * 2.0 + col;
-        // L'intitulé à gauche, coupé à la largeur laissée par les molettes
-        let px = self.px(16.0);
-        let lignes = self.text.wrap(label, px, (b.w - largeur - 2.0 * ecart).max(20.0 * d));
-        let pas = (22.0 * d * self.theme.texte).round();
+        // L'intitulé à gauche, à la ligne dans la largeur laissée par les molettes. Un mot trop
+        // long n'est pas coupé : l'intitulé rétrécit un peu, sinon il passe au-dessus
+        let place = b.w - largeur - 2.0 * ecart;
+        let mut mot = |taille: f32| label.split_whitespace().map(|m| self.measure(m, taille)).fold(0.0, f32::max);
+        let grand = mot(16.0);
+        let reduit = if grand > place { (16.0 * place / grand).floor().clamp(12.0, 16.0) } else { 16.0 };
+        let dessus = mot(reduit) > place;
+        let taille = if dessus { 16.0 } else { reduit };
+        let px = self.px(taille);
+        let lignes = self.text.wrap(label, px, if dessus { b.w } else { place });
+        let pas = (22.0 * d * self.theme.texte * taille / 16.0).round();
         let ht = lignes.len() as f32 * pas;
-        let total = h.max(ht);
-        let (y0, yt) = (b.y + ecart + (total - h) / 2.0, b.y + ecart + (total - ht) / 2.0);
+        let total = if dessus { h + ht } else { h.max(ht) };
+        let (y0, yt) = if dessus { (b.y + ecart + ht, b.y + ecart) } else { (b.y + ecart + (total - h) / 2.0, b.y + ecart + (total - ht) / 2.0) };
         for (k, l) in lignes.iter().enumerate() {
-            self.label(b.x, yt + (k as f32 + 0.5) * pas, l, 16.0, c.texte);
+            self.label(b.x, yt + (k as f32 + 0.5) * pas, l, taille, c.texte);
         }
         let m = 10f64.powi(decimales as i32);
         // Une valeur absurde se montre comme zéro

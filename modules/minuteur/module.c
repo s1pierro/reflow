@@ -1,5 +1,7 @@
 /* Un minuteur : des molettes, un menu d'actions, et un fil qui met à jour l'applet chaque
- * seconde, même si la fenêtre est réduite. À la fin, il sonne.
+ * seconde. À la fin, il sonne.
+ *
+ * Tant qu'il compte, il continue sans fenêtre : l'applet la rouvre. Il n'y en a qu'un à la fois.
  *
  * L'état garde l'heure de la fin, pas le temps qui reste : le minuteur continue si Reflow est
  * fermée puis relancée. */
@@ -53,13 +55,14 @@ static void ecrire_reste(int64_t fin, char *t, size_t n) {
     else snprintf(t, n, "Terminé");
 }
 
-/* La ligne d'état et l'applet */
+/* La ligne d'état, l'applet, et s'il continue sans fenêtre */
 static void dire(const ReflowExemplaire *e) {
     char t[40] = "";
     if (e->fin) ecrire_reste(e->fin, t, sizeof t);
     e->noyau->ligne(e->noyau, T(t));
     if (e->fin) reflow_applet(e->noyau)->montrer(e->noyau, T("horloge"), T(t));
     else reflow_applet(e->noyau)->retirer(e->noyau);
+    reflow_fenetre(e->noyau)->arriere_plan(e->noyau, e->fin != 0);
     e->noyau->reveiller();
 }
 
@@ -148,7 +151,7 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
         char t[40];
         ecrire_reste(fin, t, sizeof t);
         ui->grand_texte(s, T(t), REFLOW_CENTRE);
-        if (ui->bouton(s, T(fin > (int64_t)time(NULL) ? "Arrêter" : "Recommencer"))) fin = 0;
+        if (ui->bouton(s, T(fin > (int64_t)time(NULL) ? "Arrêter" : "D'accord"))) fin = 0;
     } else {
         ui->rangee(s, NULL, 2);
         ui->molettes(s, T("Durée"), T("min"), &e->minutes, 2, 0);
@@ -171,8 +174,8 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
 
 static const ReflowModule MODULE = {
     REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("minuteur"), REFLOW_T("Minuteur"), REFLOW_T("3"),
-    creer, sauver, detruire, dessiner,
+    REFLOW_T("minuteur"), REFLOW_T("Minuteur"), REFLOW_T("4"),
+    creer, sauver, detruire, dessiner, REFLOW_UNIQUE,
 };
 
 const ReflowModule *reflow_module(void) { return &MODULE; }

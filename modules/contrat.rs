@@ -65,8 +65,13 @@ pub struct TableModule {
     pub detruire: extern "C" fn(*mut c_void),
     /// Remplit une surface de la fenêtre. Absente, le module n'a rien à montrer.
     pub dessiner: Option<extern "C" fn(*mut c_void, *const TableSurface)>,
+    /// `UNIQUE`, ou zéro. Depuis la 1.6 : une table plus ancienne s'arrête avant.
+    pub options: u32,
 }
 unsafe impl Sync for TableModule {}
+
+/// Option d'un module : un seul exemplaire à la fois.
+pub const UNIQUE: u32 = 1;
 
 #[repr(C)]
 pub struct TablePiece {
@@ -111,6 +116,7 @@ pub struct TableFenetre {
     pub plein_ecran: extern "C" fn(*const TableNoyau, bool),
     pub non_enregistre: extern "C" fn(*const TableNoyau, bool),
     pub vue: extern "C" fn(*const TableNoyau) -> u32,
+    pub arriere_plan: extern "C" fn(*const TableNoyau, bool),
 }
 
 /// La pièce du système `reflow.applet`.
@@ -386,6 +392,14 @@ impl Noyau {
     pub fn non_enregistre(&self, oui: bool) {
         if let Some(f) = self.fenetre() {
             (f.non_enregistre)(self.0, oui)
+        }
+    }
+    /// Dit s'il y a un travail à continuer sans fenêtre : la fermer n'arrête alors pas
+    /// l'exemplaire. Peut changer à tout moment, depuis n'importe quel fil ; sans fenêtre, dire
+    /// non le ferme. Montrez un applet, pour qu'on le retrouve.
+    pub fn arriere_plan(&self, oui: bool) {
+        if let Some(f) = self.fenetre() {
+            (f.arriere_plan)(self.0, oui)
         }
     }
     /// Comment se montre la fenêtre : utile à un fil qui travaille pendant qu'elle est cachée.
@@ -827,6 +841,8 @@ pub trait Module: Sized + 'static {
     const NOM: &'static str;
     const TITRE: &'static str;
     const VERSION: &'static str;
+    /// Un seul exemplaire à la fois : l'ouvrir encore ramène sa fenêtre.
+    const UNIQUE: bool = false;
     /// `None` pour refuser : lors d'un remplacement, l'ancienne version reste alors en place.
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Self>;
     fn sauver(&self, etat: &mut Etat);
@@ -898,6 +914,7 @@ pub const fn table<T: Module>() -> TableModule {
         sauver: sauver::<T>,
         detruire: detruire::<T>,
         dessiner: Some(dessiner::<T>),
+        options: if T::UNIQUE { UNIQUE } else { 0 },
     }
 }
 
