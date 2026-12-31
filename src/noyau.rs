@@ -18,8 +18,8 @@
 //! Rien n'est jamais retiré de la mémoire : ni une bibliothèque ouverte, ni la table donnée à
 //! un exemplaire abandonné, qu'un de ses fils pourrait encore lire.
 
-use crate::atelier::{Livraison, Unite};
-use crate::contrat::{TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, CONTRAT};
+use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
+use crate::contrat::{TableFenetre, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, CONTRAT};
 use crate::draw::Rect;
 use crate::fenetres::{bouton_atelier, id_de, Cle, Modele, Titre};
 use crate::graphique::{self, Carnet, Nuanceurs};
@@ -32,6 +32,7 @@ use crate::versions::Registre;
 use crate::widgets::{Cx, Scrolls};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
@@ -69,6 +70,13 @@ struct Service {
     /// Le découpage de la fenêtre, et pourquoi le dernier demandé a été refusé.
     arbre: Mutex<Option<Arc<Noeud>>>,
     refus: Mutex<Option<String>>,
+    /// Ce qu'il dit de sa fenêtre : sa taille minimale en dp, un travail que la fermer perdrait,
+    /// et sa dernière demande de plein écran (1 : tout l'écran, 2 : le rendre).
+    minimum: Mutex<(f32, f32)>,
+    non_enregistre: AtomicBool,
+    plein: AtomicU32,
+    /// Comment elle se montre : cachée, visible, en plein écran (`contrat::Vue`).
+    vue: AtomicU32,
     /// Ce qu'il a confié au processeur graphique.
     carnet: Carnet,
 }
@@ -91,6 +99,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
     let (s, nom) = unsafe { (&*(n as *const Service), nom.lire()) };
     match nom.as_str() {
         "reflow.surfaces" => return &raw const SURFACES as *const c_void,
+        "reflow.fenetre" => return &raw const FENETRE as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
         "reflow.graphique" => return &raw const graphique::TABLE as *const c_void,
         "reflow.tnt" => return &raw const tnt::TABLE as *const c_void,
@@ -125,6 +134,33 @@ extern "C" fn decouper(n: *const TableNoyau, arbre: Texte) -> bool {
     bon
 }
 
+static FENETRE: TableFenetre = TableFenetre { contrat: CONTRAT, taille: std::mem::size_of::<TableFenetre>() as u32, minimum, plein_ecran, non_enregistre, vue };
+
+extern "C" fn minimum(n: *const TableNoyau, largeur: f32, hauteur: f32) {
+    let borne = |v: f32| if v.is_finite() { v.clamp(0.0, 4000.0) } else { 0.0 };
+    let (s, voulu) = (unsafe { &*(n as *const Service) }, (borne(largeur), borne(hauteur)));
+    if std::mem::replace(&mut *verrou(&s.minimum), voulu) != voulu {
+        reveiller();
+    }
+}
+
+extern "C" fn plein_ecran(n: *const TableNoyau, oui: bool) {
+    let s = unsafe { &*(n as *const Service) };
+    s.plein.store(if oui { 1 } else { 2 }, Relaxed);
+    // Rendre l'écran peut se demander de n'importe où ; le prendre, seulement en dessinant
+    if !oui && s.vue.load(Relaxed) == 2 {
+        reveiller();
+    }
+}
+
+extern "C" fn non_enregistre(n: *const TableNoyau, oui: bool) {
+    unsafe { &*(n as *const Service) }.non_enregistre.store(oui, Relaxed);
+}
+
+extern "C" fn vue(n: *const TableNoyau) -> u32 {
+    unsafe { &*(n as *const Service) }.vue.load(Relaxed)
+}
+
 extern "C" fn ecrire(sortie: *mut c_void, t: Texte) {
     unsafe { (*(sortie as *mut String)).push_str(&t.lire()) }
 }
@@ -149,9 +185,11 @@ impl Vivant {
             panne: dire_panne,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone()) }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), plein: AtomicU32::new(0), vue: AtomicU32::new(0), carnet: Carnet::new(c.nuanceurs.clone()) }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
+        // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
+        v.service().plein.store(0, Relaxed);
         let r = match v.panne() {
             Some(p) => Err(p),
             None if v.corps.is_null() => Err("le module a refusé cet état".into()),
@@ -336,6 +374,8 @@ pub struct Noyau {
     versions: Registre,
     /// Ce qui a arrêté Reflow la dernière fois, si aucun module n'est en cause.
     pub arret: Option<String>,
+    /// Reflow s'est arrêtée dès son lancement, sans coupable connu : ne pas relancer les modules.
+    prudent: bool,
 }
 
 /// Ce que demande la fenêtre d'un exemplaire en panne.
@@ -393,7 +433,8 @@ impl Noyau {
     pub fn constater(&mut self, c: Constat) {
         crate::android::log(&format!("dernier arrêt : {}", c.texte.replace('\n', " ")));
         let Some(nom) = c.module else {
-            self.arret = Some(c.texte);
+            self.prudent = c.tot;
+            self.arret = Some(if c.tot { format!("{}\nC'était au lancement : les modules n'ont pas été relancés. « Compiler et charger » les relance.", c.texte) } else { c.texte });
             return;
         };
         self.versions.marquer(&nom, false);
@@ -408,6 +449,17 @@ impl Noyau {
             m.exemplaires.push(Exemplaire::neuf(c.numero.max(1), String::new()));
         }
         m.exemplaires.iter_mut().filter(|e| c.numero == 0 || e.numero == c.numero).for_each(|e| e.retenir(c.empreinte, c.texte.clone()));
+    }
+
+    /// Relance les modules tels qu'ils étaient en place, sans rien compiler : ceux qui avaient une
+    /// fenêtre la retrouvent.
+    pub fn relancer_tous(&mut self, l: &Lieux) {
+        if self.prudent {
+            return;
+        }
+        for x in deja_en_place(l, &self.versions) {
+            self.livrer(x, &l.outils());
+        }
     }
 
     /// Note les versions qui ont fait leurs preuves, et celles qui sont tombées en panne.
@@ -558,6 +610,7 @@ impl Noyau {
             en_place.push(EnPlace { nom: n.clone(), empreinte: *empreinte, fonctions: t.fonctions });
         }
         let codes: Vec<u64> = [o.empreinte].into_iter().chain(en_place.iter().map(|p| p.empreinte)).collect();
+        let connu = self.versions.connait(nom);
         let m = self.module(nom);
         m.exemplaires.iter_mut().for_each(|e| e.relever());
 
@@ -583,7 +636,8 @@ impl Noyau {
 
         let neuve = Charge { nom: nom.into(), empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)), nuanceurs: m.nuanceurs.clone() };
         let premiere = m.charge.is_none();
-        if premiere && m.exemplaires.is_empty() {
+        // Un module tout neuf se montre ; un module connu ne rouvre pas une fenêtre qu'on a fermée
+        if premiere && !connu && m.exemplaires.is_empty() {
             m.exemplaires.push(Exemplaire::neuf(1, String::new()));
         }
         let mut nouveaux = Vec::new();
@@ -657,6 +711,44 @@ impl Noyau {
     /// s'il est en panne ; non s'il est fermé, ou en marche sans surface.
     pub fn garde(&self, c: &Cle) -> bool {
         self.modules.iter().find(|m| m.nom == c.0).and_then(|m| m.exemplaires.iter().find(|e| e.numero == c.1)).is_some_and(|e| e.vivant.is_none_or(|v| v.arbre().is_some()))
+    }
+
+    fn vivant(&self, c: &Cle) -> Option<Vivant> {
+        self.modules.iter().find(|m| m.nom == c.0)?.exemplaires.iter().find(|e| e.numero == c.1)?.vivant
+    }
+
+    pub fn en_marche(&self, c: &Cle) -> bool {
+        self.vivant(c).is_some()
+    }
+
+    /// La taille minimale que demande cet exemplaire, en dp ; zéro s'il n'en demande pas.
+    pub fn minimum(&self, c: &Cle) -> (f32, f32) {
+        self.vivant(c).map_or((0.0, 0.0), |v| *verrou(&v.service().minimum))
+    }
+
+    /// Fermer sa fenêtre perdrait un travail.
+    pub fn non_enregistre(&self, c: &Cle) -> bool {
+        self.vivant(c).is_some_and(|v| v.service().non_enregistre.load(Relaxed))
+    }
+
+    /// Les demandes de plein écran depuis la dernière image : vrai pour le prendre, faux pour le
+    /// rendre.
+    pub fn demandes_plein(&self) -> Vec<(Cle, bool)> {
+        let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
+        tous.filter_map(|(m, n, v)| match v.service().plein.swap(0, Relaxed) {
+            0 => None,
+            d => Some(((m.nom.clone(), n), d == 1)),
+        })
+        .collect()
+    }
+
+    /// Dit à chaque exemplaire comment sa fenêtre se montre.
+    pub fn dire_vues(&self, vue: impl Fn(&Cle) -> u32) {
+        for m in &self.modules {
+            for (n, v) in m.exemplaires.iter().filter_map(|e| Some((e.numero, e.vivant?))) {
+                v.service().vue.store(vue(&(m.nom.clone(), n)), Relaxed);
+            }
+        }
     }
 
     /// Les modules chargés, à ouvrir depuis l'Accueil ou le menu d'une fenêtre.
@@ -1219,7 +1311,7 @@ mod tests {
         std::fs::write(&f, "[compteur 1]\nvaleur = 5\n\n[compteur 2]\nvaleur = 7\n").unwrap();
         let mut n = Noyau::default();
         n.retrouver(&f);
-        n.constater(Constat { module: Some("compteur".into()), numero: 2, empreinte: 3, ouverture: false, texte: "Faute.\nDans C:\\pas".into() });
+        n.constater(Constat { module: Some("compteur".into()), numero: 2, empreinte: 3, ouverture: false, tot: false, texte: "Faute.\nDans C:\\pas".into() });
         n.enregistrer();
         // Retenu d'un lancement à l'autre ; l'autre exemplaire repart
         let mut n = Noyau::default();
@@ -1236,6 +1328,16 @@ mod tests {
         b.toucher(&mut n, "compteur", 2, "Avancer");
         assert_eq!(ligne(&n, 1), "v2 : 8");
         std::fs::remove_file(f).unwrap();
+    }
+
+    #[test]
+    fn un_module_connu_ne_rouvre_pas_sa_fenetre() {
+        let mut n = Noyau::default();
+        n.versions.installer("compteur", Vec::new());
+        n.installer("compteur", o(1, &V1, 1, &UN)).unwrap();
+        assert!(n.vues()[0].charge && n.fenetres().is_empty());
+        assert_eq!(n.ouvrir("compteur"), Ok(1));
+        assert_eq!(n.fenetres().len(), 1);
     }
 
     #[test]

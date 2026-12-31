@@ -10,6 +10,9 @@
 //! Toucher le titre ouvre le menu : ce que la fenêtre montre, la partager en deux, la fermer.
 //! Une fenêtre montre un exemplaire de module, ou l'Accueil, d'où l'on en ouvre un.
 //!
+//! En **plein écran**, une seule fenêtre se montre, sans barre ; les autres attendent. Ce n'est
+//! jamais écrit : au lancement, Reflow retrouve la disposition d'avant.
+//!
 //! La disposition s'écrit en texte, comme dans Flow : `C0.4000(F1:accueil,F2:jeu.1)`, ou
 //! `libre(F1:accueil 0.05 0.05 0.5 0.6;F2:jeu.1 …)` de l'arrière vers l'avant.
 
@@ -42,6 +45,7 @@ const MENU: Id = id("fenetre/menu");
 const LIGNE_MENU: Id = id("fenetre/ligne-menu");
 const TACHES: Id = id("fenetre/taches");
 const ACCUEIL: Id = id("fenetre/accueil");
+const CONFIRMER: Id = id("fenetre/confirmer");
 
 /// Ce que montre une fenêtre.
 #[derive(Clone, PartialEq, Debug)]
@@ -125,11 +129,42 @@ pub struct Modele {
 }
 
 /// Ce que demandent le menu et l'Accueil.
+#[derive(Clone, PartialEq, Debug)]
 enum Demande {
     Ouvrir(FenetreId, String),
     Accueil(FenetreId),
     Scinder(FenetreId, bool),
+    PleinEcran(FenetreId),
     Fermer(FenetreId),
+}
+
+impl Demande {
+    /// La fenêtre dont le contenu serait fermé.
+    fn ferme(&self) -> Option<FenetreId> {
+        match self {
+            Demande::Ouvrir(f, _) | Demande::Accueil(f) | Demande::Fermer(f) => Some(*f),
+            Demande::Scinder(..) | Demande::PleinEcran(_) => None,
+        }
+    }
+}
+
+/// Ce qu'il faut au moins à certaines fenêtres, barre comprise, en pixels.
+type Besoins = [(FenetreId, (f32, f32))];
+
+fn besoin(b: &Besoins, f: FenetreId) -> (f32, f32) {
+    b.iter().find(|x| x.0 == f).map_or((0.0, 0.0), |x| x.1)
+}
+
+/// La part de la première moitié, une fois servi ce qu'il faut à chacune sur cette longueur.
+fn part(ratio: f32, long: f32, a: f32, b: f32) -> f32 {
+    if long <= 0.0 || a + b <= 0.0 {
+        ratio
+    } else if a + b >= long {
+        // Pas assez de place pour les deux : chacune à proportion
+        (a / (a + b)).clamp(MIN, MAX)
+    } else {
+        ratio.clamp(a / long, 1.0 - b / long)
+    }
 }
 
 /// Un geste en cours sur une fenêtre, et l'écart du doigt à ce qu'il tient.
@@ -144,6 +179,13 @@ pub struct Fenetres {
     tirage: Prise,
     menu: Option<FenetreId>,
     menu_defile: f32,
+    /// Celle qui prend tout l'écran.
+    plein: Option<FenetreId>,
+    /// La dernière fenêtre où un doigt s'est posé.
+    touchee: Option<FenetreId>,
+    /// Une fermeture qui perdrait un travail : elle attend une réponse.
+    confirmer: Option<Demande>,
+    besoins: Vec<(FenetreId, (f32, f32))>,
     /// L'espace et les fenêtres de la dernière image.
     rect: Rect,
     placees: Vec<Placee>,
@@ -175,13 +217,30 @@ fn cadre_libre(p: [f32; 4], r: Rect) -> Rect {
 }
 
 impl Noeud {
-    fn disposer(&self, r: Rect, sortie: &mut Vec<(FenetreId, Vue, Rect)>) {
+    /// Ce qu'il faut à toutes ses fenêtres : (largeur, hauteur).
+    fn besoin(&self, m: &Besoins) -> (f32, f32) {
+        match self {
+            Noeud::Fenetre { id, .. } => besoin(m, *id),
+            Noeud::Partage { colonnes, a, b, .. } => {
+                let (a, b) = (a.besoin(m), b.besoin(m));
+                if *colonnes { (a.0 + b.0, a.1.max(b.1)) } else { (a.0.max(b.0), a.1 + b.1) }
+            }
+        }
+    }
+
+    /// Les deux moitiés d'un partage, dans `r`.
+    fn moities(r: Rect, colonnes: bool, ratio: f32, a: &Noeud, b: &Noeud, m: &Besoins) -> (Rect, Rect) {
+        let (a, b) = (a.besoin(m), b.besoin(m));
+        couper(r, colonnes, if colonnes { part(ratio, r.w, a.0, b.0) } else { part(ratio, r.h, a.1, b.1) })
+    }
+
+    fn disposer(&self, r: Rect, m: &Besoins, sortie: &mut Vec<(FenetreId, Vue, Rect)>) {
         match self {
             Noeud::Fenetre { id, vue } => sortie.push((*id, vue.clone(), r)),
             Noeud::Partage { colonnes, ratio, a, b } => {
-                let (ra, rb) = couper(r, *colonnes, *ratio);
-                a.disposer(ra, sortie);
-                b.disposer(rb, sortie);
+                let (ra, rb) = Noeud::moities(r, *colonnes, *ratio, a, b, m);
+                a.disposer(ra, m, sortie);
+                b.disposer(rb, m, sortie);
             }
         }
     }
@@ -216,13 +275,13 @@ impl Noeud {
     /// Amène les bords droit et bas de la fenêtre `f` en (x, y) : pour chaque axe, le partage
     /// le plus profond où `f` est dans la première part. `fait` : les axes déjà servis
     /// (colonnes, lignes). Vrai si `f` est dans ce nœud.
-    fn tirer(&mut self, r: Rect, f: FenetreId, x: f32, y: f32, mini: f32, fait: &mut (bool, bool)) -> bool {
+    fn tirer(&mut self, r: Rect, f: FenetreId, (x, y): (f32, f32), mini: f32, m: &Besoins, fait: &mut (bool, bool)) -> bool {
         let Noeud::Partage { colonnes, ratio, a, b } = self else {
             return matches!(self, Noeud::Fenetre { id, .. } if *id == f);
         };
-        let (ra, rb) = couper(r, *colonnes, *ratio);
-        if !a.tirer(ra, f, x, y, mini, fait) {
-            return b.tirer(rb, f, x, y, mini, fait);
+        let (ra, rb) = Noeud::moities(r, *colonnes, *ratio, a, b, m);
+        if !a.tirer(ra, f, (x, y), mini, m, fait) {
+            return b.tirer(rb, f, (x, y), mini, m, fait);
         }
         let (pos, debut, long, deja) = if *colonnes { (x, r.x, r.w, &mut fait.0) } else { (y, r.y, r.h, &mut fait.1) };
         if !*deja && long > 0.0 {
@@ -293,7 +352,7 @@ fn pavage(l: &[Flottante]) -> Option<Noeud> {
 
 impl Fenetres {
     fn de(racine: Noeud) -> Fenetres {
-        let mut f = Fenetres { racine, libres: None, suivant: 0, deplace: None, tirage: None, menu: None, menu_defile: 0.0, rect: Rect::default(), placees: Vec::new() };
+        let mut f = Fenetres { racine, libres: None, suivant: 0, deplace: None, tirage: None, menu: None, menu_defile: 0.0, plein: None, touchee: None, confirmer: None, besoins: Vec::new(), rect: Rect::default(), placees: Vec::new() };
         f.suivant = f.disposer(Rect::default()).iter().map(|x| x.0).max().unwrap_or(0) + 1;
         f
     }
@@ -301,11 +360,44 @@ impl Fenetres {
     /// Toutes les fenêtres, réduites comprises, dans l'espace `r`.
     fn disposer(&self, r: Rect) -> Vec<(FenetreId, Vue, Rect)> {
         if let Some(l) = &self.libres {
-            return l.iter().map(|f| (f.id, f.vue.clone(), cadre_libre(f.place, r))).collect();
+            return l.iter().map(|f| (f.id, f.vue.clone(), self.cadre(f, r))).collect();
         }
         let mut v = Vec::new();
-        self.racine.disposer(r, &mut v);
+        self.racine.disposer(r, &self.besoins, &mut v);
         v
+    }
+
+    /// La place d'une fenêtre libre, agrandie s'il lui en faut davantage.
+    fn cadre(&self, f: &Flottante, r: Rect) -> Rect {
+        let (c, (l, h)) = (cadre_libre(f.place, r), besoin(&self.besoins, f.id));
+        let (w, h) = (c.w.max(l.min(r.w)), c.h.max(h.min(r.h)));
+        let x = if w > c.w { c.x.min(r.right() - w).max(r.x) } else { c.x };
+        let y = if h > c.h { c.y.min(r.bottom() - h).max(r.y) } else { c.y };
+        Rect::new(x, y, w, h)
+    }
+
+    /// Une fenêtre prend tout l'écran.
+    pub fn plein(&self) -> bool {
+        self.plein.is_some()
+    }
+
+    /// Donne tout l'écran à la fenêtre de cet exemplaire ; faux s'il n'en a pas.
+    pub fn prendre_plein(&mut self, c: &Cle) -> bool {
+        let f = self.disposer(Rect::default()).into_iter().find(|x| matches!(&x.1, Vue::Module(m) if m == c)).map(|x| x.0);
+        self.plein = f.or(self.plein);
+        f.is_some()
+    }
+
+    /// Remet tout en place ; faux si rien n'était en plein écran. La fenêtre devra être touchée de
+    /// nouveau pour redemander tout l'écran.
+    pub fn quitter_plein(&mut self) -> bool {
+        self.touchee = None;
+        self.plein.take().is_some()
+    }
+
+    /// Referme la question ou le menu ouvert ; faux s'il n'y en a pas.
+    pub fn refermer(&mut self) -> bool {
+        self.confirmer.take().is_some() || self.menu.take().is_some()
     }
 
     /// Les fenêtres placées à la dernière image, de l'arrière vers l'avant.
@@ -470,6 +562,10 @@ impl Fenetres {
                 self.scinder(f, colonnes);
                 return Ok(());
             }
+            Demande::PleinEcran(f) => {
+                self.plein = Some(f);
+                return Ok(());
+            }
             Demande::Fermer(f) => (f, None),
             Demande::Accueil(f) => (f, Some(Vue::Accueil)),
             Demande::Ouvrir(f, m) => {
@@ -498,12 +594,26 @@ impl Fenetres {
         self.rect = r;
         noyau.commencer_image();
         self.suivre(noyau);
+        let toutes = self.disposer(Rect::default());
+        // Le plein écran ne survit pas à son module : en panne, sa fenêtre retrouve sa barre
+        if self.plein.is_some_and(|f| !toutes.iter().any(|x| x.0 == f && matches!(&x.1, Vue::Module(c) if noyau.en_marche(c)))) {
+            self.quitter_plein();
+            crate::android::reveiller();
+        }
+        let barre = (BARRE * cx.commande()).round();
+        let besoin = |c: &Cle| Some(noyau.minimum(c)).filter(|m| m.0 > 0.0 || m.1 > 0.0).map(|m| (m.0 * cx.dp, m.1 * cx.dp + barre));
+        self.besoins = toutes.iter().filter_map(|(f, v, _)| if let Vue::Module(c) = v { Some((*f, besoin(c)?)) } else { None }).collect();
         self.disposition(cx, noyau);
+        for (x, y) in cx.ui.appuis() {
+            self.touchee = self.placees.iter().rev().find(|p| p.cadre.contains(*x, *y)).map(|p| p.id);
+        }
+        let montree = if self.plein() { 2 } else { 1 };
+        noyau.dire_vues(|c| if self.placees.iter().any(|p| matches!(&p.vue, Vue::Module(m) if m == c)) { montree } else { 0 });
         let (mut compiler, mut demande) = (false, None);
         for p in self.placees.clone() {
             // En Free flow, tout le dessin de la fenêtre est restreint à son cadre
             self.habiller(cx, &p, noyau);
-            if self.libre() {
+            if self.libre() && !self.plein() {
                 cx.ui.socle = Some(p.cadre);
                 cx.clip(None);
             }
@@ -521,13 +631,22 @@ impl Fenetres {
                     noyau.titre(c).etat
                 }
             };
-            cx.clip(Some(p.etat));
-            let pale = cx.couleurs().pale;
-            cx.mono_at(p.etat.x + 4.0 * cx.dp, p.etat.cy(), &etat, 12.0, pale);
+            if p.etat.h > 0.0 {
+                cx.clip(Some(p.etat));
+                let pale = cx.couleurs().pale;
+                cx.mono_at(p.etat.x + 4.0 * cx.dp, p.etat.cy(), &etat, 12.0, pale);
+            }
             cx.ui.socle = None;
             cx.clip(None);
         }
-        let demande = self.menu(cx, noyau).or(demande);
+        self.ecouter_plein(cx, noyau);
+        let mut demande = self.menu(cx, noyau).or(demande);
+        // Fermer perdrait un travail : demander d'abord
+        let perdrait = |f: &mut Fenetres, d: &Demande| d.ferme().and_then(|x| f.vue(x).cloned()).is_some_and(|v| matches!(&v, Vue::Module(c) if noyau.non_enregistre(c)));
+        if demande.as_ref().is_some_and(|d| perdrait(self, d)) {
+            self.confirmer = demande.take();
+        }
+        let demande = self.confirmation(cx, noyau).or(demande);
         if let Some(d) = demande {
             if let Err(e) = self.traiter(noyau, d) {
                 crate::android::log(&format!("fenêtres : {e}"));
@@ -535,6 +654,65 @@ impl Fenetres {
             crate::android::reveiller();
         }
         compiler
+    }
+
+    /// Ce que les modules demandent du plein écran. Le prendre doit répondre à une touche dans leur
+    /// fenêtre : un module qui le redemanderait sans cesse empêcherait d'en sortir.
+    fn ecouter_plein(&mut self, cx: &Cx, noyau: &Noyau) {
+        for (c, prendre) in noyau.demandes_plein() {
+            let Some(f) = self.placees.iter().find(|p| matches!(&p.vue, Vue::Module(m) if *m == c)).map(|p| p.id) else { continue };
+            if prendre && self.plein.is_none() && self.touchee == Some(f) && cx.ui.agite() {
+                self.plein = Some(f);
+                crate::android::reveiller();
+            } else if !prendre && self.plein == Some(f) {
+                self.quitter_plein();
+                crate::android::reveiller();
+            }
+        }
+    }
+
+    /// La question posée avant de perdre un travail. Rend la demande qui attendait, si l'on
+    /// confirme.
+    fn confirmation(&mut self, cx: &mut Cx, noyau: &Noyau) -> Option<Demande> {
+        let attente = self.confirmer.clone()?;
+        let vue = attente.ferme().and_then(|f| self.vue(f).cloned());
+        let Some(Vue::Module(c)) = vue else {
+            self.confirmer = None;
+            return None;
+        };
+        let (r, d, col) = (self.rect, cx.dp, cx.couleurs());
+        // Toucher à côté revient à annuler
+        if cx.ui.click(sub_id(CONFIRMER, 0), r, None) {
+            self.confirmer = None;
+            return None;
+        }
+        cx.dl.rrect(r, 0.0, [0, 0, 0, 130]);
+        let (marge, pas, hb) = (16.0 * d, 22.0 * d * cx.theme.texte, cx.commande());
+        let large = (340.0 * d * cx.theme.texte).min(r.w - marge);
+        let px = cx.px(15.0);
+        let lignes = cx.text.wrap(&format!("« {} » a un travail non enregistré. Fermer sa fenêtre le perdrait.", noyau.titre(&c).nom), px, large - 2.0 * marge);
+        let h = 3.0 * marge + lignes.len() as f32 * pas + hb;
+        let m = Rect::new((r.cx() - large / 2.0).round(), (r.cy() - h / 2.0).round(), large, h);
+        cx.ui.region_add(sub_id(CONFIRMER, 1), m, Sense::Sink);
+        cx.dl.rrect(Rect::new(m.x - d, m.y - d, m.w + 2.0 * d, m.h + 2.0 * d), 11.0 * d, col.ligne);
+        cx.dl.rrect(m, 10.0 * d, col.surface);
+        for (i, l) in lignes.iter().enumerate() {
+            cx.text_at(m.x + marge, m.y + marge + (i as f32 + 0.5) * pas, l, 15.0, col.texte);
+        }
+        let w = (m.w - 2.5 * marge) / 2.0;
+        for (i, (nom, teinte)) in [("Annuler", col.texte), ("Fermer", col.accent)].into_iter().enumerate() {
+            let q = Rect::new(m.x + marge + i as f32 * (w + marge / 2.0), m.bottom() - marge - hb, w, hb);
+            let k = sub_id(CONFIRMER, 2 + i);
+            let touche = cx.ui.click(k, q, None);
+            cx.dl.rrect(q, cx.theme.rayon(q.h), if cx.ui.pressed(k) { col.ligne } else { col.puce });
+            cx.centered(q, nom, 15.0, teinte);
+            if touche {
+                self.confirmer = None;
+                crate::android::reveiller();
+                return (i == 1).then_some(attente);
+            }
+        }
+        None
     }
 
     /// Une fenêtre dans son cadre. `bord` : la séparation à droite, en Full flow.
@@ -555,12 +733,20 @@ impl Fenetres {
         let tenu = |t: Prise, k: Id| t.filter(|t| cx.ui.pressed(sub_id(k, t.0 as usize)));
         self.deplace = tenu(self.deplace, DEPLACER);
         self.tirage = tenu(self.tirage, POIGNEE);
+        // Tout l'écran pour une seule, sans barre ; les autres ne sont pas placées
+        if let Some((id, vue, _)) = self.plein.and_then(|f| self.disposer(Rect::default()).into_iter().find(|x| x.0 == f)) {
+            cx.ui.region_add(sub_id(FOND, id as usize), r, Sense::Sink);
+            let b = Rect::new(r.x, r.bottom(), r.w, 0.0);
+            self.placees = vec![Placee { id, vue, cadre: r, contenu: r, barre: b, titre: b, etat: b, poignee: b }];
+            self.menu = None;
+            return;
+        }
         if self.libre() {
             // Une fenêtre touchée passe devant, sauf à travers le menu ouvert
-            let appuis = if self.menu.is_none() { cx.ui.appuis().to_vec() } else { Vec::new() };
+            let appuis = if self.menu.is_none() && self.confirmer.is_none() { cx.ui.appuis().to_vec() } else { Vec::new() };
             for (x, y) in appuis {
                 let l = self.libres.as_ref().unwrap();
-                if let Some(f) = l.iter().rev().find(|f| !f.reduite && cadre_libre(f.place, r).contains(x, y)).map(|f| f.id) {
+                if let Some(f) = l.iter().rev().find(|f| !f.reduite && self.cadre(f, r).contains(x, y)).map(|f| f.id) {
                     self.passer_devant(f);
                 }
             }
@@ -568,7 +754,7 @@ impl Fenetres {
             cx.dl.rrect(r, 0.0, col.puce);
             cx.ui.region_add(FOND, r, Sense::Sink);
             let l = self.libres.as_ref().unwrap();
-            self.placees = l.iter().filter(|f| !f.reduite).map(|f| Fenetres::placer(cx, f.id, f.vue.clone(), cadre_libre(f.place, r), 0.0, noyau)).collect();
+            self.placees = l.iter().filter(|f| !f.reduite).map(|f| Fenetres::placer(cx, f.id, f.vue.clone(), self.cadre(f, r), 0.0, noyau)).collect();
             return;
         }
         let fil = d.max(1.0);
@@ -588,7 +774,7 @@ impl Fenetres {
                 if let Some(g) = cx.ui.drag(pk, p.poignee) {
                     let (_, ox, oy) = *self.tirage.get_or_insert((id, c.right() - g.x, c.bottom() - g.y));
                     if g.moved && self.tirage.is_some_and(|t| t.0 == id) {
-                        self.racine.tirer(r, id, g.x + ox, g.y + oy, p.barre.h + 16.0 * d, &mut (!px, !pl));
+                        self.racine.tirer(r, id, (g.x + ox, g.y + oy), p.barre.h + 16.0 * d, &self.besoins, &mut (!px, !pl));
                     }
                 }
             }
@@ -600,7 +786,7 @@ impl Fenetres {
     /// En Free flow, juste avant le contenu : l'ombre, le fond qui garde les doigts, la barre
     /// qu'on tire et la poignée. Ne fait rien en Full flow.
     fn habiller(&mut self, cx: &mut Cx, p: &Placee, noyau: &Noyau) {
-        if !self.libre() {
+        if !self.libre() || self.plein() {
             return;
         }
         let (d, col, c, r) = (cx.dp, cx.couleurs(), p.cadre, self.rect);
@@ -622,7 +808,8 @@ impl Fenetres {
         if let Some(g) = cx.ui.drag(pk, p.poignee) {
             let (_, ox, oy) = *self.tirage.get_or_insert((p.id, c.right() - g.x, c.bottom() - g.y));
             if g.moved && self.tirage.is_some_and(|t| t.0 == p.id) {
-                let (mini_w, mini_h) = ((160.0 * d).min(r.w), (3.0 * p.barre.h).min(r.h));
+                let (l, h) = besoin(&self.besoins, p.id);
+                let (mini_w, mini_h) = ((160.0 * d).max(l).min(r.w), (3.0 * p.barre.h).max(h).min(r.h));
                 let w = (g.x + ox - c.x).clamp(mini_w, (r.right() - c.x).max(mini_w));
                 let h = (g.y + oy - c.y).clamp(mini_h, (r.bottom() - c.y).max(mini_h));
                 self.placer_libre(p.id, Rect::new(c.x, c.y, w, h));
@@ -731,7 +918,8 @@ impl Fenetres {
         let (d, col) = (cx.dp, cx.couleurs());
         let lh = (MENU_LIGNE * cx.commande()).round();
         let fermer = self.disposer(Rect::default()).len() > 1 || p.vue != Vue::Accueil;
-        let fixes = 1 + fermer as usize;
+        let plein = matches!(&p.vue, Vue::Module(c) if noyau.en_marche(c));
+        let fixes = 1 + plein as usize + fermer as usize;
         // Trop haute pour la place, la liste défile ; les partages et la fermeture restent
         let place = (p.barre.y - 2.0 * d - self.rect.y).max(lh * (fixes + 1) as f32 + 8.0 * d);
         let liste_h = (lh * (modeles.len() + 1) as f32).min(place - lh * fixes as f32 - 8.0 * d);
@@ -792,8 +980,24 @@ impl Fenetres {
             }
             cx.icon(Rect::new(q.cx() - ic / 2.0, q.cy() - ic / 2.0, ic, ic), icone, col.texte);
         }
+        let mut bas = l.bottom();
+        if plein {
+            let l = Rect::new(gauche, bas, large, lh);
+            bas = l.bottom();
+            let k = sub_id(LIGNE_MENU, 3);
+            if cx.ui.click(k, l, None) {
+                self.menu = None;
+                choix = Some(Demande::PleinEcran(f));
+            }
+            if cx.ui.pressed(k) {
+                cx.dl.rrect(l, 8.0 * d, col.puce);
+            }
+            cx.dl.rrect(Rect::new(l.x + 8.0 * d, l.y, l.w - 16.0 * d, d.max(1.0)), 0.0, col.ligne);
+            cx.icon(Rect::new(l.x + 10.0 * d, l.cy() - ic / 2.0, ic, ic), Icon::PleinEcran, col.texte);
+            cx.text_at(l.x + 18.0 * d + ic, l.cy(), "Plein écran", 15.0, col.texte);
+        }
         if fermer {
-            let l = Rect::new(gauche, l.bottom(), large, lh);
+            let l = Rect::new(gauche, bas, large, lh);
             let k = sub_id(LIGNE_MENU, 2);
             if cx.ui.click(k, l, None) {
                 self.menu = None;
@@ -908,7 +1112,7 @@ mod tests {
         assert_eq!(f.ecrire(), "C0.5000(F2:m.1,F1:accueil)");
         f.scinder(2, false);
         assert_eq!(f.racine.prises(2), Some((true, true)));
-        f.racine.tirer(R, 2, 300., 600., 40., &mut (false, false));
+        f.racine.tirer(R, 2, (300., 600.), 40., &[], &mut (false, false));
         assert_eq!(f.ecrire(), "C0.3000(L0.7500(F2:m.1,F3:accueil),F1:accueil)");
         f.retirer(2);
         f.retirer(1);
@@ -916,6 +1120,30 @@ mod tests {
         *f.vue(3).unwrap() = v(4);
         f.retirer(3);
         assert_eq!(f.ecrire(), "F3:accueil");
+    }
+
+    #[test]
+    fn chaque_fenetre_recoit_sa_taille_minimale() {
+        let mut f = deux();
+        f.besoins = vec![(1, (700., 0.))];
+        assert_eq!(f.disposer(R)[0].2.w, 300.);
+        // Pas assez de place pour les deux : à proportion
+        f.besoins = vec![(1, (900., 0.)), (2, (600., 0.))];
+        assert_eq!(f.disposer(R)[0].2.w, 400.);
+        assert_eq!(f.ecrire(), "C0.5000(F2:m.1,F1:accueil)");
+        f.besoins.clear();
+        f.mettre_libre(true);
+        f.besoins = vec![(1, (600., 0.))];
+        assert_eq!(f.disposer(R)[1].2, Rect::new(400., 0., 600., 800.));
+    }
+
+    #[test]
+    fn retour_sort_du_plein_ecran() {
+        let mut f = deux();
+        assert!(!f.prendre_plein(&("m".into(), 9)) && f.prendre_plein(&("m".into(), 1)));
+        // Jamais écrit : au lancement, la disposition d'avant
+        assert_eq!(f.ecrire(), "C0.5000(F2:m.1,F1:accueil)");
+        assert!(!f.refermer() && f.quitter_plein() && !f.plein() && !f.quitter_plein());
     }
 
     #[test]

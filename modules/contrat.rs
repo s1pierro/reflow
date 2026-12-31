@@ -101,6 +101,26 @@ pub struct TableSurfaces {
     pub decouper: extern "C" fn(*const TableNoyau, Texte) -> bool,
 }
 
+/// La pièce du système `reflow.fenetre`.
+#[repr(C)]
+pub struct TableFenetre {
+    pub contrat: u32,
+    pub taille: u32,
+    pub minimum: extern "C" fn(*const TableNoyau, f32, f32),
+    pub plein_ecran: extern "C" fn(*const TableNoyau, bool),
+    pub non_enregistre: extern "C" fn(*const TableNoyau, bool),
+    pub vue: extern "C" fn(*const TableNoyau) -> u32,
+}
+
+/// Comment se montre la fenêtre d'un exemplaire.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Vue {
+    /// Réduite, derrière un plein écran, ou Reflow n'est pas à l'écran.
+    Cachee,
+    Visible,
+    PleinEcran,
+}
+
 /// La pièce du système `reflow.interface`.
 #[repr(C)]
 pub struct TableInterface {
@@ -285,6 +305,38 @@ impl Noyau {
     pub fn decouper(&self, arbre: &str) -> bool {
         let t = (self.table().piece)(self.0, Texte::de("reflow.surfaces")) as *const TableSurfaces;
         unsafe { t.as_ref() }.is_some_and(|t| (t.decouper)(self.0, Texte::de(arbre)))
+    }
+    fn fenetre(&self) -> Option<&TableFenetre> {
+        unsafe { ((self.table().piece)(self.0, Texte::de("reflow.fenetre")) as *const TableFenetre).as_ref() }
+    }
+    /// La taille en dessous de laquelle la fenêtre n'est plus utilisable, en dp. Un souhait :
+    /// si la place manque, le noyau fait au mieux.
+    pub fn minimum(&self, largeur: f32, hauteur: f32) {
+        if let Some(f) = self.fenetre() {
+            (f.minimum)(self.0, largeur, hauteur)
+        }
+    }
+    /// Demande tout l'écran, ou le rend. La demande n'est écoutée que pendant un appel de
+    /// `dessiner` qui répond à une touche dans cette fenêtre ; le geste Retour en sort toujours.
+    pub fn plein_ecran(&self, oui: bool) {
+        if let Some(f) = self.fenetre() {
+            (f.plein_ecran)(self.0, oui)
+        }
+    }
+    /// Dit s'il y a un travail que fermer la fenêtre perdrait : Reflow demande alors
+    /// confirmation.
+    pub fn non_enregistre(&self, oui: bool) {
+        if let Some(f) = self.fenetre() {
+            (f.non_enregistre)(self.0, oui)
+        }
+    }
+    /// Comment se montre la fenêtre : utile à un fil qui travaille pendant qu'elle est cachée.
+    pub fn vue(&self) -> Vue {
+        match self.fenetre().map_or(1, |f| (f.vue)(self.0)) {
+            0 => Vue::Cachee,
+            2 => Vue::PleinEcran,
+            _ => Vue::Visible,
+        }
     }
     /// De quoi confier maillages, images et nuanceurs au processeur graphique.
     pub fn graphique(&self) -> Graphique {

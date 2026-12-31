@@ -12,6 +12,8 @@ use contrat::*;
 struct Compteur {
     noyau: Noyau,
     compte: Compte,
+    /// Demander avant de fermer la fenêtre, comme pour un travail non enregistré.
+    prevenir: bool,
 }
 
 impl Compteur {
@@ -24,7 +26,7 @@ impl Compteur {
 impl Module for Compteur {
     const NOM: &'static str = "compteur-rust";
     const TITRE: &'static str = "Compteur en Rust";
-    const VERSION: &'static str = "2";
+    const VERSION: &'static str = "3";
 
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Compteur> {
         let compte = Compte {
@@ -35,7 +37,9 @@ impl Module for Compteur {
         };
         // Deux surfaces l'une sur l'autre : le nombre est leur part de la hauteur
         noyau.decouper("lignes(compte interface 1, reglages interface 1)");
-        let c = Compteur { noyau, compte };
+        let prevenir = etat.lire("prevenir", false);
+        noyau.non_enregistre(prevenir);
+        let c = Compteur { noyau, compte, prevenir };
         c.dire();
         Some(c)
     }
@@ -45,6 +49,7 @@ impl Module for Compteur {
         etat.ecrire("touches", self.compte.touches);
         etat.ecrire("fois", self.compte.fois);
         etat.ecrire("recule", self.compte.recule);
+        etat.ecrire("prevenir", self.prevenir);
     }
 
     fn dessiner(&mut self, s: &Surface) {
@@ -67,6 +72,9 @@ impl Module for Compteur {
             ui.section("Réglages");
             ui.curseur_entier("Pas à chaque touche", &mut self.compte.fois, 1, 10);
             ui.interrupteur("Reculer", &mut self.compte.recule);
+            if ui.interrupteur("Demander avant de fermer", &mut self.prevenir) {
+                self.noyau.non_enregistre(self.prevenir);
+            }
         }
     }
 }

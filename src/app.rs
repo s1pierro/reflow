@@ -28,7 +28,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, decharger";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, plein <module> [numéro], retour, decharger";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -83,6 +83,10 @@ pub struct App {
     releve: f32,
     /// Une version précédente attend que l'atelier soit libre pour la livrer.
     a_livrer: bool,
+    /// Le côté du dernier panneau ouvert : Retour le referme en premier.
+    dernier: Side,
+    /// Retour n'avait plus rien à refermer : passer à l'arrière-plan.
+    pub arriere_plan: bool,
     /// Le pilotage garde son armement d'un lancement à l'autre ; il était armé.
     pub pilote_memorise: bool,
     pub pilote_arme: bool,
@@ -121,6 +125,8 @@ impl App {
             fenetres: Fenetres::default(),
             releve: 0.0,
             a_livrer: false,
+            dernier: Side::Start,
+            arriere_plan: false,
             pilote_memorise: false,
             pilote_arme: false,
             heure: None,
@@ -172,8 +178,32 @@ impl App {
         let Some(&(_, side, _, _)) = PANNEAUX.iter().find(|e| e.0 == p) else { return };
         let ouvert = self.ouvert(p);
         self.contenus[cote(side)] = Some(p);
+        self.dernier = side;
         let panel = if side == Side::Start { &mut self.shell.start } else { &mut self.shell.end };
         panel.open = !ouvert;
+    }
+
+    /// Le geste Retour : referme ce qui est ouvert par-dessus, du plus proche au plus lointain,
+    /// puis sort du plein écran. Sans rien à refermer, Reflow passe à l'arrière-plan.
+    pub fn retour(&mut self) {
+        if self.fenetres.refermer() {
+            return;
+        }
+        if self.clavier.ouvert() {
+            self.clavier.fermer();
+            return;
+        }
+        if self.fenetres.quitter_plein() {
+            return;
+        }
+        let autre = if self.dernier == Side::Start { Side::End } else { Side::Start };
+        for side in [self.dernier, autre] {
+            let panel = if side == Side::Start { &mut self.shell.start } else { &mut self.shell.end };
+            if std::mem::take(&mut panel.open) {
+                return;
+            }
+        }
+        self.arriere_plan = true;
     }
 
     fn frappes(&mut self, cx: &mut Cx, zone: Rect, dt: f32) {
@@ -190,7 +220,9 @@ impl App {
         cx.ui.reglages_gestes = self.gestes;
         self.mettre_en_place();
         // La barre de l'application, tout en bas
-        let hb = cx.commande().min(screen.h / 4.0);
+        // Une fenêtre en plein écran la cache, et les panneaux aussi : ils reviennent après elle
+        let plein = self.fenetres.plein();
+        let hb = if plein { 0.0 } else { cx.commande().min(screen.h / 4.0) };
         let barre = Rect::new(screen.x, screen.bottom() - hb, screen.w, hb);
         let screen = Rect::new(screen.x, screen.y, screen.w, screen.h - hb);
         // Le clavier ouvert prend le bas de l'écran, ou flotte par-dessus ; ses frappes
@@ -201,12 +233,15 @@ impl App {
             self.frappes(cx, zone_clavier, dt);
         }
         let l = self.shell.layout(screen, dt);
-        self.espace(cx, l.workspace);
-        self.barre(cx, barre);
-        for side in [Side::Start, Side::End] {
-            self.panneau(cx, &l, side);
+        let espace = if plein { screen } else { l.workspace };
+        self.espace(cx, espace);
+        if !plein {
+            self.barre(cx, barre);
+            for side in [Side::Start, Side::End] {
+                self.panneau(cx, &l, side);
+            }
+            self.poignees(cx, &l, screen);
         }
-        self.poignees(cx, &l, screen);
         // Flottant, le clavier déclare ses touches en dernier : elles passent devant tout
         if flottant {
             self.frappes(cx, zone_clavier, dt);
@@ -217,7 +252,7 @@ impl App {
         self.noyau.disposition = self.fenetres.ecrire();
         self.relever(cx, dt);
         // Rien sous l'interface : les surfaces graphiques sont dans les fenêtres
-        Scene { workspace: l.workspace, vues: Vec::new(), fond: cx.couleurs().fond, color: [0.0; 3], tint: 0.0 }
+        Scene { workspace: espace, vues: Vec::new(), fond: cx.couleurs().fond, color: [0.0; 3], tint: 0.0 }
     }
 
     /// Enregistre les états une fois le doigt levé ; un module qui change tout seul, au plus
@@ -353,6 +388,7 @@ impl App {
                 self.noyau.enregistrer();
                 crate::pannes::oublier(&l.interne);
             }
+            self.noyau.relancer_tous(&l);
         }
         if self.a_livrer && self.atelier.suivi().etape.is_none() {
             self.a_livrer = false;
@@ -680,6 +716,15 @@ impl App {
                 self.demander();
                 Ok("version précédente demandée ; suivre avec « modules »".to_string())
             })(),
+            "plein" => (|| {
+                let nom = m.get(1).ok_or("plein <module> [numéro]")?;
+                let n = m.get(2).map_or(Ok(1), |v| v.parse().map_err(|_| format!("« {v} » : un nombre entier")))?;
+                self.fenetres.prendre_plein(&(nom.clone(), n)).then(|| format!("{nom} {n} en plein écran")).ok_or(format!("{nom} {n} n'a pas de fenêtre"))
+            })(),
+            "retour" => {
+                self.retour();
+                Ok(if self.arriere_plan { "à l'arrière-plan" } else { "refermé" }.to_string())
+            }
             "decharger" => Ok(format!("modules déchargés : {}", self.noyau.decharger())),
             _ => return None,
         })

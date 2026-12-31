@@ -27,6 +27,7 @@ const NEW_OBJECT_A: usize = 30;
 const GET_OBJECT_CLASS: usize = 31;
 const GET_METHOD_ID: usize = 33;
 const CALL_OBJECT_METHOD_A: usize = 36;
+const CALL_BOOLEAN_METHOD_A: usize = 39;
 const CALL_INT_METHOD_A: usize = 51;
 const CALL_VOID_METHOD_A: usize = 63;
 const GET_STATIC_METHOD_ID: usize = 113;
@@ -264,6 +265,27 @@ pub unsafe fn batterie(env: *mut c_void, activite: Obj) -> Option<(u8, bool)> {
         let (niveau, echelle, etat) = (lire("level")?, lire("scale")?, lire("status")?);
         (niveau >= 0 && echelle > 0).then(|| (((niveau * 100) / echelle).clamp(0, 100) as u8, etat == 2 || etat == 5))
     })();
+    let pop: unsafe extern "C" fn(*mut c_void, Obj) -> Obj = j.f(POP_LOCAL_FRAME);
+    pop(env, std::ptr::null_mut());
+    r
+}
+
+/// Met l'application à l'arrière-plan, comme le bouton Accueil : elle ne s'arrête pas.
+///
+/// # Safety
+/// Comme `batterie`.
+pub unsafe fn arriere_plan(env: *mut c_void, activite: Obj) -> bool {
+    let j = Jni { env };
+    let push: unsafe extern "C" fn(*mut c_void, i32) -> i32 = j.f(PUSH_LOCAL_FRAME);
+    if push(env, 16) != 0 {
+        j.exception();
+        return false;
+    }
+    let r = j.methode(j.classe_de(activite), "moveTaskToBack", "(Z)Z", false).is_some_and(|m| {
+        let appel: unsafe extern "C" fn(*mut c_void, Obj, Obj, *const Val) -> u8 = j.f(CALL_BOOLEAN_METHOD_A);
+        let fait = appel(env, activite, m, [1 as Val].as_ptr()) != 0;
+        !j.exception() && fait
+    });
     let pop: unsafe extern "C" fn(*mut c_void, Obj) -> Obj = j.f(POP_LOCAL_FRAME);
     pop(env, std::ptr::null_mut());
     r

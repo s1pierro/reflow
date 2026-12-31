@@ -63,7 +63,12 @@ pub struct ANativeActivityCallbacks {
     on_low_memory: Cb,
 }
 
+const AINPUT_EVENT_TYPE_KEY: i32 = 1;
 const AINPUT_EVENT_TYPE_MOTION: i32 = 2;
+/// La touche Retour ; le geste au bord de l'écran en est une aussi.
+const AKEYCODE_BACK: i32 = 4;
+/// Android a finalement repris la touche.
+const AKEY_EVENT_FLAG_CANCELED: i32 = 0x20;
 const ACTION_DOWN: i32 = 0;
 const ACTION_UP: i32 = 1;
 const ACTION_MOVE: i32 = 2;
@@ -85,6 +90,9 @@ extern "C" {
     fn AInputQueue_preDispatchEvent(q: *mut AInputQueue, e: *mut AInputEvent) -> i32;
     fn AInputQueue_finishEvent(q: *mut AInputQueue, e: *mut AInputEvent, handled: i32);
     fn AInputEvent_getType(e: *const AInputEvent) -> i32;
+    fn AKeyEvent_getAction(e: *const AInputEvent) -> i32;
+    fn AKeyEvent_getKeyCode(e: *const AInputEvent) -> i32;
+    fn AKeyEvent_getFlags(e: *const AInputEvent) -> i32;
     fn AMotionEvent_getAction(e: *const AInputEvent) -> i32;
     fn AMotionEvent_getPointerCount(e: *const AInputEvent) -> usize;
     fn AMotionEvent_getPointerId(e: *const AInputEvent, pointer_index: usize) -> i32;
@@ -119,6 +127,8 @@ struct Shared {
     released: bool,
     redraw: bool,
     events: Vec<(Event, f64)>,
+    /// Les gestes Retour à traiter.
+    retours: u32,
     dp: f32,
     /// Le dossier de l'application : les réglages de l'interface y vivent tant que
     /// l'accès à tous les fichiers n'est pas accordé.
@@ -130,15 +140,13 @@ struct Shared {
     racine: Option<PathBuf>,
     /// Relire les réglages (retour dans l'application, accès changé).
     relire: bool,
-    /// La machine virtuelle et l'activité, pour interroger la batterie depuis le
-    /// thread de rendu.
+    /// La machine virtuelle, pour parler à Android depuis le thread de rendu.
     vm: usize,
-    activite: usize,
 }
 unsafe impl Send for Shared {}
 
 static SHARED: Mutex<Shared> =
-    Mutex::new(Shared { window: null_mut(), window_changed: false, released: true, redraw: false, events: Vec::new(), dp: 1.0, dossier: None, interne: None, acces: false, racine: None, relire: true, vm: 0, activite: 0 });
+    Mutex::new(Shared { window: null_mut(), window_changed: false, released: true, redraw: false, events: Vec::new(), retours: 0, dp: 1.0, dossier: None, interne: None, acces: false, racine: None, relire: true, vm: 0 });
 static WAKE: Condvar = Condvar::new();
 static START: OnceLock<Instant> = OnceLock::new();
 
@@ -177,16 +185,13 @@ fn render_loop() -> Result<(), String> {
     let mut again = false; // la dernière image demande à être suivie d'une autre
     let mut fichier: Option<Fichier> = None;
     // L'heure et la batterie de la barre : relues à chaque minute, et l'écran redessiné
-    let (vm, activite) = {
-        let s = SHARED.lock().unwrap();
-        (s.vm as *mut c_void, s.activite as *mut c_void)
-    };
+    let vm = SHARED.lock().unwrap().vm as *mut c_void;
     let env = unsafe { crate::acces::attacher(vm) };
     let mut minute = None;
     let mut relire = true;
 
     loop {
-        let (window, changed, events, dp, chemin, racine, acces, interne) = {
+        let (window, changed, events, retours, dp, chemin, racine, acces, interne) = {
             let mut s = SHARED.lock().unwrap();
             loop {
                 let drawing = !egl.surface.is_null();
@@ -208,7 +213,7 @@ fn render_loop() -> Result<(), String> {
                 _ => s.dossier.as_ref().map(|d| d.join(NOM)),
             };
             let racine = s.racine.clone();
-            (s.window, changed, std::mem::take(&mut s.events), s.dp, chemin, racine, s.acces, s.interne.clone())
+            (s.window, changed, std::mem::take(&mut s.events), std::mem::take(&mut s.retours), s.dp, chemin, racine, s.acces, s.interne.clone())
         };
         if fichier.as_ref().map(|f| &f.chemin) != chemin.as_ref() {
             // Le nouveau fichier part des réglages actuels s'il n'existe pas encore
@@ -224,6 +229,7 @@ fn render_loop() -> Result<(), String> {
             if window.is_null() {
                 // En arrière-plan, Android peut arrêter l'application sans prévenir
                 if let Some((app, _)) = app.as_mut() {
+                    app.noyau.dire_vues(|_| 0);
                     app.noyau.enregistrer();
                 }
                 SHARED.lock().unwrap().released = true;
@@ -258,8 +264,8 @@ fn render_loop() -> Result<(), String> {
         if minute != Some(h.1) {
             minute = Some(h.1);
             app.heure = Some((h.0, h.1));
-            if let Some(env) = env {
-                app.batterie = unsafe { crate::acces::batterie(env, activite) };
+            if let Some((env, a)) = env.zip(crate::pannes::activite()) {
+                app.batterie = unsafe { crate::acces::batterie(env, a) };
             }
         }
         if std::mem::take(&mut relire) {
@@ -294,12 +300,17 @@ fn render_loop() -> Result<(), String> {
         for e in crate::pilote::evenements() {
             ui.event(e, t);
         }
+        (0..retours).for_each(|_| app.retour());
         ui.horloge(now());
         let dt = last.elapsed().as_secs_f32().min(0.05);
         last = Instant::now();
 
         let (w, h) = egl.size();
         crate::pilote::traiter(app, w, h, dp);
+        // Retour, sans rien à refermer : l'application passe derrière, et continue
+        if std::mem::take(&mut app.arriere_plan) && !env.zip(crate::pannes::activite()).is_some_and(|(e, a)| unsafe { crate::acces::arriere_plan(e, a) }) {
+            log("passage à l'arrière-plan refusé");
+        }
         dl.clear();
         let mut cx = Cx { ui, text: &mut text, dl: &mut dl, dp, theme: Default::default() };
         let scene = app.frame(&mut cx, Rect::new(0.0, 0.0, w, h), dt);
@@ -425,6 +436,16 @@ unsafe extern "C" fn on_input(_fd: i32, _events: i32, data: *mut c_void) -> i32 
                 _ => handled = 0,
             }
         }
+        // Retour est à Reflow : laissé à Android, il fermerait l'application
+        if AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY && AKeyEvent_getKeyCode(event) == AKEYCODE_BACK {
+            handled = 1;
+            if AKeyEvent_getAction(event) == ACTION_UP && AKeyEvent_getFlags(event) & AKEY_EVENT_FLAG_CANCELED == 0 {
+                let mut s = SHARED.lock().unwrap();
+                s.retours += 1;
+                s.redraw = true;
+                WAKE.notify_all();
+            }
+        }
         AInputQueue_finishEvent(queue, event, handled);
     }
     1
@@ -482,7 +503,6 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(activity: *mut ANativeActivity
     let mut s = SHARED.lock().unwrap();
     s.dp = density(activity);
     s.vm = (*activity).vm as usize;
-    s.activite = (*activity).clazz as usize;
     // Le dossier externe de l'application, qu'on peut ouvrir depuis un gestionnaire de
     // fichiers ; à défaut, le dossier interne
     let dossier = |p: *const i8| (!p.is_null()).then(|| PathBuf::from(CStr::from_ptr(p as *const _).to_string_lossy().into_owned()));

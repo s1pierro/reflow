@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Un module et ses pièces, compilés ensemble ; le module d'abord. Vide s'il n'y en a pas.
-type Jeu = Vec<Unite>;
+pub type Jeu = Vec<Unite>;
 
 /// Ce qui distingue une version d'une autre : les empreintes de tous ses morceaux.
 pub fn signature(empreintes: impl Iterator<Item = u64>) -> u64 {
@@ -50,6 +50,8 @@ impl Registre {
         for l in std::fs::read_to_string(fichier).unwrap_or_default().lines() {
             if let Some(n) = l.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
                 let (n, contrat) = n.split_once(' ').unwrap_or((n, ""));
+                // Même inutilisable, elle dit que ce module est déjà connu
+                r.modules.entry(n.to_string()).or_default();
                 nom = (contrat.parse() == Ok(CONTRAT)).then(|| n.to_string());
                 continue;
             }
@@ -107,6 +109,16 @@ impl Registre {
         }
         (v.marche, v.ecartee) = (false, None);
         self.change = true;
+    }
+
+    /// Ce module a-t-il déjà été mis en place, à ce lancement ou à un autre ?
+    pub fn connait(&self, nom: &str) -> bool {
+        self.modules.contains_key(nom)
+    }
+
+    /// Les versions en place, à relancer telles quelles.
+    pub fn en_place(&self) -> impl Iterator<Item = (String, Jeu)> + '_ {
+        self.modules.iter().filter(|(_, v)| !v.actuelle.is_empty()).map(|(n, v)| (n.clone(), v.actuelle.clone()))
     }
 
     pub fn a_precedente(&self, nom: &str) -> bool {

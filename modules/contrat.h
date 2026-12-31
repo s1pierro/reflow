@@ -34,8 +34,8 @@ struct ReflowNoyau {
     void (*reveiller)(void);
     /* La table de fonctions de la pièce en place, ou NULL. À redemander à chaque fois :
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
-     * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_interface`, `reflow_tnt` et
-     * `reflow_graphique`. */
+     * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_interface`,
+     * `reflow_tnt` et `reflow_graphique`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -84,6 +84,25 @@ typedef struct {
      * l'ancien reste en place, et le panneau Modules dit pourquoi. */
     bool (*decouper)(const ReflowNoyau *noyau, ReflowTexte arbre);
 } ReflowSurfaces;
+
+/* Comment se montre une fenêtre. Cachée : réduite, derrière un plein écran, ou Reflow n'est
+ * pas à l'écran. */
+enum { REFLOW_CACHEE = 0, REFLOW_VISIBLE, REFLOW_PLEIN_ECRAN };
+
+/* `reflow.fenetre` */
+typedef struct {
+    uint32_t contrat, taille;
+    /* La taille en dessous de laquelle la fenêtre n'est plus utilisable, en dp. Un souhait :
+     * si la place manque, le noyau fait au mieux. */
+    void (*minimum)(const ReflowNoyau *noyau, float largeur, float hauteur);
+    /* Demande tout l'écran, ou le rend. La demande n'est écoutée que pendant un appel de
+     * `dessiner` qui répond à une touche dans cette fenêtre ; le geste Retour en sort toujours. */
+    void (*plein_ecran)(const ReflowNoyau *noyau, bool oui);
+    /* Dit s'il y a un travail que fermer la fenêtre perdrait : Reflow demande confirmation */
+    void (*non_enregistre)(const ReflowNoyau *noyau, bool oui);
+    /* REFLOW_CACHEE, REFLOW_VISIBLE ou REFLOW_PLEIN_ECRAN */
+    uint32_t (*vue)(const ReflowNoyau *noyau);
+} ReflowFenetre;
 
 /* `reflow.interface` : les éléments s'empilent de haut en bas, la surface défile s'ils
  * dépassent. Chacun répond sur place : true s'il vient d'être touché, ou si sa valeur vient
@@ -236,6 +255,10 @@ static inline ReflowTexte reflow_texte(const char *s) {
 
 static inline const ReflowSurfaces *reflow_surfaces(const ReflowNoyau *noyau) {
     return (const ReflowSurfaces *)noyau->piece(noyau, reflow_texte("reflow.surfaces"));
+}
+
+static inline const ReflowFenetre *reflow_fenetre(const ReflowNoyau *noyau) {
+    return (const ReflowFenetre *)noyau->piece(noyau, reflow_texte("reflow.fenetre"));
 }
 
 static inline const ReflowInterface *reflow_interface(const ReflowNoyau *noyau) {

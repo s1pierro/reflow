@@ -92,6 +92,7 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     j->eau = reflow_graphique(noyau)->nuanceur(noyau, T("eau"));
     j->carte = reflow_graphique(noyau)->image(noyau, 0, 256, 256, NULL, 0);
     reflow_surfaces(noyau)->decouper(noyau, T("lignes(monde graphique)"));
+    reflow_fenetre(noyau)->minimum(noyau, 280, 240);
     return e;
 }
 
@@ -166,11 +167,13 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
         memset(j->prises, 0, sizeof j->prises);
         if (d) d->placer(e->noyau, j);
     }
+    const bool plein = reflow_fenetre(e->noyau)->vue(e->noyau) == REFLOW_PLEIN_ECRAN;
+    if (ui->bouton(s, T(plein ? "Réduire" : "Plein écran"))) reflow_fenetre(e->noyau)->plein_ecran(e->noyau, !plein);
 }
 
 static const ReflowModule MODULE = {
     REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("jeu"), REFLOW_T("L'île aux étoiles"), REFLOW_T("1"),
+    REFLOW_T("jeu"), REFLOW_T("L'île aux étoiles"), REFLOW_T("2"),
     creer, sauver, detruire, dessiner,
 };
 

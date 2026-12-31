@@ -35,10 +35,12 @@ Termux : panneau Modules, « Compiler et charger ».
 
    Les fenêtres se partagent tout l'espace (Full flow) ou flottent chacune à sa place (Free
    flow) ; le mode se choisit dans le panneau Interface. Toucher le titre d'une fenêtre, dans
-   sa barre du bas, ouvre son menu : ce qu'elle montre, la partager en deux, la fermer. Sa
+   sa barre du bas, ouvre son menu : ce qu'elle montre, la partager en deux, lui donner tout
+   l'écran, la fermer. Le geste Retour sort du plein écran. Sa
    poignée, au coin, la redimensionne.
 5. Les états et la disposition des fenêtres sont dans `/sdcard/Reflow/espace.txt`, le compte rendu de la dernière
-   compilation dans `/sdcard/Reflow/atelier.txt`.
+   compilation dans `/sdcard/Reflow/atelier.txt`. Au lancement, les modules déjà compilés
+   reviennent seuls, avec les fenêtres laissées ouvertes.
 
 6. Un module en panne n'emporte pas les autres. Si sa faute arrête Reflow, elle repart aussitôt,
    et sa fenêtre dit ce qui s'est passé : le relancer, revenir à sa version précédente, ou le

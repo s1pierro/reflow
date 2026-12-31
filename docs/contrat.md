@@ -486,24 +486,54 @@ rien à faire pour marcher dans les deux.
 - **Une ligne d'état**, montrée dans la barre de sa fenêtre, à côté de son nom.
 - **Une taille minimale**, s'il lui en faut une. C'est un souhait : si la place manque, le
   noyau fait au mieux.
-- **Une demande de plein écran**, ou de sortie.
+- **Une demande de plein écran**, ou de sortie. Le prendre doit répondre à une touche dans sa
+  fenêtre, pendant `dessiner` : sinon, un module qui le redemanderait sans cesse empêcherait d'en
+  sortir. Le menu de la fenêtre le propose aussi.
 - **« Travail non enregistré »** : fermer une fenêtre oublie son état (point 1), donc Reflow
-  demande confirmation avant de la fermer.
+  demande confirmation avant de la fermer, ou d'y montrer autre chose.
 
 ### Ce que le noyau dit
 
 - La fenêtre est visible, cachée, ou en plein écran. Une fenêtre cachée ne dessine plus, mais
   un travail en cours dans le module continue.
 
+### La forme en C
+
+La pièce du système `reflow.fenetre` :
+
+```c
+enum { REFLOW_CACHEE = 0, REFLOW_VISIBLE, REFLOW_PLEIN_ECRAN };
+
+typedef struct {
+    uint32_t contrat, taille;
+    void (*minimum)(const ReflowNoyau *noyau, float largeur, float hauteur);   /* en dp */
+    void (*plein_ecran)(const ReflowNoyau *noyau, bool oui);
+    void (*non_enregistre)(const ReflowNoyau *noyau, bool oui);
+    uint32_t (*vue)(const ReflowNoyau *noyau);
+} ReflowFenetre;
+```
+
 ### Sur le disque
 
 `/sdcard/Reflow/espace.txt` retient les fenêtres, leur disposition, les limites déplacées et
 l'état de chaque exemplaire, en texte, comme dans Flow. Reflow les rouvre au lancement.
 
+Au lancement, les modules déjà compilés se chargent seuls, sans rien recompiler : « Compiler et
+charger » ne sert que si une source a changé. Seules les fenêtres laissées ouvertes reviennent ;
+un module n'ouvre la sienne de lui-même que la toute première fois. Un module en panne reste
+retenu. Si Reflow s'est arrêtée dès son lancement sans que le coupable soit connu, elle ne relance
+aucun module cette fois-là.
+
+Le plein écran n'est pas retenu : Reflow démarre toujours dans la disposition normale.
+
 ### Sortir du plein écran
 
 Par le geste Retour d'Android, que le noyau garde pour lui : un module ne le reçoit pas et ne
 peut pas l'empêcher.
+
+Hors du plein écran, Retour ferme ce qui est ouvert par-dessus : question, menu, clavier, panneau.
+S'il n'y a rien à fermer, Reflow passe à l'arrière-plan, comme avec le bouton Accueil, sans
+s'arrêter.
 
 ### Les applets
 
@@ -591,6 +621,4 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 0.9 | 6 | modules relancés au lancement, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |
 | 1.0 | reste du 3 et du 6 | champ de texte, menus, molettes, rubriques, rangées ; applets ; guide pour écrire un module | écrire un module sans aide |
 
-D'ici la 0.9, les fenêtres se retrouvent au lancement, mais leurs modules attendent qu'on les
-charge. Les pannes (0.8) passent avant leur relance automatique (0.9) : sinon un
-module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.
+Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

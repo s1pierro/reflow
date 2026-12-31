@@ -120,6 +120,8 @@ pub enum Icon {
     /// Une fenêtre en deux moitiés : côte à côte, l'une sur l'autre.
     ScinderColonnes,
     ScinderLignes,
+    /// Quatre coins qui s'écartent : tout l'écran.
+    PleinEcran,
 }
 
 /// La miniature des modules : pour chaque pixel, la part de la couleur des légendes, en
@@ -370,6 +372,12 @@ impl Cx<'_> {
                     self.dl.line(p(0.0, -8.0), p(0.0, 8.0), 1.8 * u, color);
                 } else {
                     self.dl.line(p(-10.0, 0.0), p(10.0, 0.0), 1.8 * u, color);
+                }
+            }
+            Icon::PleinEcran => {
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    self.dl.line(p(9.0 * x, 9.0 * y), p(3.5 * x, 9.0 * y), t, color);
+                    self.dl.line(p(9.0 * x, 9.0 * y), p(9.0 * x, 3.5 * y), t, color);
                 }
             }
             Icon::Pixels | Icon::Module(_) => {

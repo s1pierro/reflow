@@ -86,7 +86,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 5] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 3] = [("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+const EXEMPLES_PASSES: [(&str, u64); 5] = [("jeu", 0xdd75602f9c8eb1ef), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
@@ -310,6 +310,13 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String
     // Relu : le noyau a pu y retenir une version pendant ce temps
     nettoyer(&l.modules(), &projets, &Registre::lire(&l.versions(), &l.modules()));
     Ok(())
+}
+
+/// Les modules déjà compilés, tels qu'ils étaient en place : de quoi les relancer sans l'atelier.
+/// Un module dont le dossier n'existe plus ne revient pas.
+pub fn deja_en_place(l: &Lieux, registre: &Registre) -> Vec<Livraison> {
+    let la = registre.en_place().filter(|(nom, _)| l.sources().join(nom).is_dir());
+    la.map(|(nom, mut jeu)| Livraison { nuanceurs: nuanceurs(&l.sources().join(&nom)), module: nom, unites: Ok((jeu.remove(0), jeu)), dit: String::new() }).collect()
 }
 
 /// Compile ce qui doit l'être d'un module. Tous ses morceaux, ou aucun.

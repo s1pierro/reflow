@@ -284,6 +284,7 @@ fn noter(signal: c_int, code: c_int, adresse: u64, contexte: *const c_void) -> b
         t.valeur("adresse", adresse);
         t.valeur("pile", pile);
     }
+    t.valeur("age", maintenant().saturating_sub(NAISSANCE.load(SeqCst)));
     t.valeur("fige", FIGE.load(SeqCst) as u64);
     if n > 0 && fil {
         t.texte("appel = ");
@@ -414,6 +415,11 @@ pub fn armer(interne: &Path, vm: *mut c_void, activite: *mut c_void) {
 /// Android détruit cette activité : elle ne peut plus rien montrer.
 pub fn oublier_activite(a: *mut c_void) {
     let _ = ACTIVITE.compare_exchange(a, null_mut(), SeqCst, SeqCst);
+}
+
+/// L'activité en cours, s'il y en a une : Android peut en changer pendant que Reflow tourne.
+pub fn activite() -> Option<*mut c_void> {
+    Some(ACTIVITE.load(SeqCst)).filter(|a| !a.is_null())
 }
 
 /// Appelle une fonction de `Pannes.java` ; faux si Java a refusé.
@@ -551,6 +557,8 @@ pub struct Constat {
     pub empreinte: u64,
     /// La faute est venue en ouvrant la bibliothèque : elle ne doit plus l'être.
     pub ouverture: bool,
+    /// Reflow venait d'être lancée.
+    pub tot: bool,
     pub texte: String,
 }
 
@@ -571,7 +579,7 @@ fn raconter(note: &str, fonction: impl Fn(&str, u64) -> Option<String>) -> Const
     let appel = texte("appel").map(Appel::lire);
     let dans = texte("dans").and_then(|v| v.split_once(' ')).and_then(|(so, e)| Some((so, lire_nom(so)?, u64::from_str_radix(e, 16).ok()?)));
 
-    let mut c = Constat { module: None, numero: 0, empreinte: 0, ouverture: false, texte: String::new() };
+    let mut c = Constat { module: None, numero: 0, empreinte: 0, ouverture: false, tot: nombre("age").is_some_and(|a| a < RODAGE), texte: String::new() };
     let mut ou = None;
     if let Some((so, (fichier, empreinte), ecart)) = dans {
         let (module, piece) = fichier.split_once('.').map_or((fichier, None), |(m, p)| (m, Some(p)));
