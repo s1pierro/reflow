@@ -42,6 +42,10 @@ struct ReflowNoyau {
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
     /* Déclare l'exemplaire en panne : le noyau l'abandonne dès que l'appel en cours finit */
     void (*panne)(const ReflowNoyau *noyau, ReflowTexte raison);
+    /* Donne les réglages de départ : l'état que recevra `creer` la prochaine fois qu'on ouvrira
+     * ce module, même après une fermeture. Des lignes `clé = valeur`, comme dans `sauver`. Ils
+     * remplacent les précédents, et sont communs à tous ses exemplaires. */
+    void (*retenir)(const ReflowNoyau *noyau, ReflowTexte reglages);
 };
 
 /* Une surface de la fenêtre, à dessiner ; valable le temps de l'appel de `dessiner` */

@@ -120,6 +120,16 @@ lancer une exception. En Rust, un `panic` est déjà rattrapé.
 L'état est du texte, une ligne `clé = valeur` par donnée. Écrivez-y tout ce qui doit survivre à
 un remplacement. Reflow le range dans `espace.txt`.
 
+Fermer la fenêtre oublie l'état. Pour retrouver un réglage à la prochaine ouverture, donnez-le
+quand il est choisi ; `creer` le relira comme un état :
+
+```rust
+noyau.retenir(|r| r.ecrire("timbre", 2));
+```
+
+En C, `noyau->retenir(noyau, reflow_texte("timbre = 2\n"))`. Donnez tous les réglages à la fois :
+ils remplacent les précédents.
+
 ## La fenêtre
 
 `decouper` ouvre la fenêtre et la partage en surfaces :

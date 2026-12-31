@@ -101,7 +101,12 @@ struct Service {
     carnet: Carnet,
     /// Ses entrées dans le mixeur, et ses sons.
     poste: Poste,
+    /// Les réglages de départ de son module.
+    depart: Depart,
 }
+
+/// L'état que reçoit un nouvel exemplaire d'un module ; vide s'il n'en a pas donné.
+type Depart = Arc<Mutex<String>>;
 
 /// Les réponses d'un exemplaire à « continuer sans fenêtre ? ».
 const TU: u32 = 0;
@@ -161,6 +166,11 @@ extern "C" fn dire_panne(n: *const TableNoyau, t: Texte) {
     let (s, t) = unsafe { (&*(n as *const Service), t.lire()) };
     // La première est la cause ; les suivantes, des conséquences
     verrou(&s.panne).get_or_insert(t);
+}
+
+extern "C" fn retenir(n: *const TableNoyau, t: Texte) {
+    let (s, t) = unsafe { (&*(n as *const Service), t.lire()) };
+    *verrou(&s.depart) = t;
 }
 
 static SURFACES: TableSurfaces = TableSurfaces { contrat: CONTRAT, taille: std::mem::size_of::<TableSurfaces>() as u32, decouper };
@@ -255,9 +265,10 @@ impl Vivant {
             piece: donner_piece,
             ligne: dire_ligne,
             panne: dire_panne,
+            retenir,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place) }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place), depart: c.depart.clone() }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -427,6 +438,7 @@ struct Charge {
     pieces: Pieces,
     nuanceurs: Nuanceurs,
     sons: Fichiers,
+    depart: Depart,
 }
 
 struct Module {
@@ -435,6 +447,8 @@ struct Module {
     /// Leurs textes, relus à chaque livraison ; les exemplaires les partagent. De même ses sons.
     nuanceurs: Nuanceurs,
     sons: Fichiers,
+    /// Les réglages de départ, que ses exemplaires donnent.
+    depart: Depart,
     exemplaires: Vec<Exemplaire>,
     /// Ce que la dernière livraison a changé, ou pourquoi elle n'a rien changé.
     dit: String,
@@ -558,7 +572,9 @@ impl Noyau {
         self.disposition = tete.iter().find(|(c, _)| *c == "fenetres").map_or(String::new(), |(_, v)| v.to_string());
         for (nom, numero, etat) in lire_espace(&t) {
             let m = self.module(&nom);
-            if m.exemplaires.iter().all(|e| e.numero != numero) {
+            if numero == DEPART {
+                *verrou(&m.depart) = etat;
+            } else if m.exemplaires.iter().all(|e| e.numero != numero) {
                 let mut e = Exemplaire::neuf(numero, etat);
                 let cle = format!("parts {nom}.{numero}");
                 e.parts = tete.iter().find(|(c, _)| *c == cle).map_or(Vec::new(), |(_, v)| lire_parts(v));
@@ -683,9 +699,11 @@ impl Noyau {
             r.push('\n');
         }
         for m in &self.modules {
-            for e in &m.exemplaires {
-                r += &format!("[{} {}]\n", m.nom, e.numero);
-                for l in e.etat.lines().filter(|l| !l.is_empty()) {
+            let depart = verrou(&m.depart).clone();
+            let reglages = Some(("depart".to_string(), depart.as_str())).filter(|x| !x.1.is_empty());
+            for (quoi, etat) in reglages.into_iter().chain(m.exemplaires.iter().map(|e| (e.numero.to_string(), e.etat.as_str()))) {
+                r += &format!("[{} {quoi}]\n", m.nom);
+                for l in etat.lines().filter(|l| !l.is_empty()) {
                     // Une ligne d'état ne doit pas passer pour un titre
                     r += if l.starts_with(['[', '\\']) { "\\" } else { "" };
                     r += l;
@@ -704,7 +722,7 @@ impl Noyau {
 
     fn module(&mut self, nom: &str) -> &mut Module {
         let i = self.modules.iter().position(|m| m.nom == nom).unwrap_or_else(|| {
-            self.modules.push(Module { nom: nom.into(), charge: None, nuanceurs: Nuanceurs::default(), sons: Fichiers::default(), exemplaires: Vec::new(), dit: String::new(), erreur: None, banni: None, depuis: None });
+            self.modules.push(Module { nom: nom.into(), charge: None, nuanceurs: Nuanceurs::default(), sons: Fichiers::default(), depart: Depart::default(), exemplaires: Vec::new(), dit: String::new(), erreur: None, banni: None, depuis: None });
             self.modules.len() - 1
         });
         &mut self.modules[i]
@@ -813,11 +831,11 @@ impl Noyau {
             return Ok(r);
         }
 
-        let neuve = Charge { nom: nom.into(), empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)), nuanceurs: m.nuanceurs.clone(), sons: m.sons.clone() };
+        let neuve = Charge { nom: nom.into(), empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)), nuanceurs: m.nuanceurs.clone(), sons: m.sons.clone(), depart: m.depart.clone() };
         let premiere = m.charge.is_none();
         // Un module tout neuf se montre ; un module connu ne rouvre pas une fenêtre qu'on a fermée
         if premiere && !connu && m.exemplaires.is_empty() {
-            m.exemplaires.push(Exemplaire::neuf(1, String::new()));
+            m.exemplaires.push(Exemplaire::neuf(1, verrou(&m.depart).clone()));
         }
         let mut nouveaux = Vec::new();
         for e in &m.exemplaires {
@@ -881,8 +899,8 @@ impl Noyau {
         m.exemplaires.first().filter(|_| unique).map(|e| (m.nom.clone(), e.numero))
     }
 
-    /// Un exemplaire de plus, à l'état vide ; ou celui qui est déjà là, si le module n'en veut
-    /// qu'un.
+    /// Un exemplaire de plus, avec les réglages de départ ; ou celui qui est déjà là, si le module
+    /// n'en veut qu'un.
     pub fn ouvrir(&mut self, nom: &str) -> Result<u32, String> {
         if let Some(c) = self.unique(nom) {
             self.rouvrir(&c);
@@ -891,7 +909,7 @@ impl Noyau {
         let m = self.modules.iter_mut().find(|m| m.nom == nom).ok_or(format!("module inconnu : {nom}"))?;
         let c = m.charge.as_ref().ok_or("ce module n'est pas chargé")?;
         let numero = m.exemplaires.iter().map(|e| e.numero).max().unwrap_or(0) + 1;
-        let mut e = Exemplaire::neuf(numero, String::new());
+        let mut e = Exemplaire::neuf(numero, verrou(&m.depart).clone());
         e.lancer(c);
         m.exemplaires.push(e);
         Ok(numero)
@@ -1378,12 +1396,15 @@ fn lire_panne(t: &str) -> Option<(u64, String)> {
 }
 
 /// Les sections `[module numéro]` et l'état écrit sous chacune.
+/// Dans `lire_espace`, à la place d'un numéro : les réglages de départ, `[module depart]`.
+const DEPART: u32 = 0;
+
 fn lire_espace(t: &str) -> Vec<(String, u32, String)> {
     let mut r: Vec<(String, u32, String)> = Vec::new();
     let mut garde = false;
     for l in t.lines().map(|l| l.trim_end()) {
         if let Some(titre) = l.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            let s = titre.rsplit_once(' ').and_then(|(m, n)| Some((m.trim().to_string(), n.parse().ok()?, String::new())));
+            let s = titre.rsplit_once(' ').and_then(|(m, n)| Some((m.trim().to_string(), if n == "depart" { DEPART } else { n.parse().ok()? }, String::new())));
             garde = s.is_some();
             r.extend(s);
         } else if let Some((_, _, etat)) = r.last_mut().filter(|_| garde && !l.is_empty()) {

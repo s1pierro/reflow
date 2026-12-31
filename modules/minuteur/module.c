@@ -3,6 +3,8 @@
  *
  * Tant qu'il compte, il continue sans fenêtre : l'applet la rouvre. Il n'y en a qu'un à la fois.
  *
+ * La durée démarrée est retenue : elle revient la prochaine fois qu'on l'ouvre.
+ *
  * L'état garde l'heure de la fin, pas le temps qui reste : le minuteur continue si Reflow est
  * fermée puis relancée. */
 #include "contrat.h"
@@ -162,7 +164,12 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
             e->secondes = 0;
         }
         const int64_t duree = (int64_t)(e->minutes * 60 + e->secondes);
-        if (ui->bouton_icone(s, T("lecture"), T("Démarrer")) && duree > 0) fin = (int64_t)time(NULL) + duree;
+        if (ui->bouton_icone(s, T("lecture"), T("Démarrer")) && duree > 0) {
+            fin = (int64_t)time(NULL) + duree;
+            char t[60];
+            snprintf(t, sizeof t, "minutes = %.0f\nsecondes = %.0f\n", e->minutes, e->secondes);
+            e->noyau->retenir(e->noyau, T(t));
+        }
     }
     if (fin != avant) {
         pthread_mutex_lock(&e->verrou);
@@ -174,7 +181,7 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
 
 static const ReflowModule MODULE = {
     REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("minuteur"), REFLOW_T("Minuteur"), REFLOW_T("4"),
+    REFLOW_T("minuteur"), REFLOW_T("Minuteur"), REFLOW_T("5"),
     creer, sauver, detruire, dessiner, REFLOW_UNIQUE,
 };
 

@@ -49,6 +49,7 @@ pub struct TableNoyau {
     pub piece: extern "C" fn(*const TableNoyau, Texte) -> *const c_void,
     pub ligne: extern "C" fn(*const TableNoyau, Texte),
     pub panne: extern "C" fn(*const TableNoyau, Texte),
+    pub retenir: extern "C" fn(*const TableNoyau, Texte),
 }
 
 pub type Ecrire = extern "C" fn(*mut c_void, Texte);
@@ -362,6 +363,14 @@ impl Noyau {
     /// Déclare l'exemplaire en panne : le noyau l'abandonne dès que l'appel en cours finit.
     pub fn panne(&self, s: &str) {
         (self.table().panne)(self.0, Texte::de(s))
+    }
+    /// Donne les réglages de départ : l'état que recevra `creer` la prochaine fois qu'on ouvrira
+    /// ce module, même après une fermeture. Ils remplacent les précédents, et sont communs à tous
+    /// ses exemplaires : `noyau.retenir(|r| r.ecrire("timbre", 2))`.
+    pub fn retenir(&self, remplir: impl FnOnce(&mut Etat)) {
+        let mut r = Etat::default();
+        remplir(&mut r);
+        (self.table().retenir)(self.0, Texte::de(&r.texte()))
     }
     /// Découpe la fenêtre de l'exemplaire en surfaces, et l'ouvre si elle ne l'est pas :
     /// `colonnes(page interface 2, reglages interface)`. Un arbre illisible est refusé et

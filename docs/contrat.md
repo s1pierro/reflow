@@ -87,6 +87,8 @@ struct ReflowNoyau {
     /* Déclare l'exemplaire en panne (point 7) : le noyau l'abandonne dès que l'appel en
      * cours finit */
     void (*panne)(const ReflowNoyau *noyau, ReflowTexte raison);
+    /* Donne les réglages de départ, pour la prochaine ouverture */
+    void (*retenir)(const ReflowNoyau *noyau, ReflowTexte reglages);
 };
 
 typedef struct {
@@ -116,8 +118,12 @@ const ReflowModule *reflow_module(void);
 - **L'état est du texte** `clé = valeur`, comme `interface.txt`. Il se lit et se corrige à
   la main ; une clé inconnue est ignorée, une clé absente prend sa valeur par défaut, donc
   une nouvelle version relit l'état de l'ancienne.
-- **Fermer une fenêtre oublie son état**, sauf si le module continue sans elle (point 6). Quitter Reflow, au contraire, garde les fenêtres
-  ouvertes et leurs états.
+- **Fermer une fenêtre oublie son état**, sauf si le module continue sans elle (point 6). Quitter
+  Reflow, au contraire, garde les fenêtres ouvertes et leurs états.
+- **Les réglages de départ** ne s'oublient pas. Un module les donne par `retenir`, sous la forme
+  d'un état ; Reflow les écrit dans `espace.txt`, et les donne à `creer` la prochaine fois qu'on
+  ouvre le module, à la place d'un état vide. Ils sont communs à ses exemplaires : les derniers
+  donnés l'emportent, et ceux déjà ouverts ne changent pas. « Relancer sans son état » les ignore.
 - **Un exemplaire sans fenêtre** se voit et s'arrête depuis le panneau Modules.
 
 ## 1 bis. Les pièces d'un module
@@ -733,6 +739,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.3 | 8 | le mixeur et sa table de mixage, les sons préparés, le son continu | un minuteur qui sonne pendant qu'on joue des notes |
 | 1.4 | suite du 3 | grand texte ; clavier flottant à côté du champ, au fond d'accent | la calculatrice, le minuteur et le carnet |
 | 1.5 | hors contrat | panneau Modules en une ligne par module, les problèmes en tête ; une seule maison dans la barre | un module qui ne compile pas |
-| 1.6 | suite du 1 et du 6 | module unique ; continuer sans fenêtre | un minuteur dont on ferme la fenêtre |
+| 1.6 | suite du 1 et du 6 | module unique ; continuer sans fenêtre ; réglages de départ (1.6.2) | un minuteur dont on ferme la fenêtre |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.
