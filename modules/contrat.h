@@ -36,7 +36,8 @@ struct ReflowNoyau {
     /* La table de fonctions de la pièce en place, ou NULL. À redemander à chaque fois :
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
      * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_applet`,
-     * `reflow_interface`, `reflow_tnt`, `reflow_graphique` et `reflow_son`. */
+     * `reflow_interface`, `reflow_tnt`, `reflow_graphique`, `reflow_son` et
+     * `reflow_reseau`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -333,6 +334,29 @@ typedef struct {
     size_t (*reste)(const ReflowNoyau *noyau, uint32_t entree);
 } ReflowSon;
 
+/* Où en est une connexion : le serveur n'a pas répondu ; ses données arrivent ; tout est arrivé,
+ * il reste à lire jusqu'à zéro ; elle a échoué, ou s'est coupée */
+enum { REFLOW_ATTEND = 0, REFLOW_RECOIT, REFLOW_FINIE, REFLOW_ECHEC };
+
+/* `reflow.reseau` : lire une adresse d'Internet. Tout sert depuis n'importe quel fil. Une
+ * connexion se ferme avec l'exemplaire, au plus tard. */
+typedef struct {
+    uint32_t contrat, taille;
+    /* Demande une adresse `http://` ou `https://`, sans attendre ; rend le numéro de la
+     * connexion, ou 0 si seize sont déjà ouvertes. `entetes` : des lignes `Nom: valeur` à
+     * envoyer, ou rien. Les renvois sont suivis. */
+    uint32_t (*ouvrir)(const ReflowNoyau *noyau, ReflowTexte adresse, ReflowTexte entetes);
+    uint32_t (*etat)(const ReflowNoyau *noyau, uint32_t lien);
+    /* Pourquoi elle a échoué */
+    void (*erreur)(const ReflowNoyau *noyau, uint32_t lien, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Un en-tête de la réponse, comme `Content-Type` ; majuscules ou non. false s'il manque. */
+    bool (*entete)(const ReflowNoyau *noyau, uint32_t lien, ReflowTexte nom, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Copie dans `tampon` la suite de ce qui est arrivé, et rend combien d'octets. S'il n'y a
+     * rien, attend au plus `attente` millisecondes, 10000 au plus ; dans `dessiner`, donnez 0. */
+    size_t (*lire)(const ReflowNoyau *noyau, uint32_t lien, uint8_t *tampon, size_t capacite, uint32_t attente);
+    void (*fermer)(const ReflowNoyau *noyau, uint32_t lien);
+} ReflowReseau;
+
 /* Le seul symbole cherché : l'un dans un module, l'autre dans une pièce */
 const ReflowModule *reflow_module(void);
 const ReflowPiece *reflow_piece(void);
@@ -373,6 +397,10 @@ static inline const ReflowGraphique *reflow_graphique(const ReflowNoyau *noyau) 
 
 static inline const ReflowSon *reflow_son(const ReflowNoyau *noyau) {
     return (const ReflowSon *)noyau->piece(noyau, reflow_texte("reflow.son"));
+}
+
+static inline const ReflowReseau *reflow_reseau(const ReflowNoyau *noyau) {
+    return (const ReflowReseau *)noyau->piece(noyau, reflow_texte("reflow.reseau"));
 }
 
 /* Copie un texte dans `tampon`, avec un zéro final ; trop long, il est coupé entre deux

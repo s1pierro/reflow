@@ -422,6 +422,11 @@ pub fn activite() -> Option<*mut c_void> {
     Some(ACTIVITE.load(SeqCst)).filter(|a| !a.is_null())
 }
 
+/// La machine virtuelle de Java, pour y attacher un fil.
+pub fn vm() -> *mut c_void {
+    VM.load(SeqCst)
+}
+
 /// Appelle une fonction de `Pannes.java` ; faux si Java a refusé.
 fn java(env: Option<*mut c_void>, fonction: &str, texte: &str) -> bool {
     let a = ACTIVITE.load(SeqCst);

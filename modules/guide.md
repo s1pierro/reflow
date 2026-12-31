@@ -218,6 +218,28 @@ noyau.son().jouer(effets, ding, 1.0, 1.0, false);
 - Changer un fichier `.wav` ne demande pas de recompiler le module, seulement de toucher
   « Compiler et charger ».
 
+## Lire une adresse d'Internet
+
+`noyau.reseau()` ; en C, `reflow_reseau(noyau)`. Dans un fil du module :
+
+```rust
+let r = noyau.reseau();
+let lien = r.ouvrir("https://exemple.org/liste.txt", "");
+let (mut texte, mut morceau) = (Vec::new(), [0u8; 4096]);
+loop {
+    let etat = r.etat(lien); // avant de lire : ce qui arrive entre les deux n'est pas perdu
+    let n = r.lire(lien, &mut morceau, Duration::from_millis(200));
+    texte.extend_from_slice(&morceau[..n]);
+    if n == 0 && matches!(etat, Reception::Finie | Reception::Echec) {
+        break;
+    }
+}
+r.fermer(lien);
+```
+
+`erreur` dit pourquoi une connexion a échoué, `entete` lit un en-tête de la réponse. Vérifiez entre
+deux lectures si le module s'arrête.
+
 ## Quand la fenêtre se redessine
 
 Après un doigt sur elle, un changement de taille ou d'apparence, et quand le module appelle
@@ -252,6 +274,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 |---|---|
 | `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
 | `calculatrice` | grand texte, rangées de boutons, deux surfaces découpées, état gardé |
+| `radio` | réseau, décodeur d'Android, son continu, sans fenêtre, liste (Rust) |
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |
 | `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |
 | `gestes` | les gestes, sur une surface graphique |

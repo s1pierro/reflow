@@ -719,6 +719,23 @@ entrées. Les fenêtres d'un même module partagent leurs réglages, gardés dan
 - **Un curseur suit l'oreille** : à la moitié, il laisse passer le quart du son.
 - **Le micro** aura sa place dans cette pièce ; il n'y est pas encore.
 
+## 9. Le réseau
+
+La pièce du système `reflow.reseau` lit une adresse `http://` ou `https://` : l'ouvrir, lire ce
+qui arrive, la fermer. Android tient les connexions, et vérifie celles qui sont chiffrées. Tout est
+permis depuis n'importe quel fil.
+
+- **Rien n'attend** : `ouvrir` rend aussitôt un numéro, et `etat` dit où en est la connexion. Seul
+  `lire` peut attendre, si on le lui demande : c'est fait pour un fil du module.
+- **Une réserve de 256 Ko** garde ce qui n'est pas encore lu. Pleine, elle fait attendre le serveur.
+- **Un flux sans fin**, comme une radio, se lit de la même façon qu'un fichier.
+- **La fenêtre se redessine** quand l'état d'une connexion change, pas à chaque arrivée.
+- Un exemplaire en a seize ouvertes au plus. Fermé, en panne ou remplacé, il les perd.
+- Envoyer des données (`POST`) n'y est pas encore.
+
+L'autorisation d'Android vaut pour toute l'application : **tout module peut aller sur Internet**, et
+lire les fichiers de la tablette. N'installez pas un module sans savoir d'où il vient.
+
 ## L'ordre d'écriture
 
 Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
@@ -740,5 +757,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.4 | suite du 3 | grand texte ; clavier flottant à côté du champ, au fond d'accent | la calculatrice, le minuteur et le carnet |
 | 1.5 | hors contrat | panneau Modules en une ligne par module, les problèmes en tête ; une seule maison dans la barre | un module qui ne compile pas |
 | 1.6 | suite du 1 et du 6 | module unique ; continuer sans fenêtre ; réglages de départ (1.6.2) | un minuteur dont on ferme la fenêtre |
+| 1.7 | 9 | le réseau : lire une adresse, en http ou https | une radio |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

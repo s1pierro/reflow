@@ -14,6 +14,7 @@
 //! - `tnt`, `gestes`, `potentiometre` : leurs gestes, et le bouton rond qui en vient ;
 //! - `graphique`, `toiles` : leurs images, ce que le module demande et ce qu'OpenGL en fait ;
 //! - `son`, `mixage` : leurs sons, additionnés dans une seule sortie, et la table de mixage ;
+//! - `reseau` : leurs connexions, tenues par Android ;
 //! - `pannes`, `versions` : la faute notée, le module figé, la version précédente ;
 //! - `dessus` : les menus et les questions des modules, par-dessus tout ;
 //! - `reveils` : quelle fenêtre redessiner ; `mesure` : ce que coûte une image ;
@@ -44,6 +45,7 @@ pub mod pannes;
 pub mod pilote;
 pub mod potentiometre;
 pub mod reglages;
+pub mod reseau;
 pub mod reveils;
 pub mod renderer;
 pub mod shell;

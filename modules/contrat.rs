@@ -326,6 +326,19 @@ pub struct TableSon {
     pub reste: extern "C" fn(*const TableNoyau, u32) -> usize,
 }
 
+/// La pièce du système `reflow.reseau`.
+#[repr(C)]
+pub struct TableReseau {
+    pub contrat: u32,
+    pub taille: u32,
+    pub ouvrir: extern "C" fn(*const TableNoyau, Texte, Texte) -> u32,
+    pub etat: extern "C" fn(*const TableNoyau, u32) -> u32,
+    pub erreur: extern "C" fn(*const TableNoyau, u32, Ecrire, *mut c_void),
+    pub entete: extern "C" fn(*const TableNoyau, u32, Texte, Ecrire, *mut c_void) -> bool,
+    pub lire: extern "C" fn(*const TableNoyau, u32, *mut u8, usize, u32) -> usize,
+    pub fermer: extern "C" fn(*const TableNoyau, u32),
+}
+
 /// Trames par seconde d'un son continu. Une trame : deux nombres de -1 à 1, à gauche et à droite.
 pub const FREQUENCE: u32 = 48000;
 
@@ -445,6 +458,10 @@ impl Noyau {
     pub fn son(&self) -> Son {
         Son { noyau: *self, t: (self.table().piece)(self.0, Texte::de("reflow.son")) as *const TableSon }
     }
+    /// De quoi lire une adresse d'Internet.
+    pub fn reseau(&self) -> Reseau {
+        Reseau { noyau: *self, t: (self.table().piece)(self.0, Texte::de("reflow.reseau")) as *const TableReseau }
+    }
     fn table_graphique(&self) -> *const TableGraphique {
         (self.table().piece)(self.0, Texte::de("reflow.graphique")) as *const TableGraphique
     }
@@ -551,6 +568,70 @@ impl Son {
     /// Ce qui attend encore dans cette réserve, en trames.
     pub fn reste(&self, entree: u32) -> usize {
         (self.table().reste)(self.noyau.0, entree)
+    }
+}
+
+/// Où en est une connexion : le serveur n'a pas répondu ; ses données arrivent ; tout est
+/// arrivé, il reste à lire jusqu'à zéro ; elle a échoué, ou s'est coupée.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Reception {
+    Attend,
+    Recoit,
+    Finie,
+    Echec,
+}
+
+/// Le réseau. Sert depuis n'importe quel fil. Une connexion se ferme avec l'exemplaire, au plus
+/// tard.
+#[derive(Clone, Copy)]
+pub struct Reseau {
+    noyau: Noyau,
+    t: *const TableReseau,
+}
+unsafe impl Send for Reseau {}
+unsafe impl Sync for Reseau {}
+
+/// Reçoit un texte du noyau dans une `String`.
+extern "C" fn ajouter_texte(sortie: *mut c_void, t: Texte) {
+    unsafe { (*(sortie as *mut String)).push_str(&t.lire()) }
+}
+
+impl Reseau {
+    fn table(&self) -> &TableReseau {
+        unsafe { &*self.t }
+    }
+    /// Demande une adresse `http://` ou `https://`, sans attendre ; rend le numéro de la
+    /// connexion, ou 0 si seize sont déjà ouvertes. `entetes` : des lignes `Nom: valeur` à
+    /// envoyer, ou rien. Les renvois sont suivis.
+    pub fn ouvrir(&self, adresse: &str, entetes: &str) -> u32 {
+        (self.table().ouvrir)(self.noyau.0, Texte::de(adresse), Texte::de(entetes))
+    }
+    pub fn etat(&self, lien: u32) -> Reception {
+        match (self.table().etat)(self.noyau.0, lien) {
+            0 => Reception::Attend,
+            1 => Reception::Recoit,
+            2 => Reception::Finie,
+            _ => Reception::Echec,
+        }
+    }
+    /// Pourquoi elle a échoué.
+    pub fn erreur(&self, lien: u32) -> String {
+        let mut s = String::new();
+        (self.table().erreur)(self.noyau.0, lien, ajouter_texte, &raw mut s as *mut c_void);
+        s
+    }
+    /// Un en-tête de la réponse, comme `Content-Type` ; majuscules ou non.
+    pub fn entete(&self, lien: u32, nom: &str) -> Option<String> {
+        let mut s = String::new();
+        (self.table().entete)(self.noyau.0, lien, Texte::de(nom), ajouter_texte, &raw mut s as *mut c_void).then_some(s)
+    }
+    /// Copie dans `tampon` la suite de ce qui est arrivé, et rend combien d'octets. S'il n'y a
+    /// rien, attend au plus `attente` ; dans `dessiner`, donnez zéro.
+    pub fn lire(&self, lien: u32, tampon: &mut [u8], attente: std::time::Duration) -> usize {
+        (self.table().lire)(self.noyau.0, lien, tampon.as_mut_ptr(), tampon.len(), attente.as_millis().min(10_000) as u32)
+    }
+    pub fn fermer(&self, lien: u32) {
+        (self.table().fermer)(self.noyau.0, lien)
     }
 }
 

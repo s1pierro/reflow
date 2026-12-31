@@ -40,6 +40,7 @@ const GET_STRING_UTF_CHARS: usize = 169;
 const RELEASE_STRING_UTF_CHARS: usize = 170;
 const NEW_OBJECT_ARRAY: usize = 172;
 const SET_OBJECT_ARRAY_ELEMENT: usize = 174;
+const GET_BYTE_ARRAY_REGION: usize = 200;
 const EXCEPTION_CHECK: usize = 228;
 
 /// Android 11 : l'API où apparaît l'accès à tous les fichiers.
@@ -338,6 +339,21 @@ pub unsafe fn racine(env: *mut c_void) -> Option<String> {
 /// `env` : celui de l'appel natif en cours ; `o` : un `jstring` ou nul.
 pub unsafe fn lire_jstring(env: *mut c_void, o: Obj) -> Option<String> {
     Jni { env }.lire_texte(o)
+}
+
+/// Les `n` premiers octets d'un `byte[]`, avec l'`env` d'un appel natif.
+///
+/// # Safety
+/// `env` : celui de l'appel natif en cours ; `o` : un `byte[]` d'au moins `n` octets.
+pub unsafe fn octets(env: *mut c_void, o: Obj, n: i32) -> Vec<u8> {
+    let j = Jni { env };
+    let mut v = vec![0u8; n.max(0) as usize];
+    let lire: unsafe extern "C" fn(*mut c_void, Obj, i32, i32, *mut u8) = j.f(GET_BYTE_ARRAY_REGION);
+    lire(env, o, 0, v.len() as i32, v.as_mut_ptr());
+    if j.exception() {
+        v.clear();
+    }
+    v
 }
 
 /// Un texte Rust en texte Java (`jstring`), avec l'`env` d'un appel natif ; nul en cas
