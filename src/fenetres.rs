@@ -731,7 +731,7 @@ impl Fenetres {
             let etat = match &p.vue {
                 Vue::Accueil => {
                     let modeles = noyau.modeles();
-                    if let Some(m) = accueil(cx, scrolls, &p, &modeles, etape, &mut compiler) {
+                    if let Some(m) = accueil(cx, scrolls, &p, &modeles, etape) {
                         demande = Some(Demande::Ouvrir(p.id, m));
                     }
                     format!("{} module{}", modeles.len(), if modeles.len() > 1 { "s" } else { "" })
@@ -1132,7 +1132,7 @@ fn souligner(cx: &mut Cx, case: Rect, teinte: Color) {
 }
 
 /// L'Accueil : les modules chargés, en cartes. Rend celui qu'on ouvre dans cette fenêtre.
-fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], etape: Option<&str>, compiler: &mut bool) -> Option<String> {
+fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], etape: Option<&str>) -> Option<String> {
     let (d, col) = (cx.dp, cx.couleurs());
     let base = sub_id(ACCUEIL, p.id as usize);
     let mut b = cx.body(base, p.contenu, scrolls);
@@ -1141,7 +1141,8 @@ fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], e
     cx.text_at(b.x, b.y + haut / 2.0, "Modules", 20.0, col.texte);
     b.y += haut + cx.ecart();
     if modeles.is_empty() {
-        cx.paragraph(&mut b, "Aucun module n'est chargé.");
+        let dit = etape.map_or("Aucun module n'est chargé. Dans le panneau Modules, touchez « Compiler et charger ».".to_string(), |e| format!("En cours : {e}…"));
+        cx.paragraph(&mut b, &dit);
     }
     let ecart = cx.ecart().max(8.0 * d);
     let colonnes = (((b.w + ecart) / (CARTE_LARGE * d + ecart)).floor() as usize).clamp(1, modeles.len().max(1));
@@ -1169,7 +1170,6 @@ fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], e
         cx.clip(Some(vue));
     }
     b.y += modeles.len().div_ceil(colonnes) as f32 * (haute + ecart);
-    *compiler |= bouton_atelier(cx, &mut b, sub_id(base, 1), etape);
     cx.body_end(b, scrolls);
     choisi
 }
