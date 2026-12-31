@@ -238,9 +238,17 @@ impl Ui {
         self.moteurs.values().filter_map(Moteur::apercu).collect()
     }
 
-    /// Déclare une zone à gestes.
-    pub fn zone(&mut self, id: Id, rect: Rect, mode: Mode) {
+    /// Combien de zones touchables sont déjà déclarées à cette image.
+    pub fn rang(&self) -> usize {
+        self.next.len()
+    }
+
+    /// Déclare une zone à gestes, au `rang` donné : les éléments déclarés depuis restent
+    /// au-dessus d'elle.
+    pub fn zone(&mut self, rang: usize, id: Id, rect: Rect, mode: Mode) {
+        let n = self.next.len();
         self.region_add(id, rect, Sense::Gestes(mode));
+        self.next[rang.min(n)..].rotate_right(1);
     }
 
     /// Le geste suivant reçu par la zone `id` depuis l'image précédente.

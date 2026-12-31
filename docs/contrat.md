@@ -1,7 +1,7 @@
 # Le contrat entre le noyau et les modules
 
 Document de travail. Rien n'est codé tant qu'un point n'est pas accepté. Ce qui est écrit se
-lit dans `modules/contrat.h` et `modules/contrat.rs` : contrat 4, depuis la 0.6.
+lit dans `modules/contrat.h` et `modules/contrat.rs` : contrat 5, depuis la 0.7.
 
 | Point | Sujet | État |
 |---|---|---|
@@ -267,6 +267,10 @@ Une surface graphique peut porter un calque d'interface : des boutons et des tex
 par-dessus l'image, au style commun. Le doigt va d'abord aux éléments du calque ; partout
 ailleurs, il va à la surface graphique. Les surfaces, elles, ne se recouvrent pas.
 
+Les éléments sont ceux de `reflow.interface`, appelés sur la surface graphique. Ils s'empilent
+depuis le coin en haut à gauche, ou depuis l'endroit donné par `placer`, sur un voile qui les
+sépare de l'image. Un calque ne défile pas.
+
 ## 3. L'interface commune
 
 La pièce du système `reflow.interface` remplit les surfaces d'interface et les calques :
@@ -349,10 +353,12 @@ OpenGL ES (3.2 sur la tablette). Le module prépare, le noyau fait exécuter.
 
 ### Ce que le module confie au noyau
 
-- **Maillage** : des points et leurs triangles.
+- **Maillage** : des points et leurs triangles. Un point a une place, une normale pour la
+  lumière, une place dans l'image et une teinte.
 - **Image** : une texture, ou une image calculée qui servira plus loin (ombres, reflets).
 - **Nuanceur** : le petit programme, en texte GLSL, qui place les points et colore les
-  pixels. Reflow en fournit de tout prêts : couleur unie, éclairé, texturé.
+  pixels. Reflow en fournit de tout prêts : couleur unie, éclairé, texturé. Ceux du module
+  sont des fichiers, `nuanceurs/<nom>.glsl`, demandés par leur nom.
 
 Le noyau les garde sur la carte graphique et rend un **numéro** pour chacun. Le module retient
 ce numéro dans ses données, comme n'importe quel nombre.
@@ -360,18 +366,24 @@ ce numéro dans ses données, comme n'importe quel nombre.
 ### Dessiner une image
 
 ```c
-g->commencer(s, camera, ciel);
-g->dessiner(s, jeu->terrain, NUANCEUR_TEXTURE, position, jeu->herbe);
-g->dessiner(s, jeu->voiture, NUANCEUR_ECLAIRE, voiture, rouge);
+g->commencer(s, camera, ciel, 1);
+g->dessiner(s, jeu->terrain, REFLOW_NUANCEUR_TEXTURE, position, blanc, jeu->herbe, NULL);
+g->dessiner(s, jeu->voiture, REFLOW_NUANCEUR_ECLAIRE, voiture, rouge, 0, NULL);
 ```
+
+- Une image se fait en une ou plusieurs **passes**. `commencer_image` remplit une image
+  calculée, qui sert ensuite comme une autre ; `commencer` sans ciel dessine par-dessus la
+  passe précédente, pour une petite carte ou un viseur.
+- Le module redit toute l'image à chaque appel. Le noyau la compare à la précédente :
+  pareille, elle n'est pas recalculée.
 
 - Chaque surface graphique est calculée dans **une image à elle**, que le noyau pose ensuite
   dans la fenêtre. Un module ne peut pas déborder chez le voisin, et une surface qui n'a pas
   changé n'est pas recalculée.
 - Le module peut demander une image **plus petite que la surface**, agrandie à l'affichage :
-  moins nette, mais plus rapide.
-- Il choisit le rythme : à la demande, ou en continu pour un jeu. Le noyau donne le temps
-  écoulé. Une surface cachée n'est jamais calculée.
+  moins nette, mais plus rapide. C'est la `finesse` donnée à `commencer`.
+- Il choisit le rythme : à la demande, ou en continu pour un jeu, en appelant `animer`, qui
+  donne le temps écoulé. Une surface cachée n'est jamais calculée.
 
 ### Et le remplacement à chaud
 
@@ -380,8 +392,10 @@ g->dessiner(s, jeu->voiture, NUANCEUR_ECLAIRE, voiture, rouge);
   libère ceux de l'ancien. Un module ne peut donc pas en oublier.
 - **Nuanceur** : c'est du texte. Il se change sans rien compiler dans l'atelier ; s'il est
   refusé, l'ancien reste et l'erreur s'affiche.
-- **Contexte graphique perdu** (Android peut le reprendre) : le noyau le dit au module, qui
-  redonne ses maillages et ses images.
+- **Contexte graphique perdu** (Android peut le reprendre) : le noyau recrée l'exemplaire avec
+  son état, comme pour un remplacement. Le module n'a rien à prévoir.
+- **Ce qui est refusé** (un numéro inconnu, un nuanceur faux) s'affiche au bas de la fenêtre et
+  dans le panneau Modules, jusqu'à ce que ce soit corrigé.
 
 ### L'accès direct
 
@@ -553,8 +567,8 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 0.4 | 1, 1 bis, début du 7 | fiche, créer, sauver, détruire, remplacer ; pièces ; erreurs de Rust et de C++ rattrapées | un compteur et sa pièce, dans le panneau Modules |
 | 0.5 | 2, 3 | arbre des surfaces, éléments déjà dessinés | un module avec sa fenêtre, ses boutons et ses curseurs |
 | 0.5.1 | début du 6 | les fenêtres de Flow : Full flow et Free flow, poignées, menu, Accueil, barre des tâches ; leur disposition dans espace.txt | ranger ses fenêtres dans les deux modes |
-| 0.6 | 5 | TnT dans les surfaces graphiques, encore sans image ; limites déplacées du doigt ; potentiomètre rond | les gestes, avec le module « Gestes » |
-| 0.7 | 4 | surface graphique, trois nuanceurs, calque d'interface | un petit jeu en pièces : déplacement, monde, affichage |
+| 0.6 | 5 | TnT dans les surfaces graphiques ; limites déplacées du doigt ; potentiomètre rond | les gestes, avec le module « Gestes » |
+| 0.7 | 4 | surface graphique, trois nuanceurs et ceux des modules, images calculées, calque d'interface | un petit jeu en pièces : déplacement, monde, affichage |
 | 0.8 | 7 | coupable noté, surveillant, fenêtre de panne, version précédente | des pannes provoquées exprès |
 | 0.9 | 6 | modules relancés au lancement, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |
 | 1.0 | reste du 3 et du 6 | champ de texte, menus, molettes, rubriques, rangées ; applets ; guide pour écrire un module | écrire un module sans aide |

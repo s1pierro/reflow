@@ -473,6 +473,14 @@ impl Cx<'_> {
         Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp - off, top: rect.y - off, id, rect }
     }
 
+    /// Un corps posé sur une surface graphique : il ne défile pas, et laisse passer le doigt
+    /// entre ses éléments.
+    pub fn calque(&mut self, id: Id, rect: Rect) -> Body {
+        self.clip(Some(rect));
+        let pad = 14.0 * self.dp;
+        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp, top: rect.y, id, rect }
+    }
+
     pub fn body_end(&mut self, b: Body, scrolls: &mut Scrolls) {
         self.clip(None);
         let content = b.y - b.top + 12.0 * self.dp;

@@ -1,10 +1,11 @@
 //! Tout OpenGL est ici : la 3D dans chaque vue de l'espace de travail, puis
-//! l'interface par-dessus, sur tout l'écran.
+//! l'interface par-dessus, sur tout l'écran. Les images des modules viennent de `toiles`.
 
 use crate::app::Scene;
 use crate::draw::{DrawList, Rect, Vertex};
 use crate::gles::GlApi;
 use crate::text::{Text, ATLAS};
+use crate::toiles::Toiles;
 use std::ffi::{c_char, c_void, CString};
 use std::mem::{offset_of, size_of};
 
@@ -40,9 +41,12 @@ const UI_FS: &str = "#version 300 es
 precision highp float;
 in vec2 v_local; in vec4 v_shape; in vec2 v_uv; in vec4 v_color;
 uniform sampler2D u_atlas;
+uniform sampler2D u_image;
 out vec4 o_color;
 void main() {
   float a;
+  // La surface graphique d'un module
+  if (v_shape.z < -2.5) { o_color = vec4(texture(u_image, v_uv).rgb, 1.0); return; }
   if (v_shape.z < -1.5) {
     // Secteur d'anneau : rayons (x, y), angles (uv), écart sur les bords droits (w)
     float r = length(v_local);
@@ -129,10 +133,12 @@ pub struct Renderer {
     u_color: i32,
     u_mix: i32,
     cube_vao: u32,
+    toiles: Toiles,
 }
 
+/// Un texte de module peut contenir n'importe quoi, même un zéro.
 fn cstr(s: &str) -> CString {
-    CString::new(s).unwrap()
+    CString::new(s.replace('\0', " ")).unwrap_or_default()
 }
 
 unsafe fn compile(gl: &GlApi, kind: u32, src: &str) -> Result<u32, String> {
@@ -146,21 +152,33 @@ unsafe fn compile(gl: &GlApi, kind: u32, src: &str) -> Result<u32, String> {
     if ok == 0 {
         let mut log = [0u8; 1024];
         (gl.glGetShaderInfoLog)(s, 1024, std::ptr::null_mut(), log.as_mut_ptr() as *mut c_char);
+        (gl.glDeleteShader)(s);
         return Err(String::from_utf8_lossy(&log).trim_end_matches('\0').to_string());
     }
     Ok(s)
 }
 
-unsafe fn program(gl: &GlApi, vs: &str, fs: &str) -> Result<u32, String> {
+/// Où est la variable `nom` d'un nuanceur ; -1 s'il ne s'en sert pas.
+pub unsafe fn lieu(gl: &GlApi, p: u32, nom: &str) -> i32 {
+    (gl.glGetUniformLocation)(p, cstr(nom).as_ptr())
+}
+
+pub unsafe fn program(gl: &GlApi, vs: &str, fs: &str) -> Result<u32, String> {
+    let v = compile(gl, 0x8B31, vs)?;
+    let f = compile(gl, 0x8B30, fs).inspect_err(|_| (gl.glDeleteShader)(v))?;
     let p = (gl.glCreateProgram)();
-    (gl.glAttachShader)(p, compile(gl, 0x8B31, vs)?);
-    (gl.glAttachShader)(p, compile(gl, 0x8B30, fs)?);
+    for s in [v, f] {
+        (gl.glAttachShader)(p, s);
+        // Effacé avec le programme
+        (gl.glDeleteShader)(s);
+    }
     (gl.glLinkProgram)(p);
     let mut ok = 0;
     (gl.glGetProgramiv)(p, 0x8B82, &mut ok);
     if ok == 0 {
         let mut log = [0u8; 1024];
         (gl.glGetProgramInfoLog)(p, 1024, std::ptr::null_mut(), log.as_mut_ptr() as *mut c_char);
+        (gl.glDeleteProgram)(p);
         return Err(String::from_utf8_lossy(&log).trim_end_matches('\0').to_string());
     }
     Ok(p)
@@ -172,8 +190,10 @@ impl Renderer {
         unsafe {
             let ui_program = program(&gl, UI_VS, UI_FS)?;
             let cube_program = program(&gl, CUBE_VS, CUBE_FS)?;
-            let loc = |p: u32, n: &str| (gl.glGetUniformLocation)(p, cstr(n).as_ptr());
+            let loc = |p: u32, n: &str| lieu(&gl, p, n);
             let u_size = loc(ui_program, "u_size");
+            (gl.glUseProgram)(ui_program);
+            (gl.glUniform1i)(loc(ui_program, "u_image"), 1);
             let (u_mvp, u_color, u_mix) = (loc(cube_program, "u_mvp"), loc(cube_program, "u_color"), loc(cube_program, "u_mix"));
 
             let (mut ui_vao, mut ui_vbo) = (0, 0);
@@ -216,7 +236,8 @@ impl Renderer {
             }
             (gl.glBindVertexArray)(0);
 
-            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, cube_vao })
+            let toiles = Toiles::new(&gl)?;
+            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, cube_vao, toiles })
         }
     }
 
@@ -236,7 +257,11 @@ impl Renderer {
         px
     }
 
-    pub fn draw(&self, w: f32, h: f32, scene: &Scene, dl: &DrawList, text: &mut Text) {
+    /// Rend ce que valent les nuanceurs que les modules viennent de donner : leur numéro, et
+    /// leur erreur s'ils sont refusés.
+    pub fn draw(&mut self, w: f32, h: f32, scene: &Scene, dl: &DrawList, text: &mut Text) -> Vec<(u32, Option<String>)> {
+        let juges = self.toiles.preparer(&self.gl, crate::graphique::prendre());
+        self.toiles.calculer(&self.gl, &dl.toiles);
         let gl = &self.gl;
         unsafe {
             (gl.glDisable)(SCISSOR);
@@ -292,9 +317,17 @@ impl Renderer {
                     }
                     None => (gl.glDisable)(SCISSOR),
                 }
+                if let Some(cle) = c.image {
+                    // Le module n'a rien dessiné : le fond de la fenêtre reste
+                    let Some(t) = self.toiles.texture(cle) else { continue };
+                    (gl.glActiveTexture)(0x84C1);
+                    (gl.glBindTexture)(TEXTURE_2D, t);
+                    (gl.glActiveTexture)(0x84C0);
+                }
                 (gl.glDrawArrays)(TRIANGLES, c.first as i32, c.count as i32);
             }
             (gl.glBindVertexArray)(0);
         }
+        juges
     }
 }

@@ -213,7 +213,7 @@ impl App {
         crate::gestes::dessiner_retour(cx);
         self.noyau.disposition = self.fenetres.ecrire();
         self.relever(cx, dt);
-        // Pas encore de 3D : elle viendra avec la surface graphique des modules
+        // Rien sous l'interface : les surfaces graphiques sont dans les fenêtres
         Scene { workspace: l.workspace, vues: Vec::new(), fond: cx.couleurs().fond, color: [0.0; 3], tint: 0.0 }
     }
 
@@ -401,6 +401,9 @@ impl App {
                     cx.paragraph(&mut b, &format!("{}. {}", e.numero, e.ligne));
                     if let Some(x) = &e.refus {
                         cx.paragraph(&mut b, &format!("Découpage refusé : {x}."));
+                    }
+                    for l in e.graphique.iter().flat_map(|x| x.lines()) {
+                        cx.paragraph(&mut b, l);
                     }
                     Ok(())
                 } else {

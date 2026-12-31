@@ -51,7 +51,7 @@ const CONTRATS: [(&str, &str); 3] = [
 ];
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
-const EXEMPLES: [(&str, &[(&str, &str)]); 3] = [
+const EXEMPLES: [(&str, &[(&str, &str)]); 4] = [
     (
         "compteur-rust",
         &[
@@ -69,11 +69,22 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 3] = [
         ],
     ),
     ("gestes", &[("module.rs", include_str!("../modules/gestes/module.rs"))]),
+    (
+        "jeu",
+        &[
+            ("commun.h", include_str!("../modules/jeu/commun.h")),
+            ("module.c", include_str!("../modules/jeu/module.c")),
+            ("pieces/affichage.c", include_str!("../modules/jeu/pieces/affichage.c")),
+            ("pieces/deplacement.c", include_str!("../modules/jeu/pieces/deplacement.c")),
+            ("pieces/monde.c", include_str!("../modules/jeu/pieces/monde.c")),
+            ("nuanceurs/eau.glsl", include_str!("../modules/jeu/nuanceurs/eau.glsl")),
+        ],
+    ),
 ];
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 2] = [("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b)];
+const EXEMPLES_PASSES: [(&str, u64); 3] = [("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
@@ -124,6 +135,8 @@ pub struct Livraison {
     pub unites: Result<(Unite, Vec<Unite>), String>,
     /// Ce qui a été compilé, et en combien de temps ; vide si tout l'était déjà.
     pub dit: String,
+    /// Ses nuanceurs, `nuanceurs/*.glsl` : leur nom et leur texte.
+    pub nuanceurs: Vec<(String, String)>,
 }
 
 /// Où l'atelier travaille.
@@ -276,10 +289,11 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String
     let projets = chercher(&l.sources(), &outils)?;
     for (nom, sources) in &projets {
         // Une erreur dans un module n'arrête pas les autres
-        let livraison = match sources {
+        let mut livraison = match sources {
             Ok(s) => livrer(etat, l, montrer, nom, s),
-            Err(e) => Livraison { module: nom.clone(), unites: Err(e.clone()), dit: String::new() },
+            Err(e) => Livraison { module: nom.clone(), unites: Err(e.clone()), dit: String::new(), nuanceurs: Vec::new() },
         };
+        livraison.nuanceurs = nuanceurs(&l.sources().join(nom));
         verrou(etat).livraisons.push(livraison);
         montrer();
     }
@@ -305,7 +319,7 @@ fn livrer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn(), nom: &str, sources: &[So
                         so
                     }
                     // Sans le chemin du dossier des modules, qui se répète à chaque ligne
-                    Err(e) => return Livraison { module: nom.into(), unites: Err(e.replace(&format!("{}/", l.sources().display()), "")), dit: String::new() },
+                    Err(e) => return Livraison { module: nom.into(), unites: Err(e.replace(&format!("{}/", l.sources().display()), "")), dit: String::new(), nuanceurs: Vec::new() },
                 }
             }
         };
@@ -314,7 +328,13 @@ fn livrer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn(), nom: &str, sources: &[So
     }
     let dit = if dit.is_empty() { dit.concat() } else { format!("Compilé : {}.", dit.join(" ; ")) };
     let module = unites.remove(0);
-    Livraison { module: nom.into(), unites: Ok((module, unites)), dit }
+    Livraison { module: nom.into(), unites: Ok((module, unites)), dit, nuanceurs: Vec::new() }
+}
+
+/// Les nuanceurs d'un module. Le processeur graphique les lit tels quels : rien à compiler ici.
+fn nuanceurs(d: &Path) -> Vec<(String, String)> {
+    let v = lister(&d.join("nuanceurs")).unwrap_or_default();
+    v.into_iter().filter_map(|(n, p)| Some((n.strip_suffix(".glsl").filter(|n| !n.starts_with('.'))?.to_string(), String::from_utf8_lossy(&std::fs::read(p).ok()?).into_owned()))).collect()
 }
 
 /// Une empreinte de 64 bits (FNV-1a), la même d'un lancement à l'autre.
@@ -666,7 +686,7 @@ mod tests {
         std::fs::create_dir_all(l.sources().join("essai-c")).unwrap();
         let e = || -> Vec<u64> {
             let p = chercher(&l.sources(), "outils").unwrap();
-            assert_eq!(p.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["compteur-c", "compteur-rust", "gestes"]);
+            assert_eq!(p.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["compteur-c", "compteur-rust", "gestes", "jeu"]);
             p[1].1.as_ref().unwrap().iter().map(|s| s.empreinte).collect()
         };
         let ajouter = |f: &str| {
@@ -723,8 +743,8 @@ mod tests {
         };
         let mut b = crate::banc::Banc::new();
         let mut toucher = |n: &mut Noyau, quoi: &str| ["compteur-c", "compteur-rust"].iter().for_each(|m| b.toucher(n, m, 1, quoi));
-        // L'exemple des gestes ne compte rien
-        let compteurs = |v: Vec<crate::noyau::VueModule>| v.into_iter().filter(|m| m.nom != "gestes").collect::<Vec<_>>();
+        // Les autres exemples ne comptent rien
+        let compteurs = |v: Vec<crate::noyau::VueModule>| v.into_iter().filter(|m| m.nom.starts_with("compteur")).collect::<Vec<_>>();
         let vu = |n: &Noyau, quoi: &str| assert!(compteurs(n.vues()).iter().all(|m| m.exemplaires[0].ligne == quoi), "{}", n.texte());
 
         dossier(&l.modules()).unwrap();
@@ -770,8 +790,8 @@ mod tests {
         toucher(&mut n, "Avancer");
         vu(&n, "Total 6 après 4 touches");
         n.enregistrer();
-        // Cinq bibliothèques, et rien d'autre ; un autre lancement ne recompile rien
-        assert_eq!(std::fs::read_dir(l.modules()).unwrap().count(), 5);
+        // Neuf bibliothèques, et rien d'autre ; un autre lancement ne recompile rien
+        assert_eq!(std::fs::read_dir(l.modules()).unwrap().count(), 9);
         n.decharger();
         let mut n = Noyau::default();
         n.retrouver(&l.espace());

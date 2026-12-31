@@ -88,7 +88,7 @@ fn main() {
     ];
     let mut egl = Egl::new(true).expect("EGL");
     egl.attach_pbuffer(2400, 2400).expect("pbuffer");
-    let render = Renderer::new(load_gl(true).expect("GL")).expect("nuanceurs");
+    let mut render = Renderer::new(load_gl(true).expect("GL")).expect("nuanceurs");
     println!("nuanceurs compilés et liés");
     let mut text = Text::new();
 

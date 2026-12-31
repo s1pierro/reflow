@@ -173,6 +173,7 @@ fn render_loop() -> Result<(), String> {
     let mut text = Text::new();
     let mut dl = DrawList::default();
     let mut last = Instant::now();
+    let mut perdu = false; // Android a repris le contexte graphique
     let mut again = false; // la dernière image demande à être suivie d'une autre
     let mut fichier: Option<Fichier> = None;
     // L'heure et la batterie de la barre : relues à chaque minute, et l'écran redessiné
@@ -229,7 +230,11 @@ fn render_loop() -> Result<(), String> {
                 WAKE.notify_all();
                 continue;
             }
-            egl.attach_window(window)?;
+            if egl.attach_window(window).is_err() {
+                // Le contexte a pu être repris pendant l'absence
+                egl.refaire()?;
+                perdu = renderer.is_some();
+            }
             if let Some(api) = gl.take() {
                 renderer = Some(Renderer::new(api)?);
             }
@@ -240,7 +245,15 @@ fn render_loop() -> Result<(), String> {
         if egl.surface.is_null() {
             continue;
         }
-        let (Some(render), (app, ui)) = (renderer.as_ref(), app.get_or_insert_with(|| (App::new(dp), Ui::new(dp)))) else { continue };
+        if std::mem::take(&mut perdu) {
+            log("contexte graphique perdu : tout est refait");
+            renderer = Some(Renderer::new(load_gl(false)?)?);
+            text.dirty = true;
+            if let Some((app, _)) = app.as_mut() {
+                app.noyau.redonner();
+            }
+        }
+        let (Some(render), (app, ui)) = (renderer.as_mut(), app.get_or_insert_with(|| (App::new(dp), Ui::new(dp)))) else { continue };
         let h = heure();
         if minute != Some(h.1) {
             minute = Some(h.1);
@@ -299,12 +312,16 @@ fn render_loop() -> Result<(), String> {
                 fichier = None;
             }
         }
-        render.draw(w, h, &scene, &dl, &mut text);
+        let juges = render.draw(w, h, &scene, &dl, &mut text);
+        juges.iter().for_each(|(n, e)| app.noyau.juger(*n, e));
         crate::pilote::apres_dessin(w as usize, h as usize, || render.lire_pixels(w as usize, h as usize));
-        egl.swap();
+        if !egl.swap() {
+            egl.refaire()?;
+            perdu = true;
+        }
         // Après une rotation, la nouvelle taille n'est connue qu'ici ; et un appui change
         // l'état après le dessin du widget, qu'il faut redessiner à jour.
-        again = egl.size() != (w, h) || ui.a_redessiner() || ui.gestes_en_attente();
+        again = egl.size() != (w, h) || ui.a_redessiner() || ui.gestes_en_attente() || perdu || !juges.is_empty() || dl.toiles.iter().any(|t| t.anime);
     }
 }
 

@@ -27,6 +27,8 @@ struct Dessin<'a, 'b> {
     cx: &'a mut Cx<'b>,
     corps: Body,
     base: Id,
+    /// Posé par-dessus une surface graphique.
+    calque: bool,
     /// Les éléments déjà vus : deux libellés égaux se distinguent par leur rang.
     vus: Vec<Id>,
     elements: Vec<Element>,
@@ -36,8 +38,22 @@ struct Dessin<'a, 'b> {
 type Active = (*const TableSurface, *mut Dessin<'static, 'static>);
 thread_local!(static ACTIVE: Cell<Active> = const { Cell::new((std::ptr::null(), std::ptr::null_mut())) });
 
-/// Fait `f` sur la surface `s`, si c'est bien celle qu'on dessine.
+/// Dessine un élément de la surface `s`. Dans un calque, un voile le sépare de l'image.
 fn avec<R>(s: *const TableSurface, defaut: R, f: impl FnOnce(&mut Dessin) -> R) -> R {
+    prise(s, defaut, |d| {
+        if !d.calque {
+            return f(d);
+        }
+        let (place, y, marge) = (d.cx.dl.reserver(), d.corps.y, 8.0 * d.cx.dp);
+        let r = f(d);
+        let [a, b, c, _] = d.cx.couleurs().surface;
+        d.cx.dl.remplir(place, Rect::new(d.corps.x - marge, y, d.corps.w + 2.0 * marge, d.corps.y - y), [a, b, c, 190]);
+        r
+    })
+}
+
+/// Fait `f` sur la surface `s`, si c'est bien celle qu'on dessine.
+fn prise<R>(s: *const TableSurface, defaut: R, f: impl FnOnce(&mut Dessin) -> R) -> R {
     let (active, dessin) = ACTIVE.get();
     if active.is_null() || active != s {
         return defaut;
@@ -91,6 +107,16 @@ fn icone(nom: &str) -> Icon {
 /// doigt ne sait viser.
 fn decimales(min: f64, max: f64) -> usize {
     (2.0 - (max - min).log10()).round().clamp(0.0, 9.0) as usize
+}
+
+/// Où vont les éléments suivants d'un calque, en dp depuis le coin de la surface.
+extern "C" fn placer(s: *const TableSurface, x: f32, y: f32, largeur: f32) {
+    prise(s, (), |d| {
+        if d.calque && [x, y, largeur].iter().all(|v| v.is_finite()) {
+            let (r, dp) = (d.corps.rect(), d.cx.dp);
+            (d.corps.x, d.corps.y, d.corps.w) = (r.x + x * dp, r.y + y * dp, largeur.max(24.0) * dp);
+        }
+    })
 }
 
 extern "C" fn section(s: *const TableSurface, titre: Texte) {
@@ -262,6 +288,7 @@ pub static TABLE: TableInterface = TableInterface {
     ligne,
     onglets,
     potentiometre,
+    placer,
 };
 
 /// Dessine la surface `nom` dans `r` : `appel` la prête au module, qui la remplit. Rend ses
@@ -269,15 +296,30 @@ pub static TABLE: TableInterface = TableInterface {
 pub fn dessiner(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, base: Id, nom: &str, appel: impl FnOnce(*const TableSurface)) -> Result<Vec<Element>, String> {
     let surface = TableSurface::de(nom, r.w / cx.dp, r.h / cx.dp);
     let corps = cx.body(base, r, scrolls);
-    let mut d = Dessin { cx, corps, base, vus: Vec::new(), elements: Vec::new(), panne: None };
-    let p = &raw mut d;
-    let avant = ACTIVE.replace((&surface, p.cast()));
-    appel(&surface);
-    ACTIVE.set(avant);
-    let Dessin { cx, corps, mut elements, panne, .. } = d;
+    let (corps, r) = preter(cx, corps, base, false, &surface, || appel(&surface));
     cx.body_end(corps, scrolls);
-    elements.iter_mut().for_each(|e| e.surface = nom.to_string());
-    panne.map_or(Ok(elements), Err)
+    r
+}
+
+/// Le calque d'interface de la surface graphique `s`, dans `r` : mêmes éléments, posés où le
+/// module le dit.
+pub fn calque(cx: &mut Cx, r: Rect, base: Id, s: &TableSurface, appel: impl FnOnce()) -> Result<Vec<Element>, String> {
+    let corps = cx.calque(base, r);
+    let (_, r) = preter(cx, corps, base, true, s, appel);
+    cx.clip(None);
+    r
+}
+
+fn preter(cx: &mut Cx, corps: Body, base: Id, calque: bool, s: &TableSurface, appel: impl FnOnce()) -> (Body, Result<Vec<Element>, String>) {
+    let mut d = Dessin { cx, corps, base, calque, vus: Vec::new(), elements: Vec::new(), panne: None };
+    let p = &raw mut d;
+    let avant = ACTIVE.replace((s, p.cast()));
+    appel();
+    ACTIVE.set(avant);
+    let Dessin { corps, mut elements, panne, .. } = d;
+    let nom = unsafe { s.nom.lire() };
+    elements.iter_mut().for_each(|e| e.surface = nom.clone());
+    (corps, panne.map_or(Ok(elements), Err))
 }
 
 #[cfg(test)]

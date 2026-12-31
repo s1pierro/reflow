@@ -36,6 +36,7 @@ api!(EglApi {
     eglInitialize: fn(P, *mut i32, *mut i32) -> u32;
     eglChooseConfig: fn(P, *const i32, *mut P, i32, *mut i32) -> u32;
     eglCreateContext: fn(P, P, P, *const i32) -> P;
+    eglDestroyContext: fn(P, P) -> u32;
     eglCreateWindowSurface: fn(P, P, P, *const i32) -> P;
     eglCreatePbufferSurface: fn(P, P, *const i32) -> P;
     eglDestroySurface: fn(P, P) -> u32;
@@ -49,6 +50,8 @@ api!(GlApi {
     glCreateShader: fn(u32) -> u32;
     glShaderSource: fn(u32, i32, *const *const c_char, *const i32);
     glCompileShader: fn(u32);
+    glDeleteShader: fn(u32);
+    glDeleteProgram: fn(u32);
     glGetShaderiv: fn(u32, u32, *mut i32);
     glGetShaderInfoLog: fn(u32, i32, *mut i32, *mut c_char);
     glCreateProgram: fn() -> u32;
@@ -62,16 +65,31 @@ api!(GlApi {
     glUniform1f: fn(i32, f32);
     glUniform2f: fn(i32, f32, f32);
     glUniform3f: fn(i32, f32, f32, f32);
+    glUniform4fv: fn(i32, i32, *const f32);
     glUniformMatrix4fv: fn(i32, i32, u8, *const f32);
     glGenVertexArrays: fn(i32, *mut u32);
     glBindVertexArray: fn(u32);
+    glDeleteVertexArrays: fn(i32, *const u32);
     glGenBuffers: fn(i32, *mut u32);
     glBindBuffer: fn(u32, u32);
+    glDeleteBuffers: fn(i32, *const u32);
     glBufferData: fn(u32, isize, *const c_void, u32);
     glVertexAttribPointer: fn(u32, i32, u32, u8, i32, *const c_void);
     glEnableVertexAttribArray: fn(u32);
     glGenTextures: fn(i32, *mut u32);
     glBindTexture: fn(u32, u32);
+    glDeleteTextures: fn(i32, *const u32);
+    glGenerateMipmap: fn(u32);
+    glGenFramebuffers: fn(i32, *mut u32);
+    glBindFramebuffer: fn(u32, u32);
+    glFramebufferTexture2D: fn(u32, u32, u32, u32, i32);
+    glFramebufferRenderbuffer: fn(u32, u32, u32, u32);
+    glCheckFramebufferStatus: fn(u32) -> u32;
+    glBlitFramebuffer: fn(i32, i32, i32, i32, i32, i32, i32, i32, u32, u32);
+    glInvalidateFramebuffer: fn(u32, i32, *const u32);
+    glGenRenderbuffers: fn(i32, *mut u32);
+    glBindRenderbuffer: fn(u32, u32);
+    glRenderbufferStorageMultisample: fn(u32, i32, u32, i32, i32);
     glActiveTexture: fn(u32);
     glTexParameteri: fn(u32, u32, i32);
     glTexImage2D: fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
@@ -85,6 +103,7 @@ api!(GlApi {
     glClearColor: fn(f32, f32, f32, f32);
     glClear: fn(u32);
     glDrawArrays: fn(u32, i32, i32);
+    glDrawElements: fn(u32, i32, u32, *const c_void);
     glGetError: fn() -> u32;
     glReadPixels: fn(i32, i32, i32, i32, u32, u32, *mut c_void);
 });
@@ -108,6 +127,7 @@ pub struct Egl {
     pub surface: P,
 }
 
+const CONTEXTE_PERDU: i32 = 0x300E;
 const NONE: i32 = 0x3038;
 const WIDTH: i32 = 0x3057;
 const HEIGHT: i32 = 0x3056;
@@ -137,11 +157,28 @@ impl Egl {
             if !chosen {
                 return Err("aucune configuration EGL OpenGL ES 3".to_string());
             }
-            let context = (api.eglCreateContext)(display, config, null_mut(), [0x3098, 3, NONE].as_ptr());
-            if context.is_null() {
-                return Err(format!("eglCreateContext : {:#x}", (api.eglGetError)()));
-            }
-            Ok(Egl { api, display, config, context, surface: null_mut() })
+            let mut egl = Egl { api, display, config, context: null_mut(), surface: null_mut() };
+            egl.contexte()?;
+            Ok(egl)
+        }
+    }
+
+    unsafe fn contexte(&mut self) -> Result<(), String> {
+        self.context = (self.api.eglCreateContext)(self.display, self.config, null_mut(), [0x3098, 3, NONE].as_ptr());
+        if self.context.is_null() {
+            return Err(format!("eglCreateContext : {:#x}", (self.api.eglGetError)()));
+        }
+        Ok(())
+    }
+
+    /// Android a repris le contexte : un neuf, sur la même fenêtre. Tout ce qui était sur la
+    /// carte graphique est à refaire.
+    pub fn refaire(&mut self) -> Result<(), String> {
+        unsafe {
+            (self.api.eglMakeCurrent)(self.display, null_mut(), null_mut(), null_mut());
+            (self.api.eglDestroyContext)(self.display, self.context);
+            self.contexte()?;
+            self.current()
         }
     }
 
@@ -184,10 +221,9 @@ impl Egl {
         (w as f32, h as f32)
     }
 
-    pub fn swap(&self) {
-        unsafe {
-            (self.api.eglSwapBuffers)(self.display, self.surface);
-        }
+    /// Montre l'image. Faux si Android a repris le contexte graphique.
+    pub fn swap(&self) -> bool {
+        unsafe { (self.api.eglSwapBuffers)(self.display, self.surface) != 0 || (self.api.eglGetError)() != CONTEXTE_PERDU }
     }
 }
 

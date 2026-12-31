@@ -4,13 +4,14 @@
  * contrat peut encore changer : les modules sont alors recompilés d'eux-mêmes. */
 #ifndef REFLOW_CONTRAT_H
 #define REFLOW_CONTRAT_H
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define REFLOW_CONTRAT 4u
+#define REFLOW_CONTRAT 5u
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,7 +34,8 @@ struct ReflowNoyau {
     void (*reveiller)(void);
     /* La table de fonctions de la pièce en place, ou NULL. À redemander à chaque fois :
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
-     * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_interface` et `reflow_tnt`. */
+     * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_interface`, `reflow_tnt` et
+     * `reflow_graphique`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -103,6 +105,9 @@ typedef struct {
      * puissance de dix, dix crans par tour. `palier` est le plus petit (0.1 par exemple),
      * `nombre` combien il y en a. Sans bornes : -INFINITY, INFINITY (math.h). */
     bool (*potentiometre)(const ReflowSurface *s, ReflowTexte libelle, double *valeur, double palier, uint32_t nombre, double min, double max);
+    /* Dans une surface graphique seulement, où les éléments se posent par-dessus l'image :
+     * l'endroit des suivants, en dp, et leur largeur. */
+    void (*placer)(const ReflowSurface *s, float x, float y, float largeur);
 } ReflowInterface;
 
 /* `nature` d'un geste. Tap, appui et appui long : au lever, selon la durée du contact.
@@ -160,6 +165,61 @@ typedef struct {
     size_t (*doigts)(const ReflowSurface *s, uint32_t numero, ReflowDoigt *doigts, size_t max);
 } ReflowTnt;
 
+/* Un point d'un maillage */
+typedef struct {
+    float x, y, z;
+    float nx, ny, nz;   /* sa normale, vers l'extérieur ; nulle, il est en pleine lumière */
+    float u, v;         /* sa place dans l'image : 0, 0 en haut à gauche, 1, 1 en bas à droite */
+    uint8_t r, g, b, a; /* sa teinte, multipliée par la couleur du dessin ; 255 partout : blanc */
+} ReflowPoint;
+
+/* Les nuanceurs tout prêts : la couleur telle quelle ; éclairée ; éclairée, avec l'image */
+#define REFLOW_NUANCEUR_UNI 1u
+#define REFLOW_NUANCEUR_ECLAIRE 2u
+#define REFLOW_NUANCEUR_TEXTURE 3u
+
+/* Les options d'une image : des pixels nets, sans les adoucir ; et le bord étiré au lieu de
+ * répéter l'image */
+#define REFLOW_NET 1u
+#define REFLOW_BORD 2u
+
+/* `reflow.graphique` : le processeur graphique.
+ *
+ * Les quatre premières fonctions lui confient des choses, gardées sous un numéro. Elles servent
+ * depuis n'importe quel fil. Un numéro de 0 en crée un nouveau, sinon il remplace le contenu
+ * de celui donné. Elles rendent 0 en cas de refus ; la fenêtre dit pourquoi. À faire dans
+ * `creer` : un exemplaire remplacé redonne tout, le noyau rend ce qu'avait l'ancien.
+ *
+ * Les autres décrivent l'image d'une surface, en entier à chaque appel : une ou plusieurs
+ * passes, et dans chacune des maillages. Si rien n'a changé, elle n'est pas recalculée. */
+typedef struct {
+    uint32_t contrat, taille;
+    /* `indices` : trois par triangle ; NULL, les points se suivent trois par trois */
+    uint32_t (*maillage)(const ReflowNoyau *noyau, uint32_t numero, const ReflowPoint *points, size_t nombre, const uint32_t *indices, size_t combien);
+    /* `pixels` : rouge, vert, bleu, opacité, ligne par ligne depuis le haut ; NULL pour une
+     * image que `commencer_image` remplira */
+    uint32_t (*image)(const ReflowNoyau *noyau, uint32_t numero, uint32_t largeur, uint32_t hauteur, const uint8_t *pixels, uint32_t options);
+    /* Le nuanceur écrit dans `nuanceurs/<nom>.glsl`. Le fichier changé, « Compiler et charger »
+     * le met en place sous le même numéro ; s'il est faux, l'ancien reste. */
+    uint32_t (*nuanceur)(const ReflowNoyau *noyau, ReflowTexte nom);
+    /* Rend un maillage, une image ou un nuanceur avant la fin de l'exemplaire */
+    void (*liberer)(const ReflowNoyau *noyau, uint32_t numero);
+
+    /* Commence l'image de la surface, vue par `camera` (16 nombres), sur un fond `ciel` (4).
+     * Sans fond (NULL), la passe se dessine par-dessus la précédente : un viseur, une petite
+     * carte. `finesse` : 1, ou moins pour une image plus petite, agrandie et plus rapide. */
+    bool (*commencer)(const ReflowSurface *s, const float *camera, const float *ciel, float finesse);
+    /* Commence une image calculée, qui servira ensuite comme n'importe quelle image */
+    bool (*commencer_image)(const ReflowSurface *s, uint32_t image, const float *camera, const float *ciel);
+    /* Dessine un maillage dans la passe commencée. `place` : 16 nombres, NULL pour l'origine ;
+     * `couleur` : 4, NULL pour blanc ; `image` : 0 sans image ; `nombres` : 4, pour un nuanceur
+     * du module, ou NULL. Ce qui est transparent se dessine en dernier. */
+    bool (*dessiner)(const ReflowSurface *s, uint32_t maillage, uint32_t nuanceur, const float *place, const float *couleur, uint32_t image, const float *nombres);
+    /* Demande l'image suivante sans attendre, et rend le temps écoulé depuis la précédente, en
+     * secondes : 0 au début, 0,1 au plus. Une fois par image. */
+    float (*animer)(const ReflowSurface *s);
+} ReflowGraphique;
+
 /* Le seul symbole cherché : l'un dans un module, l'autre dans une pièce */
 const ReflowModule *reflow_module(void);
 const ReflowPiece *reflow_piece(void);
@@ -184,6 +244,79 @@ static inline const ReflowInterface *reflow_interface(const ReflowNoyau *noyau) 
 
 static inline const ReflowTnt *reflow_tnt(const ReflowNoyau *noyau) {
     return (const ReflowTnt *)noyau->piece(noyau, reflow_texte("reflow.tnt"));
+}
+
+static inline const ReflowGraphique *reflow_graphique(const ReflowNoyau *noyau) {
+    return (const ReflowGraphique *)noyau->piece(noyau, reflow_texte("reflow.graphique"));
+}
+
+/* Les places et les caméras : seize nombres, colonne par colonne. On part de l'origine, puis
+ * chaque appel ajoute un mouvement, dans le repère où l'on est arrivé. */
+static inline void reflow_origine(float m[16]) {
+    for (int i = 0; i < 16; i++) m[i] = i % 5 == 0;
+}
+
+/* m = m × b */
+static inline void reflow_multiplier(float m[16], const float b[16]) {
+    float r[16];
+    for (int i = 0; i < 16; i++) {
+        r[i] = 0;
+        for (int k = 0; k < 4; k++) r[i] += m[k * 4 + i % 4] * b[i / 4 * 4 + k];
+    }
+    memcpy(m, r, sizeof r);
+}
+
+static inline void reflow_deplacer(float m[16], float x, float y, float z) {
+    const float b[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1 };
+    reflow_multiplier(m, b);
+}
+
+static inline void reflow_agrandir(float m[16], float x, float y, float z) {
+    const float b[16] = { x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1 };
+    reflow_multiplier(m, b);
+}
+
+/* Autour de l'axe x, y, z, de longueur 1 ; en degrés */
+static inline void reflow_tourner(float m[16], float x, float y, float z, float degres) {
+    const float a = degres * 0.017453293f, s = sinf(a), c = cosf(a), k = 1 - c;
+    const float b[16] = {
+        x * x * k + c, y * x * k + z * s, z * x * k - y * s, 0,
+        x * y * k - z * s, y * y * k + c, z * y * k + x * s, 0,
+        x * z * k + y * s, y * z * k - x * s, z * z * k + c, 0,
+        0, 0, 0, 1,
+    };
+    reflow_multiplier(m, b);
+}
+
+/* Une caméra placée en `oeil`, qui regarde `cible`, le haut vers +y. `ouverture` : l'angle vu
+ * de haut en bas, en degrés ; `rapport` : largeur sur hauteur ; et ce qu'elle voit, de `pres`
+ * à `loin`. */
+static inline void reflow_camera(float m[16], const float oeil[3], const float cible[3], float ouverture, float rapport, float pres, float loin) {
+    float f[3], d[3], h[3], l = 0;
+    for (int i = 0; i < 3; i++) { f[i] = cible[i] - oeil[i]; l += f[i] * f[i]; }
+    l = fmaxf(sqrtf(l), 1e-6f);
+    for (int i = 0; i < 3; i++) f[i] /= l;
+    /* La droite, puis le haut */
+    l = fmaxf(sqrtf(f[0] * f[0] + f[2] * f[2]), 1e-6f);
+    d[0] = -f[2] / l; d[1] = 0; d[2] = f[0] / l;
+    h[0] = d[1] * f[2] - d[2] * f[1]; h[1] = d[2] * f[0] - d[0] * f[2]; h[2] = d[0] * f[1] - d[1] * f[0];
+    const float vue[16] = {
+        d[0], h[0], -f[0], 0, d[1], h[1], -f[1], 0, d[2], h[2], -f[2], 0,
+        -(d[0] * oeil[0] + d[1] * oeil[1] + d[2] * oeil[2]),
+        -(h[0] * oeil[0] + h[1] * oeil[1] + h[2] * oeil[2]),
+        f[0] * oeil[0] + f[1] * oeil[1] + f[2] * oeil[2], 1,
+    };
+    const float t = 1 / tanf(ouverture * 0.017453293f / 2), p = 1 / (pres - loin);
+    const float b[16] = { t / rapport, 0, 0, 0, 0, t, 0, 0, 0, 0, (loin + pres) * p, -1, 0, 0, 2 * loin * pres * p, 0 };
+    memcpy(m, b, sizeof b);
+    reflow_multiplier(m, vue);
+}
+
+/* Pour dessiner à plat, dans les mesures de la surface : 0, 0 en haut à gauche, y vers le bas.
+ * Un z plus grand passe devant, de -1000 à 1000. */
+static inline void reflow_camera_plate(float m[16], float largeur, float hauteur) {
+    const float b[16] = { 2 / largeur, 0, 0, 0, 0, -2 / hauteur, 0, 0, 0, 0, -0.001f, 0, -1, 1, 0, 1 };
+    memcpy(m, b, sizeof b);
 }
 
 /* La surface `s` est-elle celle de ce nom ? */

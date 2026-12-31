@@ -2,6 +2,8 @@
 //! (rectangle arrondi par champ de distance) ou lit la couverture (texte).
 //! Coordonnées en pixels, origine en haut à gauche.
 
+use crate::graphique::Toile;
+
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Rect {
     pub x: f32,
@@ -59,12 +61,16 @@ pub struct Cmd {
     pub first: usize,
     pub count: usize,
     pub clip: Option<Rect>,
+    /// La surface graphique dont ce quadrilatère montre l'image.
+    pub image: Option<u64>,
 }
 
 #[derive(Default)]
 pub struct DrawList {
     pub vertices: Vec<Vertex>,
     pub cmds: Vec<Cmd>,
+    /// Les images à calculer d'abord, une par surface graphique.
+    pub toiles: Vec<Toile>,
     clip: Option<Rect>,
 }
 
@@ -72,6 +78,7 @@ impl DrawList {
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.cmds.clear();
+        self.toiles.clear();
         self.clip = None;
     }
 
@@ -80,16 +87,36 @@ impl DrawList {
     }
 
     fn push(&mut self, q: [Vertex; 4]) {
+        self.push_image(q, None);
+    }
+
+    fn push_image(&mut self, q: [Vertex; 4], image: Option<u64>) {
         let clip = self.clip;
         match self.cmds.last_mut() {
-            Some(c) if c.clip == clip => c.count += 6,
-            _ => self.cmds.push(Cmd { first: self.vertices.len(), count: 6, clip }),
+            Some(c) if c.clip == clip && c.image == image => c.count += 6,
+            _ => self.cmds.push(Cmd { first: self.vertices.len(), count: 6, clip, image }),
         }
         self.vertices.extend_from_slice(&[q[0], q[1], q[2], q[2], q[1], q[3]]);
     }
 
-    /// Quadrilatère aligné, agrandi de `e` pour laisser place à l'antialiasing ou au flou.
+    /// Garde la place d'un rectangle dont on ne connaît pas encore la taille, sous ce qui
+    /// vient ; `remplir` la lui donne.
+    pub fn reserver(&mut self) -> usize {
+        self.push([Vertex::default(); 4]);
+        self.vertices.len() - 6
+    }
+
+    pub fn remplir(&mut self, place: usize, r: Rect, color: Color) {
+        let q = Self::forme(r, 1.0, 0.0, 0.0, color);
+        self.vertices[place..place + 6].copy_from_slice(&[q[0], q[1], q[2], q[2], q[1], q[3]]);
+    }
+
     fn shaped(&mut self, r: Rect, e: f32, radius: f32, soft: f32, color: Color) {
+        self.push(Self::forme(r, e, radius, soft, color));
+    }
+
+    /// Quadrilatère aligné, agrandi de `e` pour laisser place à l'antialiasing ou au flou.
+    fn forme(r: Rect, e: f32, radius: f32, soft: f32, color: Color) -> [Vertex; 4] {
         let (hw, hh) = (r.w / 2.0, r.h / 2.0);
         let shape = [hw, hh, radius.min(hw).min(hh).max(0.0), soft];
         let (cx, cy) = (r.cx(), r.cy());
@@ -100,7 +127,7 @@ impl DrawList {
             uv: [0.0, 0.0],
             color,
         };
-        self.push([corner(-1., -1.), corner(1., -1.), corner(-1., 1.), corner(1., 1.)]);
+        [corner(-1., -1.), corner(1., -1.), corner(-1., 1.), corner(1., 1.)]
     }
 
     pub fn rrect(&mut self, r: Rect, radius: f32, color: Color) {
@@ -157,6 +184,12 @@ impl DrawList {
         let shape = [r0, r1, -2.0, ecart];
         let v = |x: f32, y: f32| Vertex { pos: [c[0] + x, c[1] + y], local: [x, y], shape, uv: [a0, a1], color };
         self.push([v(b[0] - e, b[1] - e), v(b[2] + e, b[1] - e), v(b[0] - e, b[3] + e), v(b[2] + e, b[3] + e)]);
+    }
+
+    /// L'image de la surface graphique `cle`, étendue sur `r`. OpenGL la tient de bas en haut.
+    pub fn image(&mut self, r: Rect, cle: u64) {
+        let v = |x: f32, y: f32, u: f32, w: f32| Vertex { pos: [x, y], local: [0.0, 0.0], shape: [0.0, 0.0, -3.0, 0.0], uv: [u, w], color: [255; 4] };
+        self.push_image([v(r.x, r.y, 0., 1.), v(r.right(), r.y, 1., 1.), v(r.x, r.bottom(), 0., 0.), v(r.right(), r.bottom(), 1., 0.)], Some(cle));
     }
 
     pub fn glyph(&mut self, r: Rect, uv0: [f32; 2], uv1: [f32; 2], color: Color) {

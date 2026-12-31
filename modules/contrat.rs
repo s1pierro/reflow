@@ -14,7 +14,7 @@ use std::fmt::Display;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::str::FromStr;
 
-pub const CONTRAT: u32 = 4;
+pub const CONTRAT: u32 = 5;
 
 // ---- Les formes partagées avec le noyau, les mêmes que dans contrat.h ----
 
@@ -116,6 +116,7 @@ pub struct TableInterface {
     pub ligne: extern "C" fn(*const TableSurface, Texte, bool) -> bool,
     pub onglets: extern "C" fn(*const TableSurface, *const Texte, usize, *mut usize) -> bool,
     pub potentiometre: extern "C" fn(*const TableSurface, Texte, *mut f64, f64, u32, f64, f64) -> bool,
+    pub placer: extern "C" fn(*const TableSurface, f32, f32, f32),
 }
 
 /// Ce qu'est un geste.
@@ -198,6 +199,51 @@ pub struct TableTnt {
     pub doigts: extern "C" fn(*const TableSurface, u32, *mut Doigt, usize) -> usize,
 }
 
+/// Un point d'un maillage.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Point {
+    pub place: [f32; 3],
+    /// Vers l'extérieur, pour la lumière ; nulle, le point est en pleine lumière.
+    pub normale: [f32; 3],
+    /// Sa place dans l'image : 0, 0 en haut à gauche, 1, 1 en bas à droite.
+    pub coord: [f32; 2],
+    /// Rouge, vert, bleu, opacité, multipliés par la couleur du dessin.
+    pub teinte: [u8; 4],
+}
+
+impl Point {
+    /// Un point blanc, sans normale.
+    pub const fn en(x: f32, y: f32, z: f32) -> Point {
+        Point { place: [x, y, z], normale: [0.0; 3], coord: [0.0; 2], teinte: [255; 4] }
+    }
+}
+
+/// Les nuanceurs tout prêts : la couleur telle quelle ; éclairée ; éclairée, avec l'image.
+pub const NUANCEUR_UNI: u32 = 1;
+pub const NUANCEUR_ECLAIRE: u32 = 2;
+pub const NUANCEUR_TEXTURE: u32 = 3;
+
+/// Les options d'une image : des pixels nets, sans les adoucir ; et le bord étiré au lieu de
+/// répéter l'image.
+pub const NET: u32 = 1;
+pub const BORD: u32 = 2;
+
+/// La pièce du système `reflow.graphique`.
+#[repr(C)]
+pub struct TableGraphique {
+    pub contrat: u32,
+    pub taille: u32,
+    pub maillage: extern "C" fn(*const TableNoyau, u32, *const Point, usize, *const u32, usize) -> u32,
+    pub image: extern "C" fn(*const TableNoyau, u32, u32, u32, *const u8, u32) -> u32,
+    pub nuanceur: extern "C" fn(*const TableNoyau, Texte) -> u32,
+    pub liberer: extern "C" fn(*const TableNoyau, u32),
+    pub commencer: extern "C" fn(*const TableSurface, *const f32, *const f32, f32) -> bool,
+    pub commencer_image: extern "C" fn(*const TableSurface, u32, *const f32, *const f32) -> bool,
+    pub dessiner: extern "C" fn(*const TableSurface, u32, u32, *const f32, *const f32, u32, *const f32) -> bool,
+    pub animer: extern "C" fn(*const TableSurface) -> f32,
+}
+
 // ---- Ce dont un module se sert ----
 
 /// Le noyau, vu d'un exemplaire. Il se copie, et sert depuis n'importe quel fil.
@@ -240,6 +286,54 @@ impl Noyau {
         let t = (self.table().piece)(self.0, Texte::de("reflow.surfaces")) as *const TableSurfaces;
         unsafe { t.as_ref() }.is_some_and(|t| (t.decouper)(self.0, Texte::de(arbre)))
     }
+    /// De quoi confier maillages, images et nuanceurs au processeur graphique.
+    pub fn graphique(&self) -> Graphique {
+        Graphique { noyau: *self, t: self.table_graphique() }
+    }
+    fn table_graphique(&self) -> *const TableGraphique {
+        (self.table().piece)(self.0, Texte::de("reflow.graphique")) as *const TableGraphique
+    }
+}
+
+/// Ce que le processeur graphique garde pour l'exemplaire, sous un numéro. Sert depuis
+/// n'importe quel fil. Un numéro de 0 en crée un nouveau, sinon il remplace le contenu de
+/// celui donné. Chaque fonction rend 0 en cas de refus ; la fenêtre dit pourquoi.
+///
+/// À faire dans `creer` : un exemplaire remplacé redonne tout, le noyau rend ce qu'avait
+/// l'ancien.
+#[derive(Clone, Copy)]
+pub struct Graphique {
+    noyau: Noyau,
+    t: *const TableGraphique,
+}
+
+impl Graphique {
+    fn table(&self) -> &TableGraphique {
+        unsafe { &*self.t }
+    }
+    /// `indices` : trois par triangle ; vide, les points se suivent trois par trois.
+    pub fn maillage(&self, numero: u32, points: &[Point], indices: &[u32]) -> u32 {
+        (self.table().maillage)(self.noyau.0, numero, points.as_ptr(), points.len(), indices.as_ptr(), indices.len())
+    }
+    /// `pixels` : rouge, vert, bleu, opacité, ligne par ligne depuis le haut. `options` : 0,
+    /// `NET`, `BORD`.
+    pub fn image(&self, numero: u32, largeur: u32, hauteur: u32, pixels: &[u8], options: u32) -> u32 {
+        assert_eq!(pixels.len(), largeur as usize * hauteur as usize * 4, "quatre octets par pixel");
+        (self.table().image)(self.noyau.0, numero, largeur, hauteur, pixels.as_ptr(), options)
+    }
+    /// Une image que `Rendu::commencer_image` remplira.
+    pub fn image_calculee(&self, numero: u32, largeur: u32, hauteur: u32, options: u32) -> u32 {
+        (self.table().image)(self.noyau.0, numero, largeur, hauteur, std::ptr::null(), options)
+    }
+    /// Le nuanceur écrit dans `nuanceurs/<nom>.glsl`. Le fichier changé, « Compiler et
+    /// charger » le met en place sous le même numéro ; s'il est faux, l'ancien reste.
+    pub fn nuanceur(&self, nom: &str) -> u32 {
+        (self.table().nuanceur)(self.noyau.0, Texte::de(nom))
+    }
+    /// Rend un maillage, une image ou un nuanceur avant la fin de l'exemplaire.
+    pub fn liberer(&self, numero: u32) {
+        (self.table().liberer)(self.noyau.0, numero)
+    }
 }
 
 /// Une surface à dessiner.
@@ -266,6 +360,109 @@ impl<'a> Surface<'a> {
     /// Les gestes reçus par cette surface graphique.
     pub fn tnt(&self) -> Tnt<'a> {
         Tnt { t: (self.noyau.table().piece)(self.noyau.0, Texte::de("reflow.tnt")) as *const TableTnt, s: self.table }
+    }
+    /// De quoi calculer l'image de cette surface graphique.
+    pub fn rendu(&self) -> Rendu<'a> {
+        Rendu { t: self.noyau.table_graphique(), s: self.table }
+    }
+}
+
+/// L'image d'une surface graphique, décrite en entier à chaque appel : une ou plusieurs
+/// passes, et dans chacune des maillages. Si rien n'a changé, elle n'est pas recalculée.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Rendu<'a> {
+    t: *const TableGraphique,
+    s: &'a TableSurface,
+}
+
+fn adresse<const N: usize>(v: Option<&[f32; N]>) -> *const f32 {
+    v.map_or(std::ptr::null(), |v| v.as_ptr())
+}
+
+impl Rendu<'_> {
+    fn table(&self) -> &TableGraphique {
+        unsafe { &*self.t }
+    }
+    /// Commence l'image de la surface, vue par `camera`, sur un fond `ciel`. Sans fond, la
+    /// passe se dessine par-dessus la précédente : un viseur, une petite carte. `finesse` :
+    /// 1, ou moins pour une image plus petite, agrandie et plus rapide.
+    pub fn commencer(&self, camera: &Matrice, ciel: Option<[f32; 4]>, finesse: f32) -> bool {
+        (self.table().commencer)(self.s, camera.as_ptr(), adresse(ciel.as_ref()), finesse)
+    }
+    /// Commence une image calculée, qui servira ensuite comme n'importe quelle image.
+    pub fn commencer_image(&self, image: u32, camera: &Matrice, ciel: Option<[f32; 4]>) -> bool {
+        (self.table().commencer_image)(self.s, image, camera.as_ptr(), adresse(ciel.as_ref()))
+    }
+    /// Dessine un maillage dans la passe commencée. `image` : 0 sans image. `nombres` : pour
+    /// un nuanceur du module. Ce qui est transparent se dessine en dernier.
+    pub fn dessiner(&self, maillage: u32, nuanceur: u32, place: &Matrice, couleur: [f32; 4], image: u32, nombres: [f32; 4]) -> bool {
+        (self.table().dessiner)(self.s, maillage, nuanceur, place.as_ptr(), couleur.as_ptr(), image, nombres.as_ptr())
+    }
+    /// Demande l'image suivante sans attendre, et rend le temps écoulé depuis la précédente,
+    /// en secondes : 0 au début, 0,1 au plus. Une fois par image.
+    pub fn animer(&self) -> f32 {
+        (self.table().animer)(self.s)
+    }
+}
+
+/// Seize nombres, colonne par colonne : une place, ou une caméra.
+pub type Matrice = [f32; 16];
+
+/// De quoi placer les maillages et la caméra.
+pub mod matrice {
+    use super::Matrice;
+
+    pub const IDENTITE: Matrice = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.];
+
+    /// Le produit, de gauche à droite : la dernière agit la première.
+    pub fn produit(m: &[Matrice]) -> Matrice {
+        m.iter().fold(IDENTITE, |a, b| {
+            let mut r = [0.0; 16];
+            for (i, v) in r.iter_mut().enumerate() {
+                *v = (0..4).map(|k| a[k * 4 + i % 4] * b[i / 4 * 4 + k]).sum();
+            }
+            r
+        })
+    }
+    pub fn deplacer(x: f32, y: f32, z: f32) -> Matrice {
+        [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., x, y, z, 1.]
+    }
+    pub fn agrandir(x: f32, y: f32, z: f32) -> Matrice {
+        [x, 0., 0., 0., 0., y, 0., 0., 0., 0., z, 0., 0., 0., 0., 1.]
+    }
+    /// Autour d'un axe de longueur 1, en degrés.
+    pub fn tourner(axe: [f32; 3], angle: f32) -> Matrice {
+        let ((s, c), [x, y, z]) = (angle.to_radians().sin_cos(), axe);
+        let k = 1.0 - c;
+        [
+            x * x * k + c, y * x * k + z * s, z * x * k - y * s, 0.,
+            x * y * k - z * s, y * y * k + c, z * y * k + x * s, 0.,
+            x * z * k + y * s, y * z * k - x * s, z * z * k + c, 0.,
+            0., 0., 0., 1.,
+        ]
+    }
+    /// Une caméra placée en `oeil`, qui regarde `cible`, le haut vers +y. `ouverture` : l'angle
+    /// vu de haut en bas, en degrés ; `rapport` : largeur sur hauteur ; et ce qu'elle voit, de
+    /// `pres` à `loin`.
+    pub fn camera(oeil: [f32; 3], cible: [f32; 3], ouverture: f32, rapport: f32, pres: f32, loin: f32) -> Matrice {
+        let unite = |v: [f32; 3]| {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+            [v[0] / l, v[1] / l, v[2] / l]
+        };
+        let croix = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let point = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let f = unite([cible[0] - oeil[0], cible[1] - oeil[1], cible[2] - oeil[2]]);
+        let d = unite(croix(f, [0., 1., 0.]));
+        let h = croix(d, f);
+        let vue = [d[0], h[0], -f[0], 0., d[1], h[1], -f[1], 0., d[2], h[2], -f[2], 0., -point(d, oeil), -point(h, oeil), point(f, oeil), 1.];
+        let (t, p) = (1.0 / (ouverture.to_radians() / 2.0).tan(), 1.0 / (pres - loin));
+        produit(&[[t / rapport, 0., 0., 0., 0., t, 0., 0., 0., 0., (loin + pres) * p, -1., 0., 0., 2.0 * loin * pres * p, 0.], vue])
+    }
+    /// Pour dessiner à plat, dans les mesures de la surface : 0, 0 en haut à gauche, y vers le
+    /// bas. Un z plus grand passe devant, de -1000 à 1000.
+    pub fn camera_plate(largeur: f32, hauteur: f32) -> Matrice {
+        [2.0 / largeur, 0., 0., 0., 0., -2.0 / hauteur, 0., 0., 0., 0., -0.001, 0., -1., 1., 0., 1.]
     }
 }
 
@@ -351,6 +548,11 @@ impl Interface<'_> {
     /// `nombre` combien il y en a. Sans bornes : `f64::NEG_INFINITY`, `f64::INFINITY`.
     pub fn potentiometre(&self, libelle: &str, valeur: &mut f64, palier: f64, nombre: u32, min: f64, max: f64) -> bool {
         (self.table().potentiometre)(self.s, Texte::de(libelle), valeur, palier, nombre, min, max)
+    }
+    /// Dans une surface graphique seulement, où les éléments se posent par-dessus l'image :
+    /// l'endroit des suivants, en dp, et leur largeur.
+    pub fn placer(&self, x: f32, y: f32, largeur: f32) {
+        (self.table().placer)(self.s, x, y, largeur)
     }
 }
 

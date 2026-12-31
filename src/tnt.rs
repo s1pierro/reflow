@@ -1,7 +1,8 @@
 //! La pièce du système `reflow.tnt` : les gestes d'une surface graphique (docs/contrat.md,
 //! point 5), dans ses mesures, en dp depuis son coin haut gauche.
 //!
-//! Comme pour `interface`, seule la surface en train d'être dessinée, dans ce fil, répond.
+//! Les éléments du calque d'interface passent avant les zones, dans quelque ordre que le
+//! module les déclare. Comme pour `interface`, seule la surface en train d'être dessinée, dans ce fil, répond.
 
 use crate::contrat::{Doigt, Geste, TableSurface, TableTnt, BRUTS, CONTRAT, DEPORTE};
 use crate::draw::Rect;
@@ -13,17 +14,20 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 /// Au-delà, une zone est refusée.
 const ZONES: usize = 32;
 
-struct Dessin<'a> {
-    ui: &'a mut Ui,
+struct Dessin {
+    /// Prêté aussi au calque d'interface, qui parle à son tour : jamais les deux à la fois.
+    ui: *mut Ui,
     rect: Rect,
     dp: f32,
     base: Id,
+    /// Où va la prochaine zone, parmi les zones touchables de l'écran.
+    rang: usize,
     /// Les zones déclarées à cette image.
     zones: Vec<Id>,
     panne: Option<String>,
 }
 
-type Active = (*const TableSurface, *mut Dessin<'static>);
+type Active = (*const TableSurface, *mut Dessin);
 thread_local!(static ACTIVE: Cell<Active> = const { Cell::new((std::ptr::null(), std::ptr::null_mut())) });
 
 /// Fait `f` sur la surface `s`, si c'est bien celle qu'on dessine.
@@ -44,7 +48,11 @@ fn avec<R>(s: *const TableSurface, defaut: R, f: impl FnOnce(&mut Dessin) -> R) 
     }
 }
 
-impl Dessin<'_> {
+impl Dessin {
+    fn ui(&mut self) -> &mut Ui {
+        unsafe { &mut *self.ui }
+    }
+
     fn declarer(&mut self, k: Id, r: Rect, mode: Mode) -> bool {
         if !self.zones.contains(&k) {
             if self.zones.len() == ZONES {
@@ -52,7 +60,9 @@ impl Dessin<'_> {
             }
             self.zones.push(k);
         }
-        self.ui.zone(k, r.intersect(&self.rect), mode);
+        let (rang, r) = (self.rang, r.intersect(&self.rect));
+        self.ui().zone(rang, k, r, mode);
+        self.rang += 1;
         true
     }
 
@@ -86,7 +96,7 @@ extern "C" fn suivant(s: *const TableSurface, numero: u32, sortie: *mut Geste) -
         return false;
     }
     avec(s, false, |d| {
-        let Some(g) = d.trouver(numero).and_then(|k| d.ui.geste(k)) else { return false };
+        let Some(g) = d.trouver(numero).and_then(|k| d.ui().geste(k)) else { return false };
         let (x, y, k) = (d.rect.x, d.rect.y, 1.0 / d.dp);
         let g = Geste {
             x: (g.x - x) * k,
@@ -111,7 +121,7 @@ extern "C" fn doigts(s: *const TableSurface, numero: u32, sortie: *mut Doigt, ma
     }
     avec(s, 0, |d| {
         let Some(k) = d.trouver(numero) else { return 0 };
-        let poses = d.ui.doigts_de(k);
+        let poses = d.ui().doigts_de(k);
         let n = poses.len().min(max);
         for (i, (numero, x, y)) in poses.into_iter().take(n).enumerate() {
             unsafe { sortie.add(i).write(Doigt { numero, x: (x - d.rect.x) / d.dp, y: (y - d.rect.y) / d.dp }) };
@@ -122,13 +132,14 @@ extern "C" fn doigts(s: *const TableSurface, numero: u32, sortie: *mut Doigt, ma
 
 pub static TABLE: TableTnt = TableTnt { contrat: CONTRAT, taille: std::mem::size_of::<TableTnt>() as u32, zone, suivant, doigts };
 
-/// Prête la surface `nom`, dans `r`, à `appel`. Rend ses zones, ou l'erreur de cette pièce.
-pub fn dessiner(ui: &mut Ui, dp: f32, r: Rect, base: Id, nom: &str, appel: impl FnOnce(*const TableSurface)) -> Result<Vec<Id>, String> {
-    let surface = TableSurface::de(nom, r.w / dp, r.h / dp);
-    let mut d = Dessin { ui, rect: r, dp, base, zones: Vec::new(), panne: None };
+/// Prête la surface `s`, dans `r`, à `appel`. Rend ses zones, ou l'erreur de cette pièce.
+/// `ui` doit rester valable tout l'appel.
+pub fn dessiner(ui: *mut Ui, dp: f32, r: Rect, base: Id, s: &TableSurface, appel: impl FnOnce()) -> Result<Vec<Id>, String> {
+    let rang = unsafe { (*ui).rang() };
+    let mut d = Dessin { ui, rect: r, dp, base, rang, zones: Vec::new(), panne: None };
     let p = &raw mut d;
-    let avant = ACTIVE.replace((&surface, p.cast()));
-    appel(&surface);
+    let avant = ACTIVE.replace((s, p));
+    appel();
     ACTIVE.set(avant);
     let Dessin { zones, panne, .. } = d;
     panne.map_or(Ok(zones), Err)

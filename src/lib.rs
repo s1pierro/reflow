@@ -12,6 +12,7 @@
 //! - `noyau`, `contrat` : les charger à chaud, les faire vivre et les remplacer ;
 //! - `fenetres`, `surfaces`, `interface` : leurs fenêtres, leur découpage, leurs éléments ;
 //! - `tnt`, `gestes`, `potentiometre` : leurs gestes, et le bouton rond qui en vient ;
+//! - `graphique`, `toiles` : leurs images, ce que le module demande et ce qu'OpenGL en fait ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
@@ -28,6 +29,7 @@ pub mod draw;
 pub mod fenetres;
 pub mod gestes;
 pub mod gles;
+pub mod graphique;
 pub mod interface;
 pub mod math;
 pub mod noyau;
@@ -39,5 +41,6 @@ pub mod shell;
 pub mod surfaces;
 pub mod text;
 pub mod tnt;
+pub mod toiles;
 pub mod ui;
 pub mod widgets;
