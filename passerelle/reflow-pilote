@@ -2,7 +2,8 @@
 # reflow-pilote — envoie une commande à Reflow par le bus d'Android (récepteur Pilote),
 # depuis Debian (passerelle termux-run).
 # Usage : reflow-pilote ping | etat | capture [nom] | toucher x y [ms] | glisser x1 y1 x2 y2 [ms]
-#         | panneau interface [oui|non] | fenetres [full|free]
+#         | panneau interface [oui|non] | fenetres [full|free] | modules | compiler
+#         | ouvrir|relancer|fermer|revenir <module> [n] | figee attendre|relancer
 # Rend la réponse de l'application (première ligne ok/erreur), code 0 si ok.
 PAQUET=fr.s1pierro.reflow
 JETON=/sdcard/Reflow/pilote/jeton

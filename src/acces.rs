@@ -32,6 +32,7 @@ const CALL_VOID_METHOD_A: usize = 63;
 const GET_STATIC_METHOD_ID: usize = 113;
 const CALL_STATIC_OBJECT_METHOD_A: usize = 116;
 const CALL_STATIC_BOOLEAN_METHOD_A: usize = 119;
+const CALL_STATIC_VOID_METHOD_A: usize = 143;
 const NEW_STRING: usize = 163;
 const NEW_STRING_UTF: usize = 167;
 const GET_STRING_UTF_CHARS: usize = 169;
@@ -266,6 +267,33 @@ pub unsafe fn batterie(env: *mut c_void, activite: Obj) -> Option<(u8, bool)> {
     let pop: unsafe extern "C" fn(*mut c_void, Obj) -> Obj = j.f(POP_LOCAL_FRAME);
     pop(env, std::ptr::null_mut());
     r
+}
+
+/// Appelle `classe.methode(Activity, String)`, une méthode statique de l'application. Un fil
+/// venu de Rust ne connaît que les classes d'Android : celles de l'application se demandent
+/// à son activité. Vrai si l'appel s'est passé sans exception.
+///
+/// # Safety
+/// Comme `batterie`.
+pub unsafe fn appeler(env: *mut c_void, activite: Obj, classe: &str, methode: &str, texte: &str) -> bool {
+    let j = Jni { env };
+    let push: unsafe extern "C" fn(*mut c_void, i32) -> i32 = j.f(PUSH_LOCAL_FRAME);
+    if push(env, 16) != 0 {
+        j.exception();
+        return false;
+    }
+    let r = (|| {
+        let chargeur = j.objet(activite, j.methode(j.classe_de(activite), "getClassLoader", "()Ljava/lang/ClassLoader;", false)?, &[])?;
+        let charger = j.methode(j.classe_de(chargeur), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", false)?;
+        let k = j.objet(chargeur, charger, &[j.texte(classe)? as Val])?;
+        let m = j.methode(k, methode, "(Landroid/app/Activity;Ljava/lang/String;)V", true)?;
+        let appel: unsafe extern "C" fn(*mut c_void, Obj, Obj, *const Val) = j.f(CALL_STATIC_VOID_METHOD_A);
+        appel(env, k, m, [activite as Val, j.texte16(texte)? as Val].as_ptr());
+        (!j.exception()).then_some(())
+    })();
+    let pop: unsafe extern "C" fn(*mut c_void, Obj) -> Obj = j.f(POP_LOCAL_FRAME);
+    pop(env, std::ptr::null_mut());
+    r.is_some()
 }
 
 /// La racine du stockage partagé, par exemple `/storage/emulated/0`.

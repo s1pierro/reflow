@@ -447,6 +447,10 @@ unsafe extern "C" fn on_resume(activity: *mut ANativeActivity) {
     WAKE.notify_all();
 }
 
+unsafe extern "C" fn on_destroy(activity: *mut ANativeActivity) {
+    crate::pannes::oublier_activite((*activity).clazz);
+}
+
 unsafe extern "C" fn on_queue_created(_: *mut ANativeActivity, queue: *mut AInputQueue) {
     AInputQueue_attachLooper(queue, ALooper_forThread(), 1, Some(on_input), queue);
 }
@@ -484,9 +488,13 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(activity: *mut ANativeActivity
     let dossier = |p: *const i8| (!p.is_null()).then(|| PathBuf::from(CStr::from_ptr(p as *const _).to_string_lossy().into_owned()));
     s.dossier = dossier((*activity).external_data_path).or_else(|| dossier((*activity).internal_data_path));
     s.interne = dossier((*activity).internal_data_path);
+    if let Some(i) = &s.interne {
+        crate::pannes::armer(i, (*activity).vm, (*activity).clazz);
+    }
     drop(s);
     let cb = &mut *(*activity).callbacks;
     cb.on_resume = Some(on_resume);
+    cb.on_destroy = Some(on_destroy);
     cb.on_native_window_created = Some(on_window_created);
     cb.on_native_window_redraw_needed = Some(on_window_changed);
     cb.on_native_window_resized = Some(on_window_changed);

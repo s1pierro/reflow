@@ -19,6 +19,7 @@
 //! - `capture [nom]` : l'écran en PNG dans `<dossier>/pilote/captures/` ; rend son chemin ;
 //! - `toucher <x> <y> [durée ms]` : un doigt posé puis levé ;
 //! - `glisser <x1> <y1> <x2> <y2> [durée ms]` : un doigt qui glisse ;
+//! - `figee attendre|relancer` : répond au message « Un module ne répond plus » ;
 //! - toute autre commande est proposée à l'application (`App::piloter`) :
 //!   `panneau <nom> [oui|non]`, `fenetres [full|free]`.
 //!
@@ -129,6 +130,14 @@ pub fn commande(jeton: &str, cmd: &str) -> String {
     let Some(nom) = m.first() else { return "erreur\nCommande vide.".into() };
     if nom == "ping" {
         return format!("ok\n{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+    }
+    // Sans passer par le fil de rendu : c'est lui qui est figé
+    if nom == "figee" {
+        return match m.get(1).map(|s| s.as_str()) {
+            Some(v @ ("attendre" | "relancer")) if crate::pannes::choisir(v == "relancer") => format!("ok\n{v}"),
+            Some("attendre" | "relancer") => "erreur\nAucun module figé n'est signalé.".into(),
+            _ => "erreur\nfigee attendre|relancer".into(),
+        };
     }
     let (tx, rx) = channel();
     match FILE.lock() {

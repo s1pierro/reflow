@@ -28,7 +28,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], decharger";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, decharger";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -81,6 +81,8 @@ pub struct App {
     pub fenetres: Fenetres,
     /// Depuis combien de secondes les états n'ont pas été relevés.
     releve: f32,
+    /// Une version précédente attend que l'atelier soit libre pour la livrer.
+    a_livrer: bool,
     /// Le pilotage garde son armement d'un lancement à l'autre ; il était armé.
     pub pilote_memorise: bool,
     pub pilote_arme: bool,
@@ -118,6 +120,7 @@ impl App {
             noyau: Noyau::default(),
             fenetres: Fenetres::default(),
             releve: 0.0,
+            a_livrer: false,
             pilote_memorise: false,
             pilote_arme: false,
             heure: None,
@@ -231,9 +234,7 @@ impl App {
     fn espace(&mut self, cx: &mut Cx, r: Rect) {
         let etape = self.atelier.suivi().etape;
         if self.fenetres.montrer(cx, &mut self.scrolls, &mut self.noyau, r, etape.as_deref()) {
-            if let Err(e) = self.compiler() {
-                crate::android::log(&format!("atelier : {e}"));
-            }
+            self.demander();
         }
     }
 
@@ -328,6 +329,15 @@ impl App {
         self.atelier.lancer(l, crate::android::reveiller)
     }
 
+    /// Compile et charge, ou le fera dès que l'atelier sera libre.
+    fn demander(&mut self) {
+        if self.atelier.suivi().etape.is_some() {
+            self.a_livrer = true;
+        } else if let Err(e) = self.compiler() {
+            crate::android::log(&format!("atelier : {e}"));
+        }
+    }
+
     /// Donne au noyau ce que l'atelier vient de compiler. Entre deux images : aucun module
     /// n'est alors en train de travailler dans ce fil.
     fn mettre_en_place(&mut self) {
@@ -336,6 +346,17 @@ impl App {
             if let Some(f) = Fenetres::lire(&self.noyau.disposition) {
                 self.fenetres = f;
             }
+            self.noyau.retrouver_versions(&l.versions(), &l.modules());
+            // Ce qui a arrêté Reflow la dernière fois : la note s'efface une fois retenue
+            if let Some(c) = l.interne.exists().then(|| crate::pannes::constat(&l.interne)).flatten() {
+                self.noyau.constater(c);
+                self.noyau.enregistrer();
+                crate::pannes::oublier(&l.interne);
+            }
+        }
+        if self.a_livrer && self.atelier.suivi().etape.is_none() {
+            self.a_livrer = false;
+            self.demander();
         }
         let (livraisons, fini) = self.atelier.prendre();
         for x in livraisons {
@@ -368,6 +389,10 @@ impl App {
             cx.section(&mut b, "ERREUR");
             cx.paragraph(&mut b, e);
         }
+        if let Some(a) = &self.noyau.arret {
+            cx.section(&mut b, "DERNIER ARRÊT");
+            a.lines().for_each(|l| cx.paragraph(&mut b, l));
+        }
         let vues = self.noyau.vues();
         for m in &vues {
             let base = sub_id(id("module"), id(&m.nom) as usize);
@@ -387,7 +412,11 @@ impl App {
             for e in &m.exemplaires {
                 let ici = |i| sub_id(sub_id(base, e.numero as usize), i);
                 let fait = if let Some(p) = &e.panne {
-                    cx.paragraph(&mut b, &format!("{}. En panne : {p}", e.numero));
+                    let mut l = p.lines();
+                    cx.paragraph(&mut b, &format!("{}. En panne : {}", e.numero, l.next().unwrap_or_default()));
+                    if !e.fenetre {
+                        l.for_each(|l| cx.paragraph(&mut b, l));
+                    }
                     if e.fenetre {
                         Ok(())
                     } else if cx.button(&mut b, ici(1), "Relancer") {
@@ -413,6 +442,14 @@ impl App {
                 let fait = if !e.fenetre && cx.button(&mut b, ici(3), "Fermer") { self.noyau.fermer(&m.nom, e.numero) } else { fait };
                 if let Err(e) = fait {
                     crate::android::log(&format!("{} : {e}", m.nom));
+                }
+            }
+            // La fenêtre d'une panne l'offre déjà
+            let offert = m.exemplaires.iter().any(|e| e.fenetre && e.panne.is_some());
+            if m.precedente && !offert && cx.button(&mut b, sub_id(base, 1 << 20), "Revenir à la version précédente") {
+                match self.noyau.revenir(&m.nom) {
+                    Ok(()) => self.demander(),
+                    Err(e) => crate::android::log(&e),
                 }
             }
             if m.charge && cx.button(&mut b, sub_id(base, 0), "Ouvrir une fenêtre de plus") {
@@ -637,6 +674,11 @@ impl App {
                 }
                 self.noyau.enregistrer();
                 Ok(self.noyau.texte())
+            })(),
+            "revenir" => (|| {
+                self.noyau.revenir(m.get(1).ok_or("revenir <module>")?)?;
+                self.demander();
+                Ok("version précédente demandée ; suivre avec « modules »".to_string())
             })(),
             "decharger" => Ok(format!("modules déchargés : {}", self.noyau.decharger())),
             _ => return None,

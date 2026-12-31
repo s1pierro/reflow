@@ -13,6 +13,7 @@
 //! - `fenetres`, `surfaces`, `interface` : leurs fenêtres, leur découpage, leurs éléments ;
 //! - `tnt`, `gestes`, `potentiometre` : leurs gestes, et le bouton rond qui en vient ;
 //! - `graphique`, `toiles` : leurs images, ce que le module demande et ce qu'OpenGL en fait ;
+//! - `pannes`, `versions` : la faute notée, le module figé, la version précédente ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
@@ -33,6 +34,7 @@ pub mod graphique;
 pub mod interface;
 pub mod math;
 pub mod noyau;
+pub mod pannes;
 pub mod pilote;
 pub mod potentiometre;
 pub mod reglages;
@@ -43,4 +45,5 @@ pub mod text;
 pub mod tnt;
 pub mod toiles;
 pub mod ui;
+pub mod versions;
 pub mod widgets;

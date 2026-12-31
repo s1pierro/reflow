@@ -19,7 +19,7 @@ Termux : panneau Modules, « Compiler et charger ».
    effacée.
 2. Un module est un dossier de `/sdcard/Reflow/modules/` : `module.rs` (ou `.c`, `.cpp`), ses
    pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Deux compteurs,
-   un essai des gestes et un petit jeu servent d'exemples ; Reflow les pose s'ils manquent, et
+   un essai des gestes, un petit jeu et des pannes provoquées exprès servent d'exemples ; Reflow les pose s'ils manquent, et
    les met à jour tant qu'ils sont restés tels quels. Un dossier que vous avez modifié n'est jamais touché.
 3. Seul ce qui a changé est recompilé. Une pièce changée est échangée sans toucher aux
    données ; un module changé reprend de son état sauvé.
@@ -40,9 +40,13 @@ Termux : panneau Modules, « Compiler et charger ».
 5. Les états et la disposition des fenêtres sont dans `/sdcard/Reflow/espace.txt`, le compte rendu de la dernière
    compilation dans `/sdcard/Reflow/atelier.txt`.
 
+6. Un module en panne n'emporte pas les autres. Si sa faute arrête Reflow, elle repart aussitôt,
+   et sa fenêtre dit ce qui s'est passé : le relancer, revenir à sa version précédente, ou le
+   fermer. S'il ne rend plus la main, Android propose de relancer Reflow sans lui.
+
 Le contrat entre Reflow et ses modules est décrit dans [docs/contrat.md](docs/contrat.md), avec
 l'ordre dans lequel il s'écrit. Aujourd'hui : la vie d'un
-module, ses pièces, sa fenêtre, ses éléments d'interface, ses gestes et ses images.
+module, ses pièces, sa fenêtre, ses éléments d'interface, ses gestes, ses images et ses pannes.
 
 ## Construire
 

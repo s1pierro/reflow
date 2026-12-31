@@ -8,6 +8,9 @@
 //!   avec ; si un seul refuse, l'ancienne version reste en place.
 //! - **Une panne déclarée** (panic, exception) : l'exemplaire est abandonné tel quel, avec
 //!   l'état qu'il avait après son dernier appel réussi.
+//! - **Une panne grave** a arrêté Reflow (`pannes`) : au lancement suivant, l'exemplaire en
+//!   cause est retenu, avec son état, jusqu'à ce qu'on le relance ou que son code change.
+//! - **La version précédente** de chaque module est gardée (`versions`).
 //! - **Une fenêtre** s'ouvre quand l'exemplaire demande des surfaces (`reflow.surfaces`) ; à
 //!   chaque image, le noyau les place et prête chacune au module, qui la remplit.
 //! - Les états sont gardés dans `Reflow/espace.txt`, en texte.
@@ -21,13 +24,16 @@ use crate::draw::Rect;
 use crate::fenetres::{bouton_atelier, id_de, Cle, Modele, Titre};
 use crate::graphique::{self, Carnet, Nuanceurs};
 use crate::interface::{self, Element};
+use crate::pannes::{self, pendant, Constat};
 use crate::surfaces::{Nature, Noeud, Parts};
 use crate::tnt;
 use crate::ui::{id, sub_id, Id};
+use crate::versions::Registre;
 use crate::widgets::{Cx, Scrolls};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::time::{Duration, Instant};
 
 extern "C" {
     fn dlopen(nom: *const c_char, drapeaux: c_int) -> *mut c_void;
@@ -55,6 +61,8 @@ type Pieces = Arc<RwLock<Vec<EnPlace>>>;
 #[repr(C)]
 struct Service {
     table: TableNoyau,
+    /// Le module et le numéro de l'exemplaire, pour dire qui travaille.
+    qui: (String, u32),
     pieces: Pieces,
     ligne: Mutex<String>,
     panne: Mutex<Option<String>>,
@@ -131,7 +139,7 @@ struct Vivant {
 
 impl Vivant {
     /// Crée un exemplaire ; en cas d'échec, dit pourquoi.
-    fn creer(table: &'static TableModule, pieces: &Pieces, nuanceurs: &Nuanceurs, etat: &str) -> Result<Vivant, String> {
+    fn creer(c: &Charge, numero: u32, etat: &str) -> Result<Vivant, String> {
         let noyau = TableNoyau {
             contrat: CONTRAT,
             taille: std::mem::size_of::<TableNoyau>() as u32,
@@ -140,8 +148,10 @@ impl Vivant {
             ligne: dire_ligne,
             panne: dire_panne,
         };
-        let service = Box::into_raw(Box::new(Service { table: noyau, pieces: pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), carnet: Carnet::new(nuanceurs.clone()) }));
-        let v = Vivant { table, service, corps: (table.creer)(service as *const TableNoyau, Texte::de(etat)) };
+        let (table, qui) = (c.table, (c.nom.clone(), numero));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone()) }));
+        let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
+        let v = Vivant { table, service, corps };
         let r = match v.panne() {
             Some(p) => Err(p),
             None if v.corps.is_null() => Err("le module a refusé cet état".into()),
@@ -155,6 +165,11 @@ impl Vivant {
     fn service(&self) -> &Service {
         unsafe { &*self.service }
     }
+    /// Fait travailler le module ; il répond de ce qui arrive avant son retour.
+    fn pendant<R>(&self, quoi: &str, surface: &str, f: impl FnOnce() -> R) -> R {
+        let (module, numero) = &self.service().qui;
+        pendant((module.as_str(), *numero), quoi, surface, 0, f)
+    }
     fn panne(&self) -> Option<String> {
         verrou(&self.service().panne).clone()
     }
@@ -166,12 +181,13 @@ impl Vivant {
     }
     fn etat(&self) -> Result<String, String> {
         let mut s = String::new();
-        (self.table.sauver)(self.corps, ecrire, &mut s as *mut String as *mut c_void);
+        let sortie = &mut s as *mut String as *mut c_void;
+        self.pendant("l'enregistrement de son état", "", || (self.table.sauver)(self.corps, ecrire, sortie));
         self.panne().map_or(Ok(s), Err)
     }
     /// Après `detruire`, le module n'a plus de fil : sa table peut être rendue, sauf panne.
     fn detruire(self) {
-        (self.table.detruire)(self.corps);
+        self.pendant("sa fermeture", "", || (self.table.detruire)(self.corps));
         self.service().carnet.fermer();
         if let Some(p) = self.panne() {
             crate::android::log(&format!("module, à la destruction : {p}"));
@@ -187,6 +203,9 @@ struct Exemplaire {
     /// L'état après le dernier appel réussi.
     etat: String,
     panne: Option<String>,
+    /// Sa panne a arrêté Reflow : il n'est pas relancé tant que le code de cette empreinte est
+    /// là. 0 : le code en cause n'est pas connu, il attend une compilation qui change le module.
+    retenu: Option<u64>,
     /// Il avait une fenêtre : en panne, il la garde pour le dire.
     fenetre: bool,
     /// Les parts des surfaces que l'utilisateur a changées.
@@ -206,7 +225,7 @@ const MINI: f32 = 48.0;
 
 impl Exemplaire {
     fn neuf(numero: u32, etat: String) -> Exemplaire {
-        Exemplaire { numero, vivant: None, etat, panne: None, fenetre: false, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut() }
+        Exemplaire { numero, vivant: None, etat, panne: None, retenu: None, fenetre: false, parts: Vec::new(), tirage: None, zones: Vec::new(), dessine: std::ptr::null_mut() }
     }
     fn a_fenetre(&self) -> bool {
         self.vivant.map_or(self.fenetre && self.panne.is_some(), |v| v.arbre().is_some())
@@ -218,6 +237,9 @@ impl Exemplaire {
             v.service().carnet.fermer();
         }
     }
+    fn retenir(&mut self, empreinte: u64, panne: String) {
+        (self.retenu, self.panne, self.fenetre) = (Some(empreinte), Some(panne), true);
+    }
     /// Relève la panne qu'un appel, ou un fil du module, a pu déclarer ; sinon, l'état.
     fn relever(&mut self) {
         let Some(v) = self.vivant else { return };
@@ -226,10 +248,15 @@ impl Exemplaire {
             Err(p) => self.abandonner(p),
         }
     }
+    /// Faut-il encore se garder de le relancer, avec ces morceaux de code ? `premiere` : le
+    /// module n'était pas chargé, on ne sait pas s'il a changé.
+    fn attend(&self, codes: &[u64], premiere: bool) -> bool {
+        self.retenu.is_some_and(|r| if r == 0 { premiere } else { codes.contains(&r) })
+    }
     fn lancer(&mut self, c: &Charge) {
-        self.panne = None;
+        (self.panne, self.retenu) = (None, None);
         self.dessine = std::ptr::null_mut();
-        match Vivant::creer(c.table, &c.pieces, &c.nuanceurs, &self.etat) {
+        match Vivant::creer(c, self.numero, &self.etat) {
             Ok(v) => self.vivant = Some(v),
             Err(p) => self.panne = Some(p),
         }
@@ -238,6 +265,7 @@ impl Exemplaire {
 
 /// Un module ouvert et ses pièces.
 struct Charge {
+    nom: String,
     empreinte: u64,
     table: &'static TableModule,
     pieces: Pieces,
@@ -253,7 +281,14 @@ struct Module {
     /// Ce que la dernière livraison a changé, ou pourquoi elle n'a rien changé.
     dit: String,
     erreur: Option<String>,
+    /// La bibliothèque dont l'ouverture a arrêté Reflow, et ce qui s'est passé.
+    banni: Option<(u64, String)>,
+    /// Depuis quand la version en place l'est.
+    depuis: Option<Instant>,
 }
+
+/// Une version a fait ses preuves quand elle a tourné ce temps sans panne.
+const EPREUVE: Duration = Duration::from_secs(5);
 
 /// Un module prêt à être mis en place : ses tables, avec leurs empreintes.
 pub struct Ouvert {
@@ -284,6 +319,8 @@ pub struct VueModule {
     pub pieces: Vec<String>,
     pub dit: String,
     pub erreur: Option<String>,
+    /// Une version précédente est gardée.
+    pub precedente: bool,
     pub exemplaires: Vec<VueExemplaire>,
 }
 
@@ -296,11 +333,15 @@ pub struct Noyau {
     pub disposition: String,
     /// Les éléments touchables de la dernière image, avec leur fenêtre.
     elements: Vec<(Cle, Element)>,
+    versions: Registre,
+    /// Ce qui a arrêté Reflow la dernière fois, si aucun module n'est en cause.
+    pub arret: Option<String>,
 }
 
 /// Ce que demande la fenêtre d'un exemplaire en panne.
 enum Remede {
     Relancer { avec_etat: bool },
+    Revenir,
     Fermer,
 }
 
@@ -328,16 +369,72 @@ impl Noyau {
                 let mut e = Exemplaire::neuf(numero, etat);
                 let cle = format!("parts {nom}.{numero}");
                 e.parts = tete.iter().find(|(c, _)| *c == cle).map_or(Vec::new(), |(_, v)| lire_parts(v));
+                let cle = format!("panne {nom}.{numero}");
+                if let Some((r, p)) = tete.iter().find(|(c, _)| *c == cle).and_then(|(_, v)| lire_panne(v)) {
+                    e.retenir(r, p);
+                }
                 m.exemplaires.push(e);
             }
+        }
+        for (nom, v) in tete.iter().filter_map(|(c, v)| Some((c.strip_prefix("refuse ")?, v))) {
+            self.module(nom).banni = lire_panne(v);
         }
         self.espace = Some((fichier.to_path_buf(), t));
         true
     }
 
+    /// Où sont notées les versions, et les bibliothèques compilées.
+    pub fn retrouver_versions(&mut self, fichier: &Path, dossier: &Path) {
+        self.versions = Registre::lire(fichier, dossier);
+    }
+
+    /// Retient ce qui a arrêté Reflow la dernière fois : le module en cause ne sera pas relancé
+    /// avec les autres, et sa fenêtre le dit.
+    pub fn constater(&mut self, c: Constat) {
+        crate::android::log(&format!("dernier arrêt : {}", c.texte.replace('\n', " ")));
+        let Some(nom) = c.module else {
+            self.arret = Some(c.texte);
+            return;
+        };
+        self.versions.marquer(&nom, false);
+        let m = self.module(&nom);
+        if c.ouverture {
+            m.erreur = Some(c.texte.clone());
+            m.banni = Some((c.empreinte, c.texte));
+            return;
+        }
+        // Ouvert depuis trop peu de temps, il n'était pas encore dans `espace.txt`
+        if m.exemplaires.iter().all(|e| c.numero != 0 && e.numero != c.numero) {
+            m.exemplaires.push(Exemplaire::neuf(c.numero.max(1), String::new()));
+        }
+        m.exemplaires.iter_mut().filter(|e| c.numero == 0 || e.numero == c.numero).for_each(|e| e.retenir(c.empreinte, c.texte.clone()));
+    }
+
+    /// Note les versions qui ont fait leurs preuves, et celles qui sont tombées en panne.
+    fn eprouver(&mut self) {
+        for m in &self.modules {
+            if m.exemplaires.iter().any(|e| e.panne.is_some()) {
+                self.versions.marquer(&m.nom, false);
+            } else if m.exemplaires.iter().any(|e| e.vivant.is_some()) && m.depuis.is_some_and(|d| d.elapsed() > EPREUVE) {
+                self.versions.marquer(&m.nom, true);
+            }
+        }
+        self.versions.ecrire();
+    }
+
+    /// Revient à la version précédente d'un module. L'atelier doit ensuite la livrer.
+    pub fn revenir(&mut self, nom: &str) -> Result<(), String> {
+        self.versions.revenir(nom)?;
+        let m = self.module(nom);
+        m.banni = None;
+        m.exemplaires.iter_mut().for_each(|e| e.retenu = None);
+        Ok(())
+    }
+
     /// Relève les états et écrit `espace.txt` s'il a changé.
     pub fn enregistrer(&mut self) {
         self.modules.iter_mut().flat_map(|m| &mut m.exemplaires).for_each(|e| e.relever());
+        self.eprouver();
         let t = self.ecrire_espace();
         let Some((f, ecrit)) = &mut self.espace else { return };
         if *ecrit == t {
@@ -357,6 +454,15 @@ impl Noyau {
             for e in m.exemplaires.iter().filter(|e| !e.parts.is_empty()) {
                 let p: Vec<String> = e.parts.iter().map(|(c, v)| format!("{c} {v:.4}")).collect();
                 r += &format!("parts {}.{} = {}\n", m.nom, e.numero, p.join(", "));
+            }
+        }
+        // Une panne qui a arrêté Reflow se retient d'un lancement à l'autre
+        for m in &self.modules {
+            for (e, p) in m.exemplaires.iter().filter_map(|e| Some((e, e.retenu.zip(e.panne.as_ref())?))) {
+                r += &format!("panne {}.{} = {}\n", m.nom, e.numero, ecrire_panne(p.0, p.1));
+            }
+            if let Some((r2, p)) = &m.banni {
+                r += &format!("refuse {} = {}\n", m.nom, ecrire_panne(*r2, p));
             }
         }
         if !r.is_empty() {
@@ -379,7 +485,7 @@ impl Noyau {
 
     fn module(&mut self, nom: &str) -> &mut Module {
         let i = self.modules.iter().position(|m| m.nom == nom).unwrap_or_else(|| {
-            self.modules.push(Module { nom: nom.into(), charge: None, nuanceurs: Nuanceurs::default(), exemplaires: Vec::new(), dit: String::new(), erreur: None });
+            self.modules.push(Module { nom: nom.into(), charge: None, nuanceurs: Nuanceurs::default(), exemplaires: Vec::new(), dit: String::new(), erreur: None, banni: None, depuis: None });
             self.modules.len() - 1
         });
         &mut self.modules[i]
@@ -396,22 +502,35 @@ impl Noyau {
             change
         };
         m.exemplaires.iter().filter_map(|e| e.vivant).for_each(|v| v.service().carnet.actualiser());
+        let mut jeu = Vec::new();
         let r = l.unites.and_then(|(module, pieces)| {
+            jeu.extend([module.clone()].into_iter().chain(pieces.iter().cloned()));
+            if let Some((_, p)) = m.banni.as_ref().filter(|b| jeu.iter().any(|u| u.empreinte == b.0)) {
+                return Err(format!("{p}\nIl attend une version corrigée."));
+            }
             let deja = m.charge.as_ref();
             // Ce qui n'a pas changé n'est pas rouvert
             let table = match deja.filter(|c| c.empreinte == module.empreinte) {
                 Some(c) => c.table,
-                None => ouvrir_module(&module, outils)?,
+                None => ouvrir_module(&module, &module.nom, outils)?,
             };
             let mut p = Vec::new();
             for u in &pieces {
-                p.push((u.nom.clone(), u.empreinte, ouvrir_piece(u, outils)?));
+                p.push((u.nom.clone(), u.empreinte, ouvrir_piece(u, &module.nom, outils)?));
             }
             Ok(Ouvert { empreinte: module.empreinte, table, pieces: p })
         });
+        // L'ancienne a-t-elle marché ? À savoir avant de la remplacer
+        self.eprouver();
         match r.and_then(|o| self.installer(&l.module, o)) {
             Ok(mut quoi) => {
+                self.versions.installer(&l.module, jeu);
+                self.versions.ecrire();
                 let m = self.module(&l.module);
+                m.banni = None;
+                if quoi != INCHANGE {
+                    m.depuis = Some(Instant::now());
+                }
                 if !change.is_empty() {
                     let dit = format!("Nuanceur {} changé, sans compiler.", change.join(", "));
                     quoi = if quoi == INCHANGE { dit } else { format!("{quoi} {dit}") };
@@ -438,6 +557,7 @@ impl Noyau {
             }
             en_place.push(EnPlace { nom: n.clone(), empreinte: *empreinte, fonctions: t.fonctions });
         }
+        let codes: Vec<u64> = [o.empreinte].into_iter().chain(en_place.iter().map(|p| p.empreinte)).collect();
         let m = self.module(nom);
         m.exemplaires.iter_mut().for_each(|e| e.relever());
 
@@ -456,27 +576,34 @@ impl Noyau {
             drop(place);
             // Une version corrigée relance ce qui était en panne
             if relancer {
-                m.exemplaires.iter_mut().filter(|e| e.vivant.is_none()).for_each(|e| e.lancer(c));
+                m.exemplaires.iter_mut().filter(|e| e.vivant.is_none() && !e.attend(&codes, false)).for_each(|e| e.lancer(c));
             }
             return Ok(r);
         }
 
-        let neuve = Charge { empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)), nuanceurs: m.nuanceurs.clone() };
+        let neuve = Charge { nom: nom.into(), empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)), nuanceurs: m.nuanceurs.clone() };
         let premiere = m.charge.is_none();
         if premiere && m.exemplaires.is_empty() {
             m.exemplaires.push(Exemplaire::neuf(1, String::new()));
         }
         let mut nouveaux = Vec::new();
         for e in &m.exemplaires {
-            let n = Vivant::creer(neuve.table, &neuve.pieces, &neuve.nuanceurs, &e.etat);
+            // Celui dont la panne a arrêté Reflow attend un code corrigé
+            if e.attend(&codes, premiere) {
+                nouveaux.push(None);
+                continue;
+            }
+            let n = Vivant::creer(&neuve, e.numero, &e.etat);
             if let (Err(p), true) = (&n, e.vivant.is_some()) {
                 let raison = format!("remplacement abandonné, l'ancienne version reste en place : {p}");
-                nouveaux.into_iter().flat_map(|n: Result<Vivant, String>| n).for_each(Vivant::detruire);
+                nouveaux.into_iter().flatten().flat_map(|n: Result<Vivant, String>| n).for_each(Vivant::detruire);
                 return Err(raison);
             }
-            nouveaux.push(n);
+            nouveaux.push(Some(n));
         }
         for (e, n) in m.exemplaires.iter_mut().zip(nouveaux) {
+            let Some(n) = n else { continue };
+            e.retenu = None;
             if let Some(v) = e.vivant.take() {
                 v.detruire();
             }
@@ -577,6 +704,8 @@ impl Noyau {
     /// Remplit la fenêtre de l'exemplaire `c` : chaque surface à sa place, puis le module.
     /// Vrai si l'on demande de compiler et charger les modules.
     pub fn dessiner(&mut self, cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, etape: Option<&str>) -> bool {
+        let precedente = self.versions.a_precedente(&c.0);
+        let erreur = self.modules.iter().find(|m| m.nom == c.0).and_then(|m| m.erreur.clone());
         let Ok((_, e)) = self.exemplaire(&c.0, c.1) else { return false };
         e.fenetre = true;
         if let (Some(v), Some(arbre)) = (e.vivant, e.vivant.and_then(|v| v.arbre())) {
@@ -605,7 +734,7 @@ impl Noyau {
                 }
                 let base = sub_id(id_de(c), id(&p.nom) as usize);
                 let r = match (p.nature, v.table.dessiner) {
-                    (Nature::Interface, Some(f)) => interface::dessiner(cx, scrolls, q, base, &p.nom, |s: *const TableSurface| f(v.corps, s)),
+                    (Nature::Interface, Some(f)) => interface::dessiner(cx, scrolls, q, base, &p.nom, |s: *const TableSurface| v.pendant("le dessin", &p.nom, || f(v.corps, s))),
                     (Nature::Graphique, Some(f)) => {
                         let (s, dp, ui) = (TableSurface::de(&p.nom, q.w / cx.dp, q.h / cx.dp), cx.dp, &raw mut *cx.ui);
                         // L'image se calcule avant l'interface : sa place, sous le calque
@@ -614,7 +743,7 @@ impl Noyau {
                         let (mut zones, mut toile) = (Ok(Vec::new()), None);
                         let r = interface::calque(cx, q, base, &s, || {
                             zones = tnt::dessiner(ui, dp, q, base, &s, || {
-                                toile = Some(graphique::dessiner(&v.service().carnet, base, (q.w, q.h), &s, || f(v.corps, &s)));
+                                toile = Some(graphique::dessiner(&v.service().carnet, base, (q.w, q.h), &s, || v.pendant("le dessin", &p.nom, || f(v.corps, &s))));
                             });
                         });
                         zones.and_then(|z| {
@@ -678,19 +807,24 @@ impl Noyau {
             }
             self.elements.extend(elements);
         } else if let Some(p) = e.panne.clone() {
-            let fait = match montrer_panne(cx, scrolls, c, r, &p) {
+            let choix = montrer_panne(cx, scrolls, c, r, &p, precedente);
+            let compiler = matches!(choix, Some(Remede::Revenir));
+            let fait = match choix {
                 Some(Remede::Relancer { avec_etat }) => self.relancer(&c.0, c.1, avec_etat),
+                Some(Remede::Revenir) => self.revenir(&c.0),
                 Some(Remede::Fermer) => self.fermer(&c.0, c.1),
                 None => Ok(()),
             };
             if let Err(e) = fait {
                 crate::android::log(&format!("{} : {e}", c.0));
             }
+            return compiler;
         } else if e.vivant.is_none() {
             let base = sub_id(id_de(c), id("attente") as usize);
             let mut b = cx.body(base, r, scrolls);
             cx.section(&mut b, "EN ATTENTE");
             cx.paragraph(&mut b, "Ce module n'est pas chargé. Son état est gardé.");
+            erreur.iter().flat_map(|e| e.lines()).for_each(|l| cx.paragraph(&mut b, l));
             let compiler = bouton_atelier(cx, &mut b, sub_id(base, 0), etape);
             cx.body_end(b, scrolls);
             return compiler;
@@ -701,14 +835,18 @@ impl Noyau {
     /// Relance un exemplaire en panne, avec son dernier état ou un état vide.
     pub fn relancer(&mut self, nom: &str, numero: u32, avec_etat: bool) -> Result<(), String> {
         let (c, e) = self.exemplaire(nom, numero)?;
-        let c = c.ok_or("ce module n'est pas chargé")?;
         if e.vivant.is_some() {
             return Err("cet exemplaire est en marche".into());
         }
         if !avec_etat {
             e.etat.clear();
         }
-        e.lancer(c);
+        match c {
+            Some(c) => e.lancer(c),
+            // Plus rien ne le retient : il partira avec son module
+            None if e.retenu.is_some() => (e.panne, e.retenu) = (None, None),
+            None => return Err("ce module n'est pas chargé".into()),
+        }
         crate::android::reveiller();
         Ok(())
     }
@@ -733,7 +871,10 @@ impl Noyau {
                 if let Some(v) = e.vivant.take() {
                     v.detruire();
                 }
-                (e.panne, e.fenetre) = (None, false);
+                // Celui dont la panne a arrêté Reflow la garde
+                if e.retenu.is_none() {
+                    (e.panne, e.fenetre) = (None, false);
+                }
             }
             n += m.charge.take().is_some() as usize;
             m.dit.clear();
@@ -751,6 +892,7 @@ impl Noyau {
                 pieces: m.charge.as_ref().map_or(Vec::new(), |c| c.pieces.read().unwrap_or_else(|p| p.into_inner()).iter().map(|p| p.nom.clone()).collect()),
                 dit: m.dit.clone(),
                 erreur: m.erreur.clone(),
+                precedente: self.versions.a_precedente(&m.nom),
                 exemplaires: m.exemplaires.iter().map(|e| VueExemplaire { numero: e.numero, en_marche: e.vivant.is_some(), fenetre: e.vivant.map_or(e.fenetre, |v| v.arbre().is_some()), ligne: e.vivant.map(|v| v.ligne()).unwrap_or_default(), panne: e.panne.clone(), refus: e.vivant.and_then(|v| verrou(&v.service().refus).clone()), graphique: e.vivant.map(|v| v.service().carnet.refus()).unwrap_or_default() }).collect(),
             })
             .collect()
@@ -758,7 +900,7 @@ impl Noyau {
 
     /// En texte : pour le pilote, et pour le fichier `atelier.txt`.
     pub fn texte(&self) -> String {
-        let mut r = String::new();
+        let mut r = self.arret.as_ref().map_or(String::new(), |a| format!("dernier arrêt : {}\n", a.replace('\n', "\n  ")));
         for m in self.vues() {
             r += &format!("module {} {} ({})", m.nom, if m.charge { "chargé" } else { "déchargé" }, m.titre);
             if !m.pieces.is_empty() {
@@ -768,12 +910,15 @@ impl Noyau {
             if !m.dit.is_empty() {
                 r += &format!("  {}\n", m.dit);
             }
+            if m.precedente {
+                r += "  version précédente gardée\n";
+            }
             if let Some(e) = &m.erreur {
                 r += &format!("  erreur : {}\n", e.replace('\n', "\n    "));
             }
             for e in &m.exemplaires {
                 r += &match &e.panne {
-                    Some(p) => format!("  exemplaire {} en panne : {p}\n", e.numero),
+                    Some(p) => format!("  exemplaire {} en panne : {}\n", e.numero, p.replace('\n', "\n    ")),
                     None if e.en_marche => format!("  exemplaire {} : {}\n", e.numero, e.ligne),
                     None => format!("  exemplaire {} en attente\n", e.numero),
                 };
@@ -790,7 +935,7 @@ impl Noyau {
 }
 
 /// La fenêtre d'un exemplaire en panne : ce qui s'est passé, et que faire.
-fn montrer_panne(cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, panne: &str) -> Option<Remede> {
+fn montrer_panne(cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, panne: &str, precedente: bool) -> Option<Remede> {
     let base = sub_id(id_de(c), id("panne") as usize);
     let mut b = cx.body(base, r, scrolls);
     let mut choix = None;
@@ -801,6 +946,9 @@ fn montrer_panne(cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, panne: &s
     }
     if cx.button(&mut b, sub_id(base, 1), "Relancer sans son état") {
         choix = Some(Remede::Relancer { avec_etat: false });
+    }
+    if precedente && cx.button(&mut b, sub_id(base, 3), "Revenir à la version précédente") {
+        choix = Some(Remede::Revenir);
     }
     if cx.button(&mut b, sub_id(base, 2), "Fermer") {
         choix = Some(Remede::Fermer);
@@ -813,6 +961,20 @@ fn montrer_panne(cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect, panne: &s
 fn lire_parts(t: &str) -> Parts {
     let part = |p: &str| p.trim().rsplit_once(' ').and_then(|(c, v)| Some((c.to_string(), v.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0)?)));
     t.split(',').filter_map(part).collect()
+}
+
+/// Une panne retenue, sur une ligne d'`espace.txt` : l'empreinte du code en cause, puis le texte.
+fn ecrire_panne(empreinte: u64, texte: &str) -> String {
+    format!("{empreinte:x} {}", texte.replace('\\', "\\\\").replace('\n', "\\n"))
+}
+
+fn lire_panne(t: &str) -> Option<(u64, String)> {
+    let (empreinte, reste) = t.split_once(' ')?;
+    let (mut texte, mut suite) = (String::new(), reste.chars());
+    while let Some(c) = suite.next() {
+        texte.extend(if c != '\\' { Some(c) } else { suite.next().map(|c| if c == 'n' { '\n' } else { c }) });
+    }
+    Some((u64::from_str_radix(empreinte, 16).ok()?, texte))
 }
 
 /// Les sections `[module numéro]` et l'état écrit sous chacune.
@@ -858,7 +1020,7 @@ fn erreur_dl() -> String {
 }
 
 /// Ouvre une bibliothèque et rend la table que donne sa fonction `symbole`.
-fn table_de(u: &Unite, outils: &Path, symbole: &CStr) -> Result<*const u32, String> {
+fn table_de(u: &Unite, module: &str, outils: &Path, symbole: &CStr) -> Result<*const u32, String> {
     let chemin = |p: &Path| CString::new(p.to_string_lossy().as_bytes()).map_err(|e| e.to_string());
     unsafe {
         if u.cpp {
@@ -870,7 +1032,9 @@ fn table_de(u: &Unite, outils: &Path, symbole: &CStr) -> Result<*const u32, Stri
             }
             *faite = true;
         }
-        let h = dlopen(chemin(&u.so)?.as_ptr(), RTLD_NOW);
+        // Dès l'ouverture, du code du module peut tourner : c'est lui qui en répond
+        let so = chemin(&u.so)?;
+        let h = pendant((module, 0), pannes::OUVERTURE, "", u.empreinte, || dlopen(so.as_ptr(), RTLD_NOW));
         if h.is_null() {
             return Err(format!("chargement refusé : {}", erreur_dl()));
         }
@@ -878,8 +1042,9 @@ fn table_de(u: &Unite, outils: &Path, symbole: &CStr) -> Result<*const u32, Stri
         if f.is_null() {
             return Err(format!("il n'a pas de fonction {}", symbole.to_string_lossy()));
         }
+        pannes::retenir(&u.so, f);
         let f: extern "C" fn() -> *const u32 = std::mem::transmute(f);
-        let t = f();
+        let t = pendant((module, 0), pannes::OUVERTURE, "", u.empreinte, || f());
         if t.is_null() {
             return Err(format!("{} n'a rien rendu", symbole.to_string_lossy()));
         }
@@ -891,12 +1056,12 @@ fn table_de(u: &Unite, outils: &Path, symbole: &CStr) -> Result<*const u32, Stri
     }
 }
 
-fn ouvrir_module(u: &Unite, outils: &Path) -> Result<&'static TableModule, String> {
-    table_de(u, outils, c"reflow_module").map(|t| unsafe { &*(t as *const TableModule) })
+fn ouvrir_module(u: &Unite, module: &str, outils: &Path) -> Result<&'static TableModule, String> {
+    table_de(u, module, outils, c"reflow_module").map(|t| unsafe { &*(t as *const TableModule) })
 }
 
-fn ouvrir_piece(u: &Unite, outils: &Path) -> Result<&'static TablePiece, String> {
-    table_de(u, outils, c"reflow_piece").map(|t| unsafe { &*(t as *const TablePiece) }).map_err(|e| format!("pièce {} : {e}", u.nom))
+fn ouvrir_piece(u: &Unite, module: &str, outils: &Path) -> Result<&'static TablePiece, String> {
+    table_de(u, module, outils, c"reflow_piece").map(|t| unsafe { &*(t as *const TablePiece) }).map_err(|e| format!("pièce {} : {e}", u.nom))
 }
 
 #[cfg(test)]
@@ -1044,6 +1209,32 @@ mod tests {
         b.toucher(&mut n, "compteur", 3, "Avancer");
         n.enregistrer();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[absent 4]\n\\[clé] = 1\n\n[compteur 3]\nvaleur = 50\n\n");
+        std::fs::remove_file(f).unwrap();
+    }
+
+    #[test]
+    fn celui_qui_a_arrete_reflow_attend_une_correction() {
+        let mut b = Banc::new();
+        let f = std::env::temp_dir().join(format!("reflow-retenu-{}.txt", std::process::id()));
+        std::fs::write(&f, "[compteur 1]\nvaleur = 5\n\n[compteur 2]\nvaleur = 7\n").unwrap();
+        let mut n = Noyau::default();
+        n.retrouver(&f);
+        n.constater(Constat { module: Some("compteur".into()), numero: 2, empreinte: 3, ouverture: false, texte: "Faute.\nDans C:\\pas".into() });
+        n.enregistrer();
+        // Retenu d'un lancement à l'autre ; l'autre exemplaire repart
+        let mut n = Noyau::default();
+        n.retrouver(&f);
+        assert_eq!(n.fenetres(), [("compteur".to_string(), 2)]);
+        n.installer("compteur", o(1, &V1, 3, &DIX)).unwrap();
+        let v = n.vues();
+        assert!(v[0].exemplaires[0].en_marche && !v[0].exemplaires[1].en_marche);
+        assert_eq!(v[0].exemplaires[1].panne.as_deref(), Some("Faute.\nDans C:\\pas"));
+        // Un autre morceau change : il attend toujours. Le sien change : il repart
+        n.installer("compteur", o(2, &V2, 3, &DIX)).unwrap();
+        assert!(!n.vues()[0].exemplaires[1].en_marche);
+        n.installer("compteur", o(2, &V2, 4, &UN)).unwrap();
+        b.toucher(&mut n, "compteur", 2, "Avancer");
+        assert_eq!(ligne(&n, 1), "v2 : 8");
         std::fs::remove_file(f).unwrap();
     }
 

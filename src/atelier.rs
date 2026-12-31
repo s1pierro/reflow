@@ -16,6 +16,7 @@
 //! Tout se fait dans un fil à part ; l'interface lit l'avancement (`Atelier::suivi`).
 
 use crate::archive;
+use crate::versions::{signature, Registre};
 use std::ffi::{c_char, c_int, c_void, CStr, CString, OsStr};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ const CONTRATS: [(&str, &str); 3] = [
 ];
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
-const EXEMPLES: [(&str, &[(&str, &str)]); 4] = [
+const EXEMPLES: [(&str, &[(&str, &str)]); 5] = [
     (
         "compteur-rust",
         &[
@@ -69,6 +70,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 4] = [
         ],
     ),
     ("gestes", &[("module.rs", include_str!("../modules/gestes/module.rs"))]),
+    ("pannes", &[("module.rs", include_str!("../modules/pannes/module.rs"))]),
     (
         "jeu",
         &[
@@ -157,7 +159,7 @@ impl Lieux {
     fn travail(&self) -> PathBuf {
         self.interne.join("travail")
     }
-    fn modules(&self) -> PathBuf {
+    pub fn modules(&self) -> PathBuf {
         self.interne.join("modules")
     }
     pub fn archive(&self) -> PathBuf {
@@ -165,6 +167,10 @@ impl Lieux {
     }
     pub fn sources(&self) -> PathBuf {
         self.partage.join("modules")
+    }
+    /// La version en place de chaque module, et la précédente.
+    pub fn versions(&self) -> PathBuf {
+        self.interne.join("versions.txt")
     }
     /// Les exemplaires ouverts et leur état.
     pub fn espace(&self) -> PathBuf {
@@ -287,17 +293,22 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String
     dossier(&l.travail())?;
     let outils = version(l).unwrap_or_default();
     let projets = chercher(&l.sources(), &outils)?;
+    let registre = Registre::lire(&l.versions(), &l.modules());
     for (nom, sources) in &projets {
         // Une erreur dans un module n'arrête pas les autres
         let mut livraison = match sources {
-            Ok(s) => livrer(etat, l, montrer, nom, s),
+            Ok(s) => match registre.gardee(nom, signature(s.iter().map(|s| s.empreinte))) {
+                Some(mut pieces) => Livraison { module: nom.clone(), unites: Ok((pieces.remove(0), pieces)), dit: "Version précédente, gardée jusqu'à ce que ses sources changent.".into(), nuanceurs: Vec::new() },
+                None => livrer(etat, l, montrer, nom, s),
+            },
             Err(e) => Livraison { module: nom.clone(), unites: Err(e.clone()), dit: String::new(), nuanceurs: Vec::new() },
         };
         livraison.nuanceurs = nuanceurs(&l.sources().join(nom));
         verrou(etat).livraisons.push(livraison);
         montrer();
     }
-    nettoyer(&l.modules(), &projets);
+    // Relu : le noyau a pu y retenir une version pendant ce temps
+    nettoyer(&l.modules(), &projets, &Registre::lire(&l.versions(), &l.modules()));
     Ok(())
 }
 
@@ -410,7 +421,7 @@ fn morceaux(nom: &str, d: &Path, outils: &str) -> Result<Vec<Source>, String> {
 }
 
 /// Le morceau et l'empreinte que dit le nom d'une bibliothèque compilée.
-fn lire_nom(n: &str) -> Option<(&str, u64)> {
+pub fn lire_nom(n: &str) -> Option<(&str, u64)> {
     let (reste, heure) = n.strip_suffix(".so")?.rsplit_once('-')?;
     let (fichier, e) = reste.rsplit_once('-')?;
     (e.len() == 16 && heure.bytes().all(|b| b.is_ascii_digit())).then_some(())?;
@@ -597,8 +608,8 @@ fn couper(s: &str, n: usize) -> String {
 
 /// Efface les bibliothèques qui ne correspondent plus à aucune source : celles encore ouvertes
 /// restent en mémoire, mais ne prennent plus de place sur le disque. Un module qui n'a pas
-/// compilé garde les siennes.
-fn nettoyer(modules: &Path, projets: &Projets) {
+/// compilé garde les siennes, et la version précédente de chacun reste là.
+fn nettoyer(modules: &Path, projets: &Projets, registre: &Registre) {
     for (n, p) in lister(modules).unwrap_or_default() {
         let Some((fichier, e)) = lire_nom(&n) else {
             // Une bibliothèque de la 0.3, sans empreinte, ou une compilation coupée
@@ -609,7 +620,7 @@ fn nettoyer(modules: &Path, projets: &Projets) {
         let garder = match projets.iter().find(|(m, _)| m == nom) {
             Some((_, Ok(s))) => {
                 let actuelles = || s.iter().all(|s| deja_compile(modules, s).is_some());
-                s.iter().any(|s| (s.fichier.as_str(), s.empreinte) == (fichier, e)) || !actuelles()
+                s.iter().any(|s| (s.fichier.as_str(), s.empreinte) == (fichier, e)) || registre.retient(nom, &n) || !actuelles()
             }
             Some((_, Err(_))) => true,
             None => false,

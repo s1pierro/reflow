@@ -532,23 +532,41 @@ rapides, et c'est aussi pourquoi une faute grave d'un module peut arrêter tout 
 
 Pour que cela coûte peu :
 
-- **L'état est sauvé régulièrement**, au plus toutes les 30 secondes s'il a changé : on ne
-  perd que les derniers instants.
+- **L'état est sauvé régulièrement**, dès que le doigt se lève, et au plus toutes les
+  5 secondes s'il change tout seul : on ne perd que les derniers instants.
 - **Le coupable est connu.** Au moment de la faute, Reflow note dans un fichier de quel module
-  ou de quelle pièce elle vient, et à quel endroit.
+  ou de quelle pièce elle vient, dans quelle fonction, et ce qu'elle lui demandait. Si la faute
+  a lieu dans une bibliothèque du système, elle remonte les appels jusqu'au module.
+- **Reflow repart d'elle-même** quand un module est en cause et qu'elle tournait depuis plus de
+  10 secondes. Sinon Android la ferme, comme toute application.
 - **Pas de panne en boucle.** Au lancement suivant, toutes les fenêtres se rouvrent, sauf que
-  le module en cause n'est pas relancé : sa fenêtre montre la panne.
+  le module en cause n'est pas relancé : sa fenêtre montre la panne. Il est retenu, d'un
+  lancement à l'autre, tant que le morceau de code fautif est le même. Si la faute est venue
+  en ouvrant sa bibliothèque, elle n'est plus ouverte.
 
 ### Un module qui ne rend plus la main
 
 Une boucle sans fin fige l'affichage de toutes les fenêtres, et rien ne permet d'arrêter sans
-danger le code en cours. Un surveillant, dans un autre fil, le remarque au bout de quelques
-secondes ; un message d'Android propose alors d'attendre, ou de relancer Reflow sans ce module.
+danger le code en cours. Un surveillant, dans un autre fil, le remarque au bout de
+5 secondes ; un message d'Android propose alors d'attendre, ou de relancer Reflow sans ce
+module. Attendre, c'est 15 secondes de plus avant qu'il redemande ; le message se ferme seul si
+le module rend la main. Un travail long se fait donc dans un fil du module (point 1).
 
 ### La fenêtre d'une panne
 
 Le nom du module ou de la pièce, le message ou l'endroit, puis : **Relancer**, **Relancer sans
-son état** (s'il est la cause), **Fermer**. Compiler une version corrigée relance le module.
+son état** (s'il est la cause), **Revenir à la version précédente** (s'il y en a une),
+**Fermer**. Compiler une version corrigée relance le module.
+
+### Revenir en arrière
+
+Une version, c'est le module compilé et toutes ses pièces ensemble : une pièce revenue seule en
+arrière pourrait ne plus s'entendre avec les autres. Une version « a marché » si elle a tourné
+5 secondes sans panne ; c'est alors elle qui est gardée quand une autre la remplace.
+
+Y revenir ne touche pas aux sources. Reflow se sert de la version gardée tant qu'elles restent
+telles quelles, et compile de nouveau dès qu'elles changent. Les nuanceurs, que rien ne compile,
+ne sont pas gardés : un nuanceur faux laisse déjà l'ancien en place.
 
 ### Décidé
 
@@ -569,7 +587,7 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 0.5.1 | début du 6 | les fenêtres de Flow : Full flow et Free flow, poignées, menu, Accueil, barre des tâches ; leur disposition dans espace.txt | ranger ses fenêtres dans les deux modes |
 | 0.6 | 5 | TnT dans les surfaces graphiques ; limites déplacées du doigt ; potentiomètre rond | les gestes, avec le module « Gestes » |
 | 0.7 | 4 | surface graphique, trois nuanceurs et ceux des modules, images calculées, calque d'interface | un petit jeu en pièces : déplacement, monde, affichage |
-| 0.8 | 7 | coupable noté, surveillant, fenêtre de panne, version précédente | des pannes provoquées exprès |
+| 0.8 | 7 | coupable noté, surveillant, fenêtre de panne, version précédente | des pannes provoquées exprès, avec le module « Pannes » |
 | 0.9 | 6 | modules relancés au lancement, plein écran, geste Retour | un vrai bureau, retrouvé au lancement |
 | 1.0 | reste du 3 et du 6 | champ de texte, menus, molettes, rubriques, rangées ; applets ; guide pour écrire un module | écrire un module sans aide |
 
