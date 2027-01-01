@@ -117,6 +117,8 @@ static uint32_t g_diviser(Calcul *k, uint32_t h, uint32_t z) {
 
 /* La haute définition, si elle est en marche */
 static Grand *calcul_grand(const Console *c);
+/* La vue est-elle élargie en 16/9 ? Ce qui est large de 4 n'occupe alors plus que 3. */
+static bool calcul_large(const Console *c);
 
 /* Place un point à l'écran ; le dernier donne aussi la part de brume */
 static void g_projeter(Calcul *k, int lequel, bool dernier) {
@@ -136,7 +138,9 @@ static void g_projeter(Calcul *k, int lequel, bool dernier) {
     for (int i = 0; i < 3; i++) c->gd[G_SZ + i] = c->gd[G_SZ + i + 1];
     c->gd[G_SZ + 3] = (uint32_t)g_borner(k, fond, 0, 0xffff, 18);
     const int64_t q = g_diviser(k, c->gc[G_H] & 0xffff, c->gd[G_SZ + 3]);
-    const int32_t x = g_borner(k, g_mac0(k, q * g_ir(c, 1) + (int32_t)c->gc[G_OFX]) >> 16, -0x400, 0x3ff, 14);
+    const bool large = calcul_large(c);
+    const int64_t cote = q * g_ir(c, 1);
+    const int32_t x = g_borner(k, g_mac0(k, (large ? cote * 3 >> 2 : cote) + (int32_t)c->gc[G_OFX]) >> 16, -0x400, 0x3ff, 14);
     const int32_t y = g_borner(k, g_mac0(k, q * g_ir(c, 2) + (int32_t)c->gc[G_OFY]) >> 16, -0x400, 0x3ff, 13);
     c->gd[G_SXY] = c->gd[G_SXY + 1];
     c->gd[G_SXY + 1] = c->gd[G_SXY + 2];
@@ -145,7 +149,7 @@ static void g_projeter(Calcul *k, int lequel, bool dernier) {
     Grand *g = calcul_grand(c);
     if (g && s[3] > 0) {
         const double p = (double)(c->gc[G_H] & 0xffff) / (double)s[3];
-        grand_noter(g, c->gd[G_SXY + 2], (int32_t)c->gc[G_OFX] / 65536.0 + p * (double)s[1], (int32_t)c->gc[G_OFY] / 65536.0 + p * (double)s[2]);
+        grand_noter(g, c->gd[G_SXY + 2], (int32_t)c->gc[G_OFX] / 65536.0 + p * (double)s[1] * (large ? 0.75 : 1), (int32_t)c->gc[G_OFY] / 65536.0 + p * (double)s[2]);
     }
     if (dernier) c->gd[G_IR] = (uint32_t)g_borner(k, g_mac0(k, q * bas16(c->gc[G_DQA]) + (int32_t)c->gc[G_DQB]) >> 12, 0, 0x1000, 12);
 }

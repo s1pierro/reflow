@@ -8,8 +8,9 @@
 /* Où l'essai range ses résultats : leur nombre, puis les nombres */
 #define RESULTATS 0x100000
 #define CAS 64
-/* Ce que la fenêtre retient : combien de fois plus fine est l'image */
+/* Ce que la fenêtre retient : combien de fois plus fine est l'image, et si la vue est élargie */
 #define DEFINITION "definition = "
+#define LARGE ", 16/9"
 
 struct ReflowExemplaire {
     const ReflowNoyau *noyau;
@@ -18,6 +19,8 @@ struct ReflowExemplaire {
     bool demande, compare;
     /* La définition choisie : 0 pour l'origine, puis 2, 3 et 4 fois */
     size_t definition;
+    /* 0 : 4/3 ; 1 : 16/9 */
+    size_t format;
     /* L'écran de la console : un carré, et l'image qu'on y pose */
     uint32_t carre;
     size_t onglet;
@@ -36,8 +39,13 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     if (etat.taille > d.taille && !memcmp(etat.debut, d.debut, d.taille)) {
         const int n = etat.debut[d.taille] - '1';
         if (n >= 0 && n < FOIS) e->definition = (size_t)n;
+        const ReflowTexte l = T(LARGE);
+        e->format = etat.taille == d.taille + 1 + l.taille && !memcmp(etat.debut + d.taille + 1, l.debut, l.taille);
     }
-    if (e->m) atomic_store(&e->m->definition, (int)e->definition + 1);
+    if (e->m) {
+        atomic_store(&e->m->definition, (int)e->definition + 1);
+        atomic_store(&e->m->large, e->format == 1);
+    }
     if (JEU) {
         ReflowPoint p[4];
         for (int k = 0; k < 4; k++) {
@@ -52,8 +60,11 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
 }
 
 static ReflowTexte retenu(const ReflowExemplaire *e) {
-    static const char *const R[FOIS] = { DEFINITION "1", DEFINITION "2", DEFINITION "3", DEFINITION "4" };
-    return T(R[e->definition]);
+    static const char *const R[2][FOIS] = {
+        { DEFINITION "1", DEFINITION "2", DEFINITION "3", DEFINITION "4" },
+        { DEFINITION "1" LARGE, DEFINITION "2" LARGE, DEFINITION "3" LARGE, DEFINITION "4" LARGE },
+    };
+    return T(R[e->format][e->definition]);
 }
 
 static void sauver(ReflowExemplaire *e, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie) {
@@ -153,12 +164,17 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
         machine_lancer(m);
     }
     if (JEU) {
-        static const float PARTS[2] = { 1, 3 };
+        static const float PARTS[3] = { 1, 2, 1 };
         const ReflowTexte noms[FOIS] = { REFLOW_T("Origine"), REFLOW_T("2×"), REFLOW_T("3×"), REFLOW_T("4×") };
-        ui->rangee(s, PARTS, 2);
+        const ReflowTexte formats[2] = { REFLOW_T("4/3"), REFLOW_T("16/9") };
+        ui->rangee(s, PARTS, 3);
         ui->paragraphe(s, T("Définition"));
         if (ui->onglets(s, noms, FOIS, &e->definition)) {
             atomic_store(&m->definition, (int)e->definition + 1);
+            e->noyau->retenir(e->noyau, retenu(e));
+        }
+        if (ui->onglets(s, formats, 2, &e->format)) {
+            atomic_store(&m->large, e->format == 1);
             e->noyau->retenir(e->noyau, retenu(e));
         }
     }

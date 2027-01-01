@@ -76,6 +76,8 @@ typedef struct {
     uint64_t photos;
     /* La définition voulue par la fenêtre, de 1 (l'origine) à FOIS, et ce qui la trace */
     atomic_int definition;
+    /* Élargir la vue en 16/9 */
+    atomic_bool large;
     int montree;
     Grand *grand;
     Carte carte;
@@ -409,7 +411,7 @@ static void poser_photo(void *hote, const Ecran *e, const uint16_t *points, uint
     pthread_mutex_lock(&m->vitre);
     m->photo_l = l;
     m->photo_h = h;
-    m->photo_rapport = rapport;
+    m->photo_rapport = rapport * (atomic_load_explicit(&m->large, memory_order_relaxed) && image_elargie(e) ? 4.0f / 3 : 1);
     m->photos++;
     if (!m->photo_donnee) donner_photo(m, m->brouillon);
     else {
@@ -444,6 +446,9 @@ static void photographier(Machine *m) {
         if (fois > 1) grand_reprendre(g, i->points, i->reglages, fois);
         else if (g->actif) grand_arreter(g);
     }
+    const bool large = atomic_load_explicit(&m->large, memory_order_relaxed) && image_elargie(&i->ecran);
+    if (large != i->large) i->change = true;
+    i->large = large;
     if (!i->change) return;
     i->change = false;
     if (g && g->actif) grand_photo(g, &i->ecran);
@@ -679,6 +684,7 @@ static const char *const NOMS_CALCULS[64] = {
 };
 static const char *calcul_nom(uint32_t n) { return NOMS_CALCULS[n & 63] ? NOMS_CALCULS[n & 63] : "inconnu"; }
 
+static bool calcul_large(const Console *c) { return ((Machine *)c->hote)->image.large; }
 static Grand *calcul_grand(const Console *c) { return image_grand(&((Machine *)c->hote)->image); }
 
 static void gte(Console *c, uint32_t mot) {

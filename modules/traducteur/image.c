@@ -24,6 +24,8 @@ typedef struct {
     /* Les réglages du dessin (e1 à e6), et ceux de l'écran */
     uint32_t reglages[8], sens, info;
     Ecran ecran;
+    /* La vue est élargie : ce qui se calcule en 3D est resserré, et l'image montrée en 16/9 */
+    bool large;
     /* Quelque chose a changé depuis la dernière photo de l'écran */
     bool change;
     /* La haute définition, si elle est là (`grand.c`) */
@@ -80,6 +82,9 @@ static bool image_taille(const Ecran *i, uint32_t *large, uint32_t *haut) {
     *haut = h > ECRAN_H ? ECRAN_H : h;
     return l > 0;
 }
+
+/* Cet écran peut-il s'élargir ? Ni une vidéo, ni un menu, tracé avec deux fois plus de lignes. */
+static bool image_elargie(const Ecran *i) { return !(i->mode & 0x10) && (i->mode & 0x24) != 0x24; }
 
 /* On a dessiné dans cette zone : il faut une nouvelle photo si l'écran la montre. D'habitude le
  * programme dessine à côté, et ne montre son image qu'une fois finie. */
