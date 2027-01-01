@@ -649,6 +649,8 @@ pub struct Noyau {
     pub fermees: Vec<Id>,
     /// Reflow s'est arrêtée dès son lancement, sans coupable connu : ne pas relancer les modules.
     prudent: bool,
+    /// Plusieurs modules jamais vus arrivent ensemble : aucun n'ouvre sa fenêtre.
+    en_nombre: bool,
 }
 
 /// Ce que demande la fenêtre d'un exemplaire en panne.
@@ -839,6 +841,12 @@ impl Noyau {
         &mut self.modules[i]
     }
 
+    /// Les modules que l'atelier va livrer. À la première installation, ils sont tous neufs.
+    pub fn attendre(&mut self, noms: &[String]) {
+        let neuf = |n: &&String| !self.versions.connait(n) && self.modules.iter().all(|m| m.nom != **n);
+        self.en_nombre = noms.iter().filter(neuf).count() > 1;
+    }
+
     /// Met en place ce que l'atelier livre. `outils` : où est la bibliothèque du C++.
     pub fn livrer(&mut self, l: Livraison, outils: &Path) {
         let (compile, secondes, fautes) = (!l.dit.is_empty(), l.secondes, l.fautes);
@@ -950,7 +958,7 @@ impl Noyau {
             en_place.push(EnPlace { nom: n.clone(), empreinte: *empreinte, fonctions: t.fonctions });
         }
         let codes: Vec<u64> = [o.empreinte].into_iter().chain(en_place.iter().map(|p| p.empreinte)).collect();
-        let connu = self.versions.connait(nom);
+        let se_montre = !self.en_nombre && !self.versions.connait(nom);
         let m = self.module(nom);
         m.exemplaires.iter_mut().for_each(|e| e.relever());
 
@@ -978,8 +986,9 @@ impl Noyau {
 
         let neuve = Charge { nom: nom.into(), empreinte: o.empreinte, table: o.table, pieces: Arc::new(RwLock::new(en_place)), nuanceurs: m.nuanceurs.clone(), sons: m.sons.clone(), depart: m.depart.clone() };
         let premiere = m.charge.is_none();
-        // Un module tout neuf se montre ; un module connu ne rouvre pas une fenêtre qu'on a fermée
-        if premiere && !connu && m.exemplaires.is_empty() {
+        // Un module tout neuf, arrivé seul, se montre ; un module connu ne rouvre pas une fenêtre
+        // qu'on a fermée
+        if premiere && se_montre && m.exemplaires.is_empty() {
             m.exemplaires.push(Exemplaire::neuf(1, verrou(&m.depart).clone()));
         }
         let mut nouveaux = Vec::new();
@@ -1965,6 +1974,21 @@ mod tests {
         n.installer("compteur", o(1, &V1, 1, &UN)).unwrap();
         assert!(n.vues()[0].charge && n.fenetres().is_empty());
         assert_eq!(n.ouvrir("compteur"), Ok(1));
+        assert_eq!(n.fenetres().len(), 1);
+    }
+
+    #[test]
+    fn des_modules_neufs_arrives_ensemble_restent_fermes() {
+        let noms = |v: &[&str]| v.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let mut n = Noyau::default();
+        n.attendre(&noms(&["autre", "compteur"]));
+        n.installer("compteur", o(1, &V1, 1, &UN)).unwrap();
+        assert!(n.vues()[0].charge && n.fenetres().is_empty());
+        // Un seul que Reflow ne connaît pas : il s'ouvre
+        let mut n = Noyau::default();
+        n.versions.installer("autre", Vec::new());
+        n.attendre(&noms(&["autre", "compteur"]));
+        n.installer("compteur", o(1, &V1, 1, &UN)).unwrap();
         assert_eq!(n.fenetres().len(), 1);
     }
 

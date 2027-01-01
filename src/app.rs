@@ -670,6 +670,9 @@ impl App {
             self.noyau.relancer_tous(&l);
         }
         let (livraisons, fini) = self.atelier.prendre();
+        if let Some(noms) = self.atelier.attendus() {
+            self.noyau.attendre(&noms);
+        }
         for x in livraisons {
             self.noyau.livrer(x, &l.outils());
         }

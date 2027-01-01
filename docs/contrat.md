@@ -640,9 +640,10 @@ l'état de chaque exemplaire, en texte, comme dans Flow. Reflow les rouvre au la
 
 Au lancement, les modules déjà compilés se chargent seuls, sans rien recompiler : « Compiler et
 charger » ne sert que si une source a changé. Seules les fenêtres laissées ouvertes reviennent ;
-un module n'ouvre la sienne de lui-même que la toute première fois. Un module en panne reste
-retenu. Si Reflow s'est arrêtée dès son lancement sans que le coupable soit connu, elle ne relance
-aucun module cette fois-là.
+un module n'ouvre la sienne de lui-même que la toute première fois, et s'il est alors le seul
+nouveau : à l'installation, le bureau reste vide. Un module en panne reste retenu. Si Reflow s'est
+arrêtée dès son lancement sans que le coupable soit connu, elle ne relance aucun module cette
+fois-là.
 
 Le plein écran n'est pas retenu : Reflow démarre toujours dans la disposition normale.
 

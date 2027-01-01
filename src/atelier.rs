@@ -243,6 +243,8 @@ impl Suivi {
 #[derive(Default)]
 struct Etat {
     suivi: Suivi,
+    /// Les modules que ce passage va livrer, dits avant le premier.
+    attendus: Option<Vec<String>>,
     livraisons: Vec<Livraison>,
     /// L'atelier vient de finir : le noyau peut écrire `atelier.txt`.
     fini: bool,
@@ -308,6 +310,12 @@ impl Atelier {
         let mut e = verrou(&self.etat);
         (std::mem::take(&mut e.livraisons), std::mem::take(&mut e.fini))
     }
+
+    /// Les modules du passage en cours, une fois. À demander après `prendre` : ils sont connus
+    /// avant la première livraison.
+    pub fn attendus(&self) -> Option<Vec<String>> {
+        verrou(&self.etat).attendus.take()
+    }
 }
 
 fn version(l: &Lieux) -> Option<String> {
@@ -332,7 +340,9 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, seul: Option<&str>, montrer: fn()) 
     let outils = version(l).unwrap_or_default();
     let projets = chercher(&l.sources(), &outils)?;
     let registre = Registre::lire(&l.versions(), &l.modules());
-    for (nom, sources) in projets.iter().filter(|p| seul.is_none_or(|s| p.0 == s)) {
+    let choisis: Vec<_> = projets.iter().filter(|p| seul.is_none_or(|s| p.0 == s)).collect();
+    verrou(etat).attendus = Some(choisis.iter().map(|p| p.0.clone()).collect());
+    for (nom, sources) in choisis {
         // Une erreur dans un module n'arrête pas les autres
         let d = descriptif::relire(&l.sources(), nom);
         let convient = d.exige().map_or(Ok(()), Err);

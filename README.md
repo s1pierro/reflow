@@ -9,7 +9,7 @@ le code d'un module, on le recompile, et il est remplacé sans fermer sa fenêtr
 L'APK ne contient qu'un noyau d'environ un mégaoctet et les sources des modules. Un module s'écrit
 en Rust, en C ou en C++, dans l'Éditeur de Reflow ou avec l'outil de son choix.
 
-Le projet est jeune, et n'a été essayé que sur une seule tablette (arm64, Android 16). Pour s'en
+Le projet est jeune, et n'a été essayé que sur une tablette (Android 16) et un téléphone. Pour s'en
 servir, il suffit de [télécharger deux fichiers](#installer).
 
 ## Ce que fait le noyau
@@ -51,7 +51,9 @@ temps de l'installation. Reflow en garde ensuite un peu moins de la moitié.
    [dernière version publiée](https://github.com/s1pierro/reflow/releases/latest). L'archive
    contient les compilateurs : sans elle, Reflow s'ouvre sur un bureau vide.
 2. **Installez l'APK.** Android demande d'abord d'autoriser l'installation depuis votre navigateur
-   ou votre gestionnaire de fichiers.
+   ou votre gestionnaire de fichiers. Google Play Protect peut ensuite afficher « Appli non
+   sécurisée bloquée », parce que Reflow vise une version plus ancienne d'Android (la 11) : pour
+   continuer, touchez « Installer quand même », car « OK » annule l'installation.
 3. **Ouvrez Reflow** et accordez-lui l'accès à tous les fichiers : ses réglages et les sources des
    modules sont dans le dossier `Reflow` du stockage partagé.
 4. **Déplacez `outils.tar`** dans ce dossier `Reflow`, avec votre gestionnaire de fichiers.
