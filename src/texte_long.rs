@@ -203,6 +203,8 @@ pub struct Etat {
     curseur: usize,
     /// La barre se montre même sans sélection, pour coller.
     barre: bool,
+    /// Le module vient d'y mettre le curseur : sa ligne se voit, même sans le clavier.
+    pose: bool,
     /// Ramener le curseur à l'écran.
     montrer: bool,
     /// La place libre à la dernière image : le clavier la réduit.
@@ -226,7 +228,7 @@ impl Etat {
     }
 
     fn aller(&mut self, p: usize) {
-        (self.ancre, self.curseur, self.barre, self.montrer) = (p, p, false, true);
+        (self.ancre, self.curseur, self.barre, self.montrer, self.pose) = (p, p, false, true, false);
     }
 
     /// Met `neuf` à la place de la sélection, ou au curseur.
@@ -333,6 +335,8 @@ pub struct Demande<'a> {
     pub options: u32,
     /// Il prend tout ce qui reste, marges comprises, et n'a pas de cadre.
     pub bords: bool,
+    /// Choisir ce qui est entre ces deux endroits, en octets ; égaux, y mettre le curseur.
+    pub aller: Option<(usize, usize)>,
 }
 
 /// Dessine un texte long, et rend le nouveau texte s'il a changé. Ajoute à `touches` les actions
@@ -385,6 +389,10 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
     (e.ancre, e.curseur) = (m.borner(e.ancre), m.borner(e.curseur));
     if cx.ui.saisie.selection != Some(k) {
         (e.ancre, e.barre) = (e.curseur, false);
+    }
+    if let Some((a, z)) = q.aller {
+        e.aller(m.borner(z));
+        (e.ancre, e.pose, e.cote) = (m.borner(a), true, None);
     }
 
     // Le clavier
@@ -515,6 +523,10 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
     let montrer = std::mem::take(&mut e.montrer) && !tenu;
     if montrer {
         let y = m.ligne(e.curseur) as f32 * lh;
+        if q.aller.is_some() && !(y + lh - libre.h - haut..=y - haut).contains(&e.defil) {
+            // Venu de loin, il se montre avec ce qui le précède
+            e.defil = y - haut - libre.h / 3.0;
+        }
         e.defil = e.defil.max(y + lh - libre.h - haut).min(y - haut);
     }
     let (mini, maxi) = (-haut, (total - dedans.h + cache).max(-haut));
@@ -578,8 +590,13 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
     let base = lh / 2.0 + cx.text.center_offset(px);
     let premiere = ((e.defil - sur) / lh).floor().max(0.0) as usize;
     let derniere = (((e.defil + dedans.h + sous) / lh).ceil().max(0.0) as usize).min(m.lignes.len());
+    let posee = (e.pose && a == z).then(|| m.ligne(e.curseur));
     for i in premiere.min(derniere)..derniere {
         let (l, y) = (m.lignes[i], dedans.y + i as f32 * lh - e.defil);
+        if Some(i) == posee {
+            let [cr, cv, cb, _] = col.accent;
+            cx.dl.rrect(Rect::new(r.x, y, r.w, lh), 0.0, [cr, cv, cb, 40]);
+        }
         if numeros > 0.0 && (i == 0 || m.lignes[i - 1].numero != l.numero) {
             let n = l.numero.to_string();
             let w = cx.mesure_mono(&n, 12.0);
@@ -603,7 +620,7 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
             x = bout.chars().fold(x, |x, c| x + style.avance(cx.text, c, x));
         }
     }
-    if (focus || e.barre) && a == z {
+    if (focus || e.barre || e.pose) && a == z {
         cx.dl.rrect(Rect::new(xc.min(dedans.right() - 2.0 * d), yc, 2.0 * d, lh), d, col.accent);
     }
     cx.clip(Some(zone));

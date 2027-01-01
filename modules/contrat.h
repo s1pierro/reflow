@@ -37,7 +37,7 @@ struct ReflowNoyau {
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
      * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_applet`,
      * `reflow_interface`, `reflow_tnt`, `reflow_graphique`, `reflow_son`,
-     * `reflow_reseau` et `reflow_fichiers`. */
+     * `reflow_reseau`, `reflow_fichiers` et `reflow_atelier`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -186,6 +186,10 @@ typedef struct {
     void (*grand_texte)(const ReflowSurface *s, ReflowTexte texte, uint32_t alignement);
     /* Un texte de plusieurs lignes ; voir `reflow_texte_long`, plus simple */
     bool (*texte_long)(const ReflowSurface *s, ReflowTexte libelle, ReflowTexte texte, uint32_t lignes, uint32_t options, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Choisit ce qui est entre ces deux endroits du prochain `texte_long` de la surface, en
+     * octets, et l'amène à l'écran. Égaux, le curseur s'y met et sa ligne se voit. À appeler une
+     * fois, pas à chaque image. */
+    void (*texte_aller)(const ReflowSurface *s, size_t debut, size_t fin);
 } ReflowInterface;
 
 /* Les options d'un texte long, à additionner : numéroter les lignes ; des lettres toutes de même
@@ -383,6 +387,25 @@ typedef struct {
     void (*montre)(const ReflowNoyau *noyau, ReflowTexte chemin);
 } ReflowFichiers;
 
+enum { REFLOW_PAS_COMPILE, REFLOW_EN_COURS, REFLOW_COMPILE, REFLOW_ERREUR };
+
+/* `reflow.atelier` : compiler un module */
+typedef struct {
+    uint32_t contrat, taille;
+    /* Le module auquel appartient ce fichier ; false s'il n'est pas dans le dossier des modules */
+    bool (*module)(const ReflowNoyau *noyau, ReflowTexte chemin, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Compile ce module, et lui seul, puis le remplace à chaud. La demande n'est écoutée que
+     * pendant un appel de `dessiner` qui répond à une touche dans cette fenêtre. false s'il
+     * n'existe pas. */
+    bool (*compiler)(const ReflowNoyau *noyau, ReflowTexte module);
+    /* Où en est sa dernière compilation : REFLOW_EN_COURS… `passage` change à chacune ; il peut
+     * être NULL. `ecrire` est appelée une fois : compilé, de quoi le dire ; en erreur, une ligne
+     * par erreur, `chemin`, `ligne`, `colonne` et `message` séparés par des tabulations. Ligne et
+     * colonne partent de 1, en caractères ; 0 et un chemin vide si l'endroit est inconnu. La
+     * fenêtre se redessine quand cela change. */
+    uint32_t (*resultat)(const ReflowNoyau *noyau, ReflowTexte module, uint32_t *passage, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+} ReflowAtelier;
+
 /* Le seul symbole cherché : l'un dans un module, l'autre dans une pièce */
 const ReflowModule *reflow_module(void);
 const ReflowPiece *reflow_piece(void);
@@ -431,6 +454,10 @@ static inline const ReflowReseau *reflow_reseau(const ReflowNoyau *noyau) {
 
 static inline const ReflowFichiers *reflow_fichiers(const ReflowNoyau *noyau) {
     return (const ReflowFichiers *)noyau->piece(noyau, reflow_texte("reflow.fichiers"));
+}
+
+static inline const ReflowAtelier *reflow_atelier(const ReflowNoyau *noyau) {
+    return (const ReflowAtelier *)noyau->piece(noyau, reflow_texte("reflow.atelier"));
 }
 
 /* Copie un texte dans `tampon`, avec un zéro final ; trop long, il est coupé entre deux

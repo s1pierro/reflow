@@ -36,6 +36,8 @@ struct Dessin<'a, 'b> {
     vus: Vec<Id>,
     elements: Vec<Element>,
     rangee: Option<Rangee>,
+    /// Où le prochain texte long doit mettre son curseur.
+    aller: Option<(usize, usize)>,
     panne: Option<String>,
 }
 
@@ -387,9 +389,10 @@ extern "C" fn texte_long(s: *const TableSurface, libelle: Texte, texte: Texte, l
         let octets = if texte.debut.is_null() { &[] as &[u8] } else { unsafe { std::slice::from_raw_parts(texte.debut, texte.taille) } };
         let t = String::from_utf8_lossy(octets);
         let (k, y, mut touches) = (d.id("texte", &l), d.corps.y, Vec::new());
+        let aller = d.aller.take();
         // Seul sur sa ligne, il peut prendre la place des marges
         let bords = lignes == 0 && d.rangee.is_none() && !d.calque;
-        let r = crate::texte_long::dessiner(d.cx, &mut d.corps, crate::texte_long::Demande { cle: k, vide: &l, texte: &t, lignes, options, bords }, &mut touches);
+        let r = crate::texte_long::dessiner(d.cx, &mut d.corps, crate::texte_long::Demande { cle: k, vide: &l, texte: &t, lignes, options, bords, aller }, &mut touches);
         d.noter("texte", &l, y);
         d.elements.extend(touches.into_iter().map(|(nom, rect)| Element { surface: String::new(), sorte: "bouton", libelle: nom.into(), rect }));
         r
@@ -400,6 +403,10 @@ extern "C" fn texte_long(s: *const TableSurface, libelle: Texte, texte: Texte, l
         ecrire(sortie, Texte::de(t));
     }
     neuf.is_some()
+}
+
+extern "C" fn texte_aller(s: *const TableSurface, debut: usize, fin: usize) {
+    prise(s, (), |d| d.aller = Some((debut, fin)));
 }
 
 extern "C" fn menu(s: *const TableSurface, libelle: Texte, noms: *const Texte, nombre: usize, choisi: *mut usize) -> bool {
@@ -500,6 +507,7 @@ pub static TABLE: TableInterface = TableInterface {
     confirmer,
     grand_texte,
     texte_long,
+    texte_aller,
 };
 
 /// Dessine la surface `nom` dans `r` : `appel` la prête au module, qui la remplit. Rend ses
@@ -522,7 +530,7 @@ pub fn calque(cx: &mut Cx, r: Rect, base: Id, s: &TableSurface, appel: impl FnOn
 }
 
 fn preter(cx: &mut Cx, corps: Body, base: Id, calque: bool, s: &TableSurface, appel: impl FnOnce()) -> (Body, Result<Vec<Element>, String>) {
-    let mut d = Dessin { cx, corps, base, calque, vus: Vec::new(), elements: Vec::new(), rangee: None, panne: None };
+    let mut d = Dessin { cx, corps, base, calque, vus: Vec::new(), elements: Vec::new(), rangee: None, aller: None, panne: None };
     let p = &raw mut d;
     let avant = ACTIVE.replace((s, p.cast()));
     appel();

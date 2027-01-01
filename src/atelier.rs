@@ -96,10 +96,10 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 14] = [("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+const EXEMPLES_PASSES: [(&str, u64); 15] = [("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
-const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
+pub const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Langage {
@@ -147,10 +147,31 @@ pub struct Livraison {
     pub unites: Result<(Unite, Vec<Unite>), String>,
     /// Ce qui a été compilé, et en combien de temps ; vide si tout l'était déjà.
     pub dit: String,
+    /// Combien de temps cela a pris, et les erreurs du compilateur (`compilation::fautes`).
+    pub secondes: f32,
+    pub fautes: String,
     /// Ses nuanceurs, `nuanceurs/*.glsl` : leur nom et leur texte.
     pub nuanceurs: Vec<(String, String)>,
     /// Ses sons, `sons/*.wav` : leur nom et leur fichier.
     pub sons: Vec<(String, Arc<Vec<u8>>)>,
+}
+
+impl Livraison {
+    fn de(module: &str, unites: Result<(Unite, Vec<Unite>), String>, dit: String) -> Livraison {
+        Livraison { module: module.into(), unites, dit, secondes: 0.0, fautes: String::new(), nuanceurs: Vec::new(), sons: Vec::new() }
+    }
+}
+
+/// Pourquoi un morceau n'a pas compilé : en bref, et tout ce qu'a dit le compilateur.
+struct Echec {
+    dit: String,
+    journal: String,
+}
+
+impl From<String> for Echec {
+    fn from(dit: String) -> Echec {
+        Echec { dit, journal: String::new() }
+    }
 }
 
 /// Où l'atelier travaille.
@@ -251,7 +272,8 @@ impl Atelier {
 
     /// Installe les outils s'il le faut, compile les modules, dans un fil à part.
     /// Ils se prennent avec `prendre`. `montrer` est appelé quand il y a du nouveau à dessiner.
-    pub fn lancer(&self, l: Lieux, montrer: fn()) -> Result<(), String> {
+    /// `seul` : ne s'occuper que de ce module.
+    pub fn lancer(&self, l: Lieux, seul: Option<String>, montrer: fn()) -> Result<(), String> {
         {
             let mut e = verrou(&self.etat);
             if e.suivi.etape.is_some() {
@@ -262,7 +284,7 @@ impl Atelier {
         }
         let etat = self.etat.clone();
         let fil = std::thread::Builder::new().name("atelier".into()).spawn(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tout_faire(&etat, &l, montrer))).unwrap_or_else(|_| Err("l'atelier s'est arrêté sur une erreur interne".into()));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tout_faire(&etat, &l, seul.as_deref(), montrer))).unwrap_or_else(|_| Err("l'atelier s'est arrêté sur une erreur interne".into()));
             {
                 let mut e = verrou(&etat);
                 e.suivi.erreur = r.err();
@@ -275,6 +297,12 @@ impl Atelier {
             verrou(&self.etat).suivi.etape = None;
             format!("fil de l'atelier : {e}")
         })
+    }
+
+    /// Vrai s'il ne fait rien, et que tout ce qu'il a fait est pris.
+    pub fn libre(&self) -> bool {
+        let e = verrou(&self.etat);
+        e.suivi.etape.is_none() && e.livraisons.is_empty() && !e.fini
     }
 
     /// Les modules compilés depuis la dernière fois ; et vrai, une fois, quand l'atelier a fini.
@@ -297,7 +325,7 @@ fn dossier(p: &Path) -> Result<(), String> {
     std::fs::create_dir_all(p).map_err(|e| format!("{} : {e}", p.display()))
 }
 
-fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String> {
+fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, seul: Option<&str>, montrer: fn()) -> Result<(), String> {
     installer(etat, l, montrer)?;
     poser_sources(l)?;
     dossier(&l.modules())?;
@@ -306,14 +334,14 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String
     let outils = version(l).unwrap_or_default();
     let projets = chercher(&l.sources(), &outils)?;
     let registre = Registre::lire(&l.versions(), &l.modules());
-    for (nom, sources) in &projets {
+    for (nom, sources) in projets.iter().filter(|p| seul.is_none_or(|s| p.0 == s)) {
         // Une erreur dans un module n'arrête pas les autres
         let mut livraison = match sources {
             Ok(s) => match registre.gardee(nom, signature(s.iter().map(|s| s.empreinte))) {
-                Some(mut pieces) => Livraison { module: nom.clone(), unites: Ok((pieces.remove(0), pieces)), dit: "Version précédente, gardée jusqu'à ce que ses sources changent.".into(), nuanceurs: Vec::new(), sons: Vec::new() },
+                Some(mut pieces) => Livraison::de(nom, Ok((pieces.remove(0), pieces)), "Version précédente, gardée jusqu'à ce que ses sources changent.".into()),
                 None => livrer(etat, l, montrer, nom, s),
             },
-            Err(e) => Livraison { module: nom.clone(), unites: Err(e.clone()), dit: String::new(), nuanceurs: Vec::new(), sons: Vec::new() },
+            Err(e) => Livraison::de(nom, Err(e.clone()), String::new()),
         };
         livraison.nuanceurs = nuanceurs(&l.sources().join(nom));
         livraison.sons = sons(&l.sources().join(nom));
@@ -329,13 +357,14 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String
 /// Un module dont le dossier n'existe plus ne revient pas.
 pub fn deja_en_place(l: &Lieux, registre: &Registre) -> Vec<Livraison> {
     let la = registre.en_place().filter(|(nom, _)| l.sources().join(nom).is_dir());
-    la.map(|(nom, mut jeu)| Livraison { nuanceurs: nuanceurs(&l.sources().join(&nom)), sons: sons(&l.sources().join(&nom)), module: nom, unites: Ok((jeu.remove(0), jeu)), dit: String::new() }).collect()
+    la.map(|(nom, mut jeu)| Livraison { nuanceurs: nuanceurs(&l.sources().join(&nom)), sons: sons(&l.sources().join(&nom)), ..Livraison::de(&nom, Ok((jeu.remove(0), jeu)), String::new()) }).collect()
 }
 
 /// Compile ce qui doit l'être d'un module. Tous ses morceaux, ou aucun.
 fn livrer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn(), nom: &str, sources: &[Source]) -> Livraison {
     let mut dit = Vec::new();
     let mut unites = Vec::new();
+    let mut secondes = 0.0;
     for s in sources {
         let so = match deja_compile(&l.modules(), s) {
             Some(so) => so,
@@ -346,11 +375,16 @@ fn livrer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn(), nom: &str, sources: &[So
                     Ok(so) => {
                         let ko = std::fs::metadata(&so).map_or(0, |m| m.len().div_ceil(1024));
                         let quoi = if s.piece.is_empty() { "module".to_string() } else { format!("pièce {}", s.piece) };
-                        dit.push(format!("{quoi} en {:.1} s, {ko} Ko", debut.elapsed().as_secs_f32()));
+                        let duree = debut.elapsed().as_secs_f32();
+                        secondes += duree;
+                        dit.push(format!("{quoi} en {duree:.1} s, {ko} Ko"));
                         so
                     }
                     // Sans le chemin du dossier des modules, qui se répète à chaque ligne
-                    Err(e) => return Livraison { module: nom.into(), unites: Err(e.replace(&format!("{}/", l.sources().display()), "")), dit: String::new(), nuanceurs: Vec::new(), sons: Vec::new() },
+                    Err(e) => {
+                        let fautes = crate::compilation::fautes(&e.journal, &l.sources(), s.langage == Langage::Rust);
+                        return Livraison { fautes, ..Livraison::de(nom, Err(e.dit.replace(&format!("{}/", l.sources().display()), "")), String::new()) };
+                    }
                 }
             }
         };
@@ -359,7 +393,7 @@ fn livrer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn(), nom: &str, sources: &[So
     }
     let dit = if dit.is_empty() { dit.concat() } else { format!("Compilé : {}.", dit.join(" ; ")) };
     let module = unites.remove(0);
-    Livraison { module: nom.into(), unites: Ok((module, unites)), dit, nuanceurs: Vec::new(), sons: Vec::new() }
+    Livraison { secondes, ..Livraison::de(nom, Ok((module, unites)), dit) }
 }
 
 /// Les nuanceurs d'un module. Le processeur graphique les lit tels quels : rien à compiler ici.
@@ -551,7 +585,7 @@ fn outil(l: &Lieux, nom: &str) -> Command {
 }
 
 /// Compile un morceau ; rend la bibliothèque produite, sous un nom neuf.
-fn compiler(l: &Lieux, s: &Source) -> Result<PathBuf, String> {
+fn compiler(l: &Lieux, s: &Source) -> Result<PathBuf, Echec> {
     let o = l.outils();
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let so = l.modules().join(format!("{}-{:016x}-{n}.so", s.fichier, s.empreinte));
@@ -573,7 +607,7 @@ fn compiler(l: &Lieux, s: &Source) -> Result<PathBuf, String> {
         let cpp = s.langage == Langage::Cpp;
         let entetes = o.join("include/c++/v1");
         if cpp && !entetes.exists() {
-            return Err("ces outils ne savent pas compiler le C++ : refaire outils.tar avec passerelle/reflow-outils".into());
+            return Err("ces outils ne savent pas compiler le C++ : refaire outils.tar avec passerelle/reflow-outils".to_string().into());
         }
         let objet = l.travail().join("morceau.o");
         let mut c = outil(l, "clang");
@@ -600,7 +634,7 @@ fn compiler(l: &Lieux, s: &Source) -> Result<PathBuf, String> {
 }
 
 /// Lance un programme et attend sa fin ; en cas d'échec, rend la fin de ce qu'il a dit.
-fn executer(mut c: Command, l: &Lieux, nom: &str) -> Result<(), String> {
+fn executer(mut c: Command, l: &Lieux, nom: &str) -> Result<(), Echec> {
     let journal = l.travail().join(format!("{nom}.txt"));
     let f = File::create(&journal).map_err(|e| format!("{} : {e}", journal.display()))?;
     let f2 = f.try_clone().map_err(|e| e.to_string())?;
@@ -613,7 +647,7 @@ fn executer(mut c: Command, l: &Lieux, nom: &str) -> Result<(), String> {
         if debut.elapsed() > LIMITE {
             let _ = p.kill();
             let _ = p.wait();
-            return Err(format!("{nom} arrêté après {} s", LIMITE.as_secs()));
+            return Err(format!("{nom} arrêté après {} s", LIMITE.as_secs()).into());
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -621,7 +655,7 @@ fn executer(mut c: Command, l: &Lieux, nom: &str) -> Result<(), String> {
         return Ok(());
     }
     let dit = std::fs::read(&journal).map(|v| String::from_utf8_lossy(&v).trim().to_string()).unwrap_or_default();
-    Err(format!("{nom} ({statut})\n{}", couper(&dit, 1500)))
+    Err(Echec { dit: format!("{nom} ({statut})\n{}", couper(&dit, 1500)), journal: dit })
 }
 
 /// Le début d'un texte, au plus `n` caractères : la première erreur est la bonne.
@@ -680,7 +714,7 @@ mod tests {
     fn sans_outils_l_atelier_le_dit() {
         let l = lieux("sans-outils");
         let a = Atelier::default();
-        a.lancer(l.clone(), || ()).unwrap();
+        a.lancer(l.clone(), None, || ()).unwrap();
         assert!(attendre(&a).erreur.unwrap().contains("les outils manquent"));
         assert!(a.prendre().1 && !a.prendre().1);
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
@@ -766,7 +800,7 @@ mod tests {
         let mut n = Noyau::default();
         n.retrouver(&l.espace());
         let tour = |n: &mut Noyau| {
-            a.lancer(l.clone(), || ()).unwrap();
+            a.lancer(l.clone(), None, || ()).unwrap();
             let s = attendre(&a);
             assert!(s.erreur.is_none(), "{:?}", s.erreur);
             a.prendre().0.into_iter().for_each(|x| n.livrer(x, &l.outils()));

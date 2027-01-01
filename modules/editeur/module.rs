@@ -1,4 +1,5 @@
-//! Un éditeur de texte : ouvrir, écrire, annuler, enregistrer. Du code comme des notes.
+//! Un éditeur de texte : ouvrir, écrire, annuler, enregistrer. Du code comme des notes, et un
+//! module de Reflow se compile d'ici.
 //!
 //! Un fichier s'enregistre à côté, puis prend la place de l'ancien : une écriture coupée ne le
 //! perd pas. Rien n'est écrasé ni abandonné sans question. Un texte pas encore enregistré reste
@@ -33,8 +34,9 @@ const RECENTS: usize = 6;
 /// Dans le choix d'un fichier : combien de lignes à la fois, et à partir de combien on cherche.
 const PAGE: usize = 200;
 const BEAUCOUP: usize = 20;
-/// En dp : plus large, Enregistrer a son bouton.
+/// En dp : plus large, Enregistrer a son bouton ; encore plus, Compiler aussi.
 const LARGE: f32 = 420.0;
+const TRES_LARGE: f32 = 560.0;
 
 // ---- Les fichiers ----
 
@@ -121,6 +123,13 @@ fn deplier(s: &str) -> String {
     r
 }
 
+/// Où est cette ligne et cette colonne, comptées à partir de 1 ; au plus loin la fin du texte.
+fn position(t: &str, ligne: usize, colonne: usize) -> usize {
+    let debut = if ligne < 2 { 0 } else { t.match_indices('\n').nth(ligne - 2).map_or(t.len(), |(i, _)| i + 1) };
+    let l = t[debut..].split(['\n', '\r']).next().unwrap_or("");
+    debut + l.char_indices().nth(colonne.saturating_sub(1)).map_or(l.len(), |(i, _)| i)
+}
+
 // ---- Annuler et rétablir ----
 
 /// Un changement : à cet endroit, `ote` a laissé la place à `mis`.
@@ -196,6 +205,7 @@ enum Action {
     Ouvrir,
     Enregistrer,
     Sous,
+    Compiler,
     Recent(usize),
 }
 
@@ -223,6 +233,21 @@ struct Editeur {
     posee: bool,
     vue: Vue,
     recents: Vec<PathBuf>,
+    // La compilation
+    /// Le module auquel appartient le fichier, et où en est sa compilation.
+    module: Option<String>,
+    compilation: Compilation,
+    /// Pour chacune de ses erreurs : est-elle dans ce fichier ? Puis celle que l'on montre.
+    ici: Vec<bool>,
+    faute: usize,
+    /// Compiler dès que le fichier est enregistré ; puis attendre le numéro de cette compilation.
+    compile_apres: bool,
+    demande: bool,
+    /// La dernière demandée d'ici, et la dernière dont on a fermé le résultat.
+    mien: u32,
+    ferme: u32,
+    /// Où mettre le curseur, à la prochaine image.
+    vise: Option<usize>,
     // Le choix d'un fichier
     lieux: Vec<(&'static str, PathBuf)>,
     dossier: PathBuf,
@@ -238,7 +263,9 @@ struct Editeur {
 impl Editeur {
     fn disposer(&mut self) {
         let corps = if self.vue == Vue::Texte {
-            format!("{}texte{} interface 1", if self.message.is_empty() { "" } else { "message interface 64dp, " }, self.numero)
+            let bande = self.bande();
+            let bande = if bande > 0 { format!("compilation interface {bande}dp, ") } else { String::new() };
+            format!("{}{bande}texte{} interface 1", if self.message.is_empty() { "" } else { "message interface 64dp, " }, self.numero)
         } else {
             let n = self.surfaces.len();
             format!("choix{} interface 1", self.surfaces.entry(self.dossier.clone()).or_insert(n))
@@ -322,6 +349,7 @@ impl Editeur {
         (self.passe, self.futur, self.derniere) = (Vec::new(), Vec::new(), None);
         self.numero += 1;
         self.vue = Vue::Texte;
+        self.reconnaitre();
         self.suivre();
         self.dire(String::new());
     }
@@ -380,8 +408,12 @@ impl Editeur {
                 self.vue = Vue::Texte;
                 // Ce qui suit s'annulera à part
                 self.derniere = None;
+                self.reconnaitre();
                 self.suivre();
                 self.dire(String::new());
+                if self.compile_apres {
+                    self.compiler();
+                }
             }
             Err(e) => self.dire(format!("« {} » n'est pas enregistré : {}.", nom_de(&p), expliquer(&e))),
         }
@@ -405,6 +437,115 @@ impl Editeur {
                 self.dire("Le fichier a changé ailleurs : le voici à jour.".into());
             }
         }
+    }
+
+    // ---- La compilation ----
+
+    /// Le fichier n'est plus le même : de quel module est-il ?
+    fn reconnaitre(&mut self) {
+        self.module = self.fichier.as_deref().and_then(|p| self.noyau.module_de(&p.display().to_string()));
+        (self.compilation, self.demande, self.vise) = (Compilation::default(), false, None);
+    }
+
+    fn compiler(&mut self) {
+        self.compile_apres = false;
+        let Some(m) = self.module.clone() else { return };
+        self.demande = self.noyau.compiler(&m);
+        if !self.demande {
+            self.dire(format!("Le module « {m} » n'existe plus."));
+        }
+    }
+
+    fn suivre_compilation(&mut self) {
+        let c = self.module.as_deref().map_or_else(Compilation::default, |m| self.noyau.compilation(m));
+        if c == self.compilation {
+            return;
+        }
+        if self.demande && c.etape == Etape::EnCours {
+            (self.mien, self.demande) = (c.passage, false);
+        }
+        self.ici.clear();
+        if let Etape::Erreur(f) = &c.etape {
+            let moi = self.fichier.as_deref().and_then(|p| fs::canonicalize(p).ok());
+            self.ici.extend(f.iter().map(|f| moi.as_deref() == Some(Path::new(&f.chemin))));
+        }
+        self.faute = self.ici.iter().position(|i| *i).unwrap_or(0);
+        self.compilation = c;
+        self.disposer();
+    }
+
+    /// La hauteur de ce qui en est dit, en dp ; 0 s'il n'y a rien à dire.
+    fn bande(&self) -> u32 {
+        let c = &self.compilation;
+        match &c.etape {
+            Etape::EnCours => 64,
+            Etape::Compile(_) if c.passage == self.mien && c.passage != self.ferme => 64,
+            Etape::Erreur(f) if c.passage != self.ferme && f.len() == 1 && f[0].chemin.is_empty() => 90,
+            Etape::Erreur(f) if c.passage != self.ferme && !f.is_empty() => 132,
+            _ => 0,
+        }
+    }
+
+    fn montrer_compilation(&mut self, ui: Interface) {
+        let (fautes, dit) = match &self.compilation.etape {
+            Etape::Rien => return,
+            Etape::EnCours => return ui.paragraphe("Compilation…"),
+            Etape::Compile(t) => (&[] as &[Faute], t.clone()),
+            Etape::Erreur(f) => (&f[..], String::new()),
+        };
+        let Some(f) = fautes.get(self.faute).cloned() else {
+            ui.rangee(&[5.0, 1.0]);
+            ui.paragraphe(&dit);
+            if ui.bouton_icone("fermer", "") {
+                self.ranger();
+            }
+            return;
+        };
+        let (n, ici) = (fautes.len(), self.ici.get(self.faute) == Some(&true));
+        let rang = if n > 1 { format!("Erreur {} sur {n}", self.faute + 1) } else { "Erreur".into() };
+        let lieu = match f.chemin.as_str() {
+            "" => String::new(),
+            _ if ici => format!(", ligne {}", f.ligne),
+            p => format!(", {} ligne {}", court(Path::new(p)), f.ligne),
+        };
+        let texte = format!("{rang}{lieu} : {}", f.message);
+        // Les boutons d'abord : un long message se lit en défilant
+        let (va, suite) = (!f.chemin.is_empty(), n > 1);
+        if !va && !suite {
+            ui.rangee(&[5.0, 1.0]);
+            ui.paragraphe(&texte);
+        } else {
+            ui.rangee(if va && suite { &[2.0, 2.0, 1.0] } else { &[4.0, 1.0] });
+        }
+        if va && ui.bouton(if ici { "Y aller" } else { "Ouvrir le fichier" }) {
+            if ici {
+                self.viser();
+            } else {
+                self.noyau.ouvrir(&f.chemin, Self::NOM);
+            }
+        }
+        if suite && ui.bouton("Erreur suivante") {
+            self.faute = (self.faute + 1) % n;
+            self.viser();
+        }
+        if ui.bouton_icone("fermer", "") {
+            self.ranger();
+        }
+        if va || suite {
+            ui.paragraphe(&texte);
+        }
+    }
+
+    /// Met le curseur sur l'erreur, si elle est dans ce fichier.
+    fn viser(&mut self) {
+        if let Etape::Erreur(f) = &self.compilation.etape {
+            self.vise = f.get(self.faute).filter(|_| self.ici.get(self.faute) == Some(&true)).map(|f| position(&self.texte, f.ligne, f.colonne));
+        }
+    }
+
+    fn ranger(&mut self) {
+        self.ferme = self.compilation.passage;
+        self.disposer();
     }
 
     // ---- Les questions ----
@@ -441,6 +582,7 @@ impl Editeur {
 
     fn agir(&mut self, a: Action) {
         self.message.clear();
+        self.compile_apres = false;
         match a {
             Action::Neuf => self.demander(Attente::Neuf),
             Action::Ouvrir => self.choisir(Vue::Ouvrir),
@@ -449,6 +591,15 @@ impl Editeur {
                 None => self.choisir(Vue::Sous),
             },
             Action::Sous => self.choisir(Vue::Sous),
+            Action::Compiler => {
+                let Some(p) = self.fichier.clone() else { return };
+                if self.modifie || !p.exists() {
+                    self.compile_apres = true;
+                    self.demander(Attente::Ecraser(p));
+                } else {
+                    self.compiler();
+                }
+            }
             Action::Recent(i) => {
                 if let Some(p) = self.recents.get(i).cloned() {
                     self.demander(Attente::Ouvrir(p));
@@ -487,7 +638,7 @@ impl Editeur {
 
     // ---- Ce que montre chaque surface ----
 
-    fn barre(&mut self, ui: Interface, large: bool) {
+    fn barre(&mut self, ui: Interface, largeur: f32) {
         if let Some((_, q, oui)) = &self.attente {
             let oui = ui.confirmer(q, oui, &mut self.posee);
             if !self.posee {
@@ -499,14 +650,18 @@ impl Editeur {
         if self.vue != Vue::Texte {
             return self.barre_choix(ui);
         }
+        let (large, bouton) = (largeur > LARGE, self.module.is_some() && largeur > TRES_LARGE);
         let mut actions = vec![("Nouveau".to_string(), Action::Neuf), ("Ouvrir".into(), Action::Ouvrir)];
         if !large {
             actions.push(("Enregistrer".into(), Action::Enregistrer));
         }
         actions.push(("Enregistrer sous".into(), Action::Sous));
+        if self.module.is_some() && !bouton {
+            actions.push(("Compiler".into(), Action::Compiler));
+        }
         actions.extend(self.recents.iter().enumerate().filter(|(_, p)| self.fichier.as_ref() != Some(*p)).map(|(i, p)| (court(p), Action::Recent(i))));
         let noms: Vec<&str> = actions.iter().map(|a| a.0.as_str()).collect();
-        ui.rangee(if large { &[1.0, 1.0, 1.0, 1.0] } else { &[1.0, 1.0, 1.0] });
+        ui.rangee(&[1.0; 5][..3 + large as usize + bouton as usize]);
         let fichier = ui.menu_actions("Fichier", &noms);
         let oui = |b: bool| if b { "oui" } else { "non" };
         let (n, c) = (format!("Numéros de ligne : {}", oui(self.numeros)), format!("Lettres de même largeur : {}", oui(self.code)));
@@ -521,6 +676,9 @@ impl Editeur {
         }
         if large && ui.bouton("Enregistrer") {
             self.agir(Action::Enregistrer);
+        }
+        if bouton && ui.bouton("Compiler") {
+            self.agir(Action::Compiler);
         }
         if let Some(i) = fichier {
             self.agir(actions[i].1);
@@ -602,7 +760,7 @@ impl Editeur {
 impl Module for Editeur {
     const NOM: &'static str = "editeur";
     const TITRE: &'static str = "Éditeur";
-    const VERSION: &'static str = "2";
+    const VERSION: &'static str = "3";
     // Ce qui n'est pas du texte se voit en le lisant
     const OUVRE: &'static str = "*";
 
@@ -629,6 +787,15 @@ impl Module for Editeur {
             posee: false,
             vue: Vue::Texte,
             recents: (0..RECENTS).filter_map(|i| chemin(&format!("recent{i}"))).filter(|p| p.is_file()).collect(),
+            module: None,
+            compilation: Compilation::default(),
+            ici: Vec::new(),
+            faute: 0,
+            compile_apres: false,
+            demande: false,
+            mien: etat.lire("mien", 0),
+            ferme: etat.lire("ferme", 0),
+            vise: None,
             lieux: LIEUX.iter().map(|(n, d)| (*n, if d.is_empty() { racine.to_path_buf() } else { racine.join(d) })).filter(|l| l.1.is_dir()).collect(),
             dossier: chemin("dossier").filter(|d| d.starts_with("/storage")).unwrap_or_else(|| racine.to_path_buf()),
             entrees: Vec::new(),
@@ -661,6 +828,7 @@ impl Module for Editeur {
         }
         (e.numeros, e.code) = (etat.lire("numeros", false), etat.lire("code", false));
         noyau.minimum(280.0, 260.0);
+        e.reconnaitre();
         e.suivre();
         e.disposer();
         Some(e)
@@ -675,6 +843,8 @@ impl Module for Editeur {
         etat.ecrire("numero", self.numero);
         etat.ecrire("numeros", self.numeros);
         etat.ecrire("code", self.code);
+        etat.ecrire("mien", self.mien);
+        etat.ecrire("ferme", self.ferme);
         if self.modifie && self.texte.len() <= GARDE {
             etat.ecrire("texte", plier(&self.texte));
             etat.ecrire("lu", self.lu);
@@ -693,8 +863,10 @@ impl Module for Editeur {
                     self.recevoir(p.into());
                 }
                 self.surveiller();
-                self.barre(ui, s.taille().0 > LARGE);
+                self.suivre_compilation();
+                self.barre(ui, s.taille().0);
             }
+            "compilation" => self.montrer_compilation(ui),
             "message" => {
                 ui.rangee(&[5.0, 1.0]);
                 ui.paragraphe(&self.message);
@@ -704,6 +876,9 @@ impl Module for Editeur {
             }
             n if n.starts_with("texte") => {
                 let options = if self.numeros { NUMEROS } else { 0 } | if self.code { CHASSE_FIXE } else { 0 };
+                if let Some(p) = self.vise.take() {
+                    ui.texte_aller(p, p);
+                }
                 if ui.texte_long("Écrivez ici", &mut self.texte, 0, options) {
                     self.noter();
                 }

@@ -8,7 +8,8 @@
 //! - `math` : matrices de la 3D ;
 //! - `reglages` : les réglages de l'interface dans un fichier texte ;
 //! - `pilote` : le pilotage depuis Debian (Termux), par le bus d'Android ;
-//! - `atelier`, `archive` : compiler des modules sur l'appareil ;
+//! - `atelier`, `archive`, `compilation` : compiler des modules sur l'appareil, et le dire à ceux
+//!   qui le demandent ;
 //! - `noyau`, `contrat` : les charger à chaud, les faire vivre et les remplacer ;
 //! - `fenetres`, `surfaces`, `interface` : leurs fenêtres, leur découpage, leurs éléments ;
 //! - `texte_long`, `presse` : le texte de plusieurs lignes, et le presse-papiers ;
@@ -30,6 +31,7 @@ pub mod atelier;
 #[cfg(test)]
 mod banc;
 pub mod clavier;
+pub mod compilation;
 #[path = "../modules/contrat.rs"]
 pub mod contrat;
 pub mod dessus;

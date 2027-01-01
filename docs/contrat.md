@@ -809,6 +809,35 @@ typedef struct {
 } ReflowFichiers;
 ```
 
+## 11. Compiler un module
+
+La pièce du système `reflow.atelier` permet à un module d'en faire compiler un : l'éditeur compile
+celui dont il montre un fichier.
+
+- **Un seul à la fois**, celui qu'on nomme. Le bouton du panneau Modules s'occupe de tous ceux qui
+  ont changé.
+- **La demande** doit répondre à une touche dans sa fenêtre, comme pour ouvrir un fichier. Elle
+  attend son tour si l'atelier travaille déjà.
+- **Le résultat appartient au module compilé**, pas à celui qui l'a demandé : toutes les fenêtres
+  peuvent le lire, et se redessinent quand il change. Un numéro distingue chaque compilation.
+- **Les erreurs** arrivent sous la même forme pour Rust, C et C++ : le fichier, la ligne, la colonne
+  et le message, en anglais comme le compilateur les dit. Cinquante au plus.
+- **Le reste ne change pas** : une erreur laisse l'ancienne version en place, et un succès remplace
+  le module à chaud.
+
+`texte_aller`, dans l'interface commune, place le curseur d'un texte long à l'endroit voulu, ou y
+choisit un morceau. Sans clavier, la ligne du curseur se voit quand même.
+
+```c
+typedef struct {
+    uint32_t contrat, taille;
+    bool (*module)(const ReflowNoyau *noyau, ReflowTexte chemin, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    bool (*compiler)(const ReflowNoyau *noyau, ReflowTexte module);
+    /* Une ligne par erreur : chemin, ligne, colonne et message, séparés par des tabulations */
+    uint32_t (*resultat)(const ReflowNoyau *noyau, ReflowTexte module, uint32_t *passage, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+} ReflowAtelier;
+```
+
 ## L'ordre d'écriture
 
 Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
@@ -835,5 +864,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.9 | suite du 3 | le texte long, le presse-papiers | un éditeur de texte |
 | 2.0 | 10 | ouvrir un fichier avec un autre module ; coller depuis le clavier | de l'explorateur à l'éditeur |
 | 2.1 | suite du 3 | un texte long qui prend toute la place va jusqu'aux bords ; le clavier flottant laisse de la place à la barre Couper, Copier, Coller, et la ligne touchée ne saute plus | l'éditeur, sans zone morte |
+| 2.2 | 11 | compiler un module depuis un autre, et lire ses erreurs ; placer le curseur d'un texte long | écrire un module sans quitter l'éditeur |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

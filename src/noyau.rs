@@ -20,7 +20,8 @@
 //! un exemplaire abandonné, qu'un de ses fils pourrait encore lire.
 
 use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
-use crate::contrat::{Ecrire, TableApplet, TableFenetre, TableFichiers, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
+use crate::compilation;
+use crate::contrat::{Ecrire, TableApplet, TableAtelier, TableFenetre, TableFichiers, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
 use crate::draw::{Morceau, Rect};
 use crate::fenetres::{bouton_atelier, ecrire_place, id_de, lire_place, Cle, Modele, Place, Titre};
 use crate::fichiers::{self, Ouvreur};
@@ -105,6 +106,8 @@ struct Service {
     fichier: Mutex<String>,
     recu: Mutex<Option<String>>,
     ouvrir: Mutex<Option<(String, String)>>,
+    /// Le module qu'il demande de compiler.
+    compiler: Mutex<Option<String>>,
     /// Ce qu'il a confié au processeur graphique.
     carnet: Carnet,
     /// Ses entrées dans le mixeur, et ses sons.
@@ -165,6 +168,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
         "reflow.fenetre" => return &raw const FENETRE as *const c_void,
         "reflow.applet" => return &raw const APPLETS as *const c_void,
         "reflow.fichiers" => return &raw const FICHIERS as *const c_void,
+        "reflow.atelier" => return &raw const ATELIER as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
         "reflow.graphique" => return &raw const graphique::TABLE as *const c_void,
         "reflow.reseau" => return &raw const reseau::TABLE as *const c_void,
@@ -288,6 +292,31 @@ extern "C" fn montrer_fichier(n: *const TableNoyau, chemin: Texte) {
     *verrou(&s.fichier) = chemin;
 }
 
+static ATELIER: TableAtelier = TableAtelier { contrat: CONTRAT, taille: std::mem::size_of::<TableAtelier>() as u32, module: module_de, compiler: demander_compilation, resultat };
+
+extern "C" fn module_de(_: *const TableNoyau, chemin: Texte, ecrire: Ecrire, sortie: *mut c_void) -> bool {
+    compilation::module_de(&unsafe { chemin.lire() }).map(|m| ecrire(sortie, Texte::de(&m))).is_some()
+}
+
+/// Retient la demande : les fenêtres la lisent après le dessin (`Noyau::demandes_compiler`).
+extern "C" fn demander_compilation(n: *const TableNoyau, module: Texte) -> bool {
+    let (s, module) = unsafe { (&*(n as *const Service), module.lire()) };
+    let bon = compilation::existe(&module);
+    if bon {
+        *verrou(&s.compiler) = Some(module);
+    }
+    bon
+}
+
+extern "C" fn resultat(_: *const TableNoyau, module: Texte, passage: *mut u32, ecrire: Ecrire, sortie: *mut c_void) -> u32 {
+    let r = compilation::resultat(&unsafe { module.lire() });
+    if !passage.is_null() {
+        unsafe { *passage = r.passage };
+    }
+    ecrire(sortie, Texte::de(&r.texte));
+    r.etape
+}
+
 extern "C" fn ecrire(sortie: *mut c_void, t: Texte) {
     unsafe { (*(sortie as *mut String)).push_str(&t.lire()) }
 }
@@ -314,7 +343,7 @@ impl Vivant {
             retenir,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place), prise: Prise::new(place), depart: c.depart.clone() }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), compiler: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place), prise: Prise::new(place), depart: c.depart.clone() }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -587,6 +616,8 @@ pub struct Noyau {
     versions: Registre,
     /// Ce qui a arrêté Reflow la dernière fois, si aucun module n'est en cause.
     pub arret: Option<String>,
+    /// Les modules à compiler, chacun seul, dès que l'atelier sera libre.
+    pub a_compiler: Vec<String>,
     /// Reflow s'est arrêtée dès son lancement, sans coupable connu : ne pas relancer les modules.
     prudent: bool,
 }
@@ -776,6 +807,7 @@ impl Noyau {
 
     /// Met en place ce que l'atelier livre. `outils` : où est la bibliothèque du C++.
     pub fn livrer(&mut self, l: Livraison, outils: &Path) {
+        let (compile, secondes, fautes) = (!l.dit.is_empty(), l.secondes, l.fautes);
         let m = self.module(&l.module);
         // Les nuanceurs et les sons se changent sans rien compiler, même si le module, lui, ne
         // compile pas
@@ -814,7 +846,7 @@ impl Noyau {
         });
         // L'ancienne a-t-elle marché ? À savoir avant de la remplacer
         self.eprouver();
-        match r.and_then(|o| self.installer(&l.module, o)) {
+        let bilan = match r.and_then(|o| self.installer(&l.module, o)) {
             Ok(mut quoi) => {
                 self.versions.installer(&l.module, jeu);
                 self.versions.ecrire();
@@ -827,14 +859,45 @@ impl Noyau {
                     let dit = format!("Changé sans compiler : {}.", change.join(", "));
                     quoi = if quoi == INCHANGE { dit } else { format!("{quoi} {dit}") };
                 }
+                let bref = (secondes > 0.0).then(|| format!("Compilé en {} s. {quoi}", format!("{secondes:.1}").replace('.', ",")));
                 m.dit = if l.dit.is_empty() { quoi } else { format!("{quoi} {}", l.dit) };
                 m.erreur = None;
+                Ok(bref.unwrap_or_else(|| m.dit.clone()))
             }
             Err(e) => {
                 let m = self.module(&l.module);
                 m.dit.clear();
-                m.erreur = Some(e);
+                m.erreur = Some(e.clone());
+                Err(if fautes.is_empty() { compilation::sans_lieu(&e) } else { fautes })
             }
+        };
+        // Demandé encore depuis : ce n'est pas la bonne version
+        if !self.a_compiler.contains(&l.module) {
+            compilation::finir(&l.module, bilan, compile);
+            self.redessiner();
+        }
+    }
+
+    /// Chaque fenêtre se redessine : ce qu'elle peut lire du noyau a changé.
+    fn redessiner(&mut self) {
+        self.modules.iter_mut().flat_map(|m| &mut m.exemplaires).for_each(|e| e.souvenir = None);
+    }
+
+    /// Un module demande d'en compiler un.
+    pub fn demander_compilation(&mut self, nom: String) {
+        compilation::commencer(&nom);
+        if !self.a_compiler.contains(&nom) {
+            self.a_compiler.push(nom);
+        }
+        self.redessiner();
+    }
+
+    /// L'atelier a fini : ceux qu'il n'a pas livrés ne le seront plus.
+    pub fn abandonner(&mut self, pourquoi: &str) {
+        let perdus: Vec<String> = compilation::en_cours().into_iter().filter(|n| !self.a_compiler.contains(n)).collect();
+        for nom in perdus {
+            compilation::finir(&nom, Err(compilation::sans_lieu(pourquoi)), true);
+            self.redessiner();
         }
     }
 
@@ -1120,6 +1183,12 @@ impl Noyau {
     pub fn demandes_ouvrir(&self) -> Vec<(Cle, String, String)> {
         let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
         tous.filter_map(|(m, n, v)| verrou(&v.service().ouvrir).take().map(|(chemin, module)| ((m.nom.clone(), n), chemin, module))).collect()
+    }
+
+    /// Les modules à compiler demandés depuis la dernière image, et par qui.
+    pub fn demandes_compiler(&self) -> Vec<(Cle, String)> {
+        let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
+        tous.filter_map(|(m, n, v)| verrou(&v.service().compiler).take().map(|nom| ((m.nom.clone(), n), nom))).collect()
     }
 
     /// Dit à chaque exemplaire comment sa fenêtre se montre.

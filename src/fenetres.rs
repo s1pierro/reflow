@@ -756,6 +756,7 @@ impl Fenetres {
         }
         self.ecouter_plein(cx, noyau);
         self.ecouter_fichiers(cx, noyau);
+        self.ecouter_compilations(cx, noyau);
         let mut demande = self.menu(cx, noyau).or(demande);
         // Fermer perdrait un travail : demander d'abord
         let perdrait = |f: &mut Fenetres, d: &Demande| d.ferme().filter(|_| !matches!(d, Demande::Ouvrir(_, m) if f.montree(noyau, m).is_some())).and_then(|x| f.vue(x).cloned()).is_some_and(|v| matches!(&v, Vue::Module(c) if noyau.non_enregistre(c)));
@@ -798,6 +799,16 @@ impl Fenetres {
                 Err(e) => crate::android::log(&format!("ouvrir {chemin} : {e}")),
             }
             crate::android::reveiller();
+        }
+    }
+
+    /// Les modules à compiler, en réponse à une touche, comme pour les fichiers.
+    fn ecouter_compilations(&self, cx: &Cx, noyau: &mut Noyau) {
+        for (c, nom) in noyau.demandes_compiler() {
+            if self.repond(cx, &c).is_some() {
+                noyau.demander_compilation(nom);
+                crate::android::reveiller();
+            }
         }
     }
 

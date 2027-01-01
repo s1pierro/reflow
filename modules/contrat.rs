@@ -142,6 +142,46 @@ pub struct TableFichiers {
     pub montre: extern "C" fn(*const TableNoyau, Texte),
 }
 
+/// La pièce du système `reflow.atelier`.
+#[repr(C)]
+pub struct TableAtelier {
+    pub contrat: u32,
+    pub taille: u32,
+    pub module: extern "C" fn(*const TableNoyau, Texte, Ecrire, *mut c_void) -> bool,
+    pub compiler: extern "C" fn(*const TableNoyau, Texte) -> bool,
+    pub resultat: extern "C" fn(*const TableNoyau, Texte, *mut u32, Ecrire, *mut c_void) -> u32,
+}
+
+/// Où en est la compilation d'un module.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub enum Etape {
+    /// Pas compilé depuis que Reflow est ouvert.
+    #[default]
+    Rien,
+    EnCours,
+    /// Il est en place : de quoi le dire.
+    Compile(String),
+    /// L'ancienne version continue.
+    Erreur(Vec<Faute>),
+}
+
+/// La dernière compilation d'un module. `passage` change à chacune.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Compilation {
+    pub passage: u32,
+    pub etape: Etape,
+}
+
+/// Une erreur du compilateur. `ligne` et `colonne` partent de 1, en caractères ; 0 et un chemin
+/// vide si l'on ne sait pas où elle est.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Faute {
+    pub chemin: String,
+    pub ligne: usize,
+    pub colonne: usize,
+    pub message: String,
+}
+
 /// La surface d'interface du volet d'un applet. Ce nom lui est réservé.
 pub const APPLET: &str = "applet";
 
@@ -178,6 +218,7 @@ pub struct TableInterface {
     pub confirmer: extern "C" fn(*const TableSurface, Texte, Texte, *mut bool) -> bool,
     pub grand_texte: extern "C" fn(*const TableSurface, Texte, u32),
     pub texte_long: extern "C" fn(*const TableSurface, Texte, Texte, u32, u32, Option<Ecrire>, *mut c_void) -> bool,
+    pub texte_aller: extern "C" fn(*const TableSurface, usize, usize),
 }
 
 /// Les options d'un texte long, à additionner : numéroter les lignes ; des lettres toutes de
@@ -499,6 +540,37 @@ impl Noyau {
         if let Some(f) = self.fichiers() {
             (f.montre)(self.0, Texte::de(chemin))
         }
+    }
+    fn atelier(&self) -> Option<&TableAtelier> {
+        unsafe { ((self.table().piece)(self.0, Texte::de("reflow.atelier")) as *const TableAtelier).as_ref() }
+    }
+    /// Le module auquel appartient ce fichier, s'il est dans le dossier des modules.
+    pub fn module_de(&self, chemin: &str) -> Option<String> {
+        let mut s = String::new();
+        self.atelier().is_some_and(|a| (a.module)(self.0, Texte::de(chemin), ajouter_texte, &raw mut s as *mut c_void)).then_some(s)
+    }
+    /// Compile ce module, et lui seul, puis le remplace à chaud. La demande n'est écoutée que
+    /// pendant un appel de `dessiner` qui répond à une touche dans cette fenêtre. Faux si ce
+    /// module n'existe pas. La suite se lit avec `compilation`.
+    pub fn compiler(&self, module: &str) -> bool {
+        self.atelier().is_some_and(|a| (a.compiler)(self.0, Texte::de(module)))
+    }
+    /// Où en est la compilation de ce module. La fenêtre se redessine quand cela change.
+    pub fn compilation(&self, module: &str) -> Compilation {
+        let (mut s, mut passage) = (String::new(), 0);
+        let etape = self.atelier().map_or(0, |a| (a.resultat)(self.0, Texte::de(module), &mut passage, ajouter_texte, &raw mut s as *mut c_void));
+        let faute = |l: &str| {
+            let mut p = l.splitn(4, '\t');
+            let (chemin, ligne, colonne) = (p.next()?.to_string(), p.next()?.parse().ok()?, p.next()?.parse().ok()?);
+            Some(Faute { chemin, ligne, colonne, message: p.next()?.to_string() })
+        };
+        let etape = match etape {
+            1 => Etape::EnCours,
+            2 => Etape::Compile(s),
+            3 => Etape::Erreur(s.lines().filter_map(faute).collect()),
+            _ => Etape::Rien,
+        };
+        Compilation { passage, etape }
     }
     /// De quoi confier maillages, images et nuanceurs au processeur graphique.
     pub fn graphique(&self) -> Graphique {
@@ -929,6 +1001,12 @@ impl Interface<'_> {
     pub fn texte_long(&self, libelle: &str, texte: &mut String, lignes: u32, options: u32) -> bool {
         let avant = Texte::de(texte);
         (self.table().texte_long)(self.s, Texte::de(libelle), avant, lignes, options, Some(recevoir), texte as *mut String as *mut c_void)
+    }
+    /// Choisit ce qui est entre ces deux endroits du prochain `texte_long` de la surface, en
+    /// octets, et l'amène à l'écran. Égaux, le curseur s'y met et sa ligne se voit. À appeler une
+    /// fois, pas à chaque image.
+    pub fn texte_aller(&self, debut: usize, fin: usize) {
+        (self.table().texte_aller)(self.s, debut, fin)
     }
     /// Un choix dans une liste qui se déplie ; la ligne montre celui en cours.
     pub fn menu(&self, libelle: &str, noms: &[&str], choisi: &mut usize) -> bool {

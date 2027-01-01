@@ -582,16 +582,17 @@ impl App {
         Some(Lieux { interne: self.interne.clone()?, programmes: crate::atelier::dossier_programmes()?, partage: self.dossier.clone()? })
     }
 
-    fn compiler(&self) -> Result<(), String> {
+    /// Tous les modules, ou un seul.
+    fn compiler(&self, seul: Option<String>) -> Result<(), String> {
         let l = self.lieux().ok_or("les dossiers de l'application ne sont pas connus")?;
-        self.atelier.lancer(l, crate::android::reveiller)
+        self.atelier.lancer(l, seul, crate::android::reveiller)
     }
 
     /// Compile et charge, ou le fera dès que l'atelier sera libre.
     fn demander(&mut self) {
         if self.atelier.suivi().etape.is_some() {
             self.a_livrer = true;
-        } else if let Err(e) = self.compiler() {
+        } else if let Err(e) = self.compiler(None) {
             crate::android::log(&format!("atelier : {e}"));
         }
     }
@@ -600,6 +601,7 @@ impl App {
     /// n'est alors en train de travailler dans ce fil.
     fn mettre_en_place(&mut self) {
         let Some(l) = self.lieux() else { return };
+        crate::compilation::situer(&l.sources());
         if self.noyau.retrouver(&l.espace()) {
             if let Some(f) = Fenetres::lire(&self.noyau.disposition) {
                 self.fenetres = f;
@@ -613,10 +615,6 @@ impl App {
             }
             self.noyau.relancer_tous(&l);
         }
-        if self.a_livrer && self.atelier.suivi().etape.is_none() {
-            self.a_livrer = false;
-            self.demander();
-        }
         let (livraisons, fini) = self.atelier.prendre();
         for x in livraisons {
             self.noyau.livrer(x, &l.outils());
@@ -625,6 +623,19 @@ impl App {
             self.noyau.oublier(|nom| l.sources().join(nom).exists());
             self.noyau.enregistrer();
             let _ = std::fs::write(l.partage.join("atelier.txt"), self.atelier.suivi().texte() + &self.noyau.texte());
+            let pourquoi = self.atelier.suivi().erreur;
+            self.noyau.abandonner(pourquoi.as_deref().unwrap_or("Le dossier de ce module n'existe plus."));
+        }
+        if self.atelier.libre() {
+            if self.a_livrer {
+                self.a_livrer = false;
+                self.demander();
+            } else if !self.noyau.a_compiler.is_empty() {
+                let nom = self.noyau.a_compiler.remove(0);
+                if let Err(e) = self.compiler(Some(nom)) {
+                    self.noyau.abandonner(&e);
+                }
+            }
         }
     }
 
@@ -641,7 +652,7 @@ impl App {
             None => "Compiler et charger".to_string(),
         };
         if cx.button(&mut b, sub_id(scroll, 0), &libelle) && s.etape.is_none() {
-            if let Err(e) = self.compiler() {
+            if let Err(e) = self.compiler(None) {
                 crate::android::log(&format!("atelier : {e}"));
             }
         }
@@ -946,7 +957,7 @@ impl App {
                 }
                 Ok(format!("panneau {nom} {}", if voulu { "ouvert" } else { "fermé" }))
             })(),
-            "compiler" => self.compiler().map(|_| "compilation lancée ; suivre avec « modules »".to_string()),
+            "compiler" => self.compiler(None).map(|_| "compilation lancée ; suivre avec « modules »".to_string()),
             "modules" => Ok(self.atelier.suivi().texte() + &self.noyau.texte()),
             // Où toucher : chaque fenêtre, puis le centre de chacun de ses éléments
             "fenetres" => {
