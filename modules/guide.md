@@ -7,6 +7,9 @@ Reflow réécrit ce guide et les fichiers `contrat.*` à chaque version ; vos do
 
 ## Le premier module
 
+Le plus court : dans l'Éditeur, menu Fichier, « Nouveau module ». Il écrit le dossier et un module
+qui marche, l'ouvre et le compile. À la main :
+
 1. Créez un dossier à côté de ce fichier : `bonjour`. Son nom n'a que des lettres sans accent,
    des chiffres, `-` et `_`.
 2. Mettez-y un seul fichier `module.rs`, ou `module.c`, ou `module.cpp`.

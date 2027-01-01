@@ -75,7 +75,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
             ("pieces/pas.cpp", include_str!("../modules/compteur-c/pieces/pas.cpp")),
         ],
     ),
-    ("editeur", &[("icone.svg", include_str!("../modules/editeur/icone.svg")), ("icones/retablir.svg", include_str!("../modules/editeur/icones/retablir.svg")), ("module.rs", include_str!("../modules/editeur/module.rs"))]),
+    ("editeur", &[("icone.svg", include_str!("../modules/editeur/icone.svg")), ("icones/retablir.svg", include_str!("../modules/editeur/icones/retablir.svg")), ("modele.rs", include_str!("../modules/editeur/modele.rs")), ("modele.c", include_str!("../modules/editeur/modele.c")), ("modele.cpp", include_str!("../modules/editeur/modele.cpp")), ("module.rs", include_str!("../modules/editeur/module.rs"))]),
     ("explorateur", &[("icone.svg", include_str!("../modules/explorateur/icone.svg")), ("module.rs", include_str!("../modules/explorateur/module.rs"))]),
     ("gestes", &[("icone.svg", include_str!("../modules/gestes/icone.svg")), ("module.rs", include_str!("../modules/gestes/module.rs"))]),
     ("notes", &[("icone.svg", include_str!("../modules/notes/icone.svg")), ("module.rs", include_str!("../modules/notes/module.rs"))]),
@@ -96,7 +96,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 26] = [("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+const EXEMPLES_PASSES: [(&str, u64); 27] = [("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 pub const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];

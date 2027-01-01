@@ -1,5 +1,5 @@
 //! Un éditeur de texte : ouvrir, écrire, annuler, chercher et remplacer, enregistrer. Du code comme des notes, et un
-//! module de Reflow se compile d'ici.
+//! module de Reflow se commence et se compile d'ici.
 //!
 //! Un fichier s'enregistre à côté, puis prend la place de l'ancien : une écriture coupée ne le
 //! perd pas. Rien n'est écrasé ni abandonné sans question. Un texte pas encore enregistré reste
@@ -31,6 +31,10 @@ const POIDS: usize = 20_000_000;
 /// Des frappes plus rapprochées s'annulent ensemble.
 const ENSEMBLE: Duration = Duration::from_millis(1500);
 const RECENTS: usize = 6;
+/// Le dossier des modules, et de quoi en commencer un : le langage, le nom du fichier, son texte.
+const MODULES: &str = "Reflow/modules";
+const MODELES: [(&str, &str, &str); 3] =
+    [("Rust", "module.rs", include_str!("modele.rs")), ("C", "module.c", include_str!("modele.c")), ("C++", "module.cpp", include_str!("modele.cpp"))];
 /// Au-delà, en octets, ce qui est choisi dans le texte n'est plus un mot à chercher.
 const LONG: usize = 200;
 /// Dans le choix d'un fichier : combien de lignes à la fois, et à partir de combien on cherche.
@@ -131,6 +135,30 @@ fn position(t: &str, ligne: usize, colonne: usize) -> usize {
     debut + l.char_indices().nth(colonne.saturating_sub(1)).map_or(l.len(), |(i, _)| i)
 }
 
+/// Le nom de dossier tiré d'un titre : « Été chaud » donne « ete-chaud ».
+fn nom_dossier(titre: &str) -> String {
+    let mut r = String::new();
+    for c in titre.to_lowercase().chars() {
+        match c {
+            'a'..='z' | '0'..='9' | '_' => r.push(c),
+            'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => r.push('a'),
+            'é' | 'è' | 'ê' | 'ë' => r.push('e'),
+            'î' | 'ï' | 'í' | 'ì' => r.push('i'),
+            'ô' | 'ö' | 'ó' | 'ò' | 'õ' => r.push('o'),
+            'ù' | 'û' | 'ü' | 'ú' => r.push('u'),
+            'ÿ' | 'ý' => r.push('y'),
+            'ç' => r.push('c'),
+            'ñ' => r.push('n'),
+            'œ' => r.push_str("oe"),
+            'æ' => r.push_str("ae"),
+            _ if r.is_empty() || r.ends_with('-') => {}
+            _ => r.push('-'),
+        }
+    }
+    r.truncate(40);
+    r.trim_matches('-').into()
+}
+
 /// Où est ce mot, du début à la fin du texte. `exact` : avec les mêmes majuscules.
 fn occurrences(t: &str, mot: &str, exact: bool) -> Vec<(usize, usize)> {
     if mot.is_empty() {
@@ -223,6 +251,7 @@ enum Vue {
     Texte,
     Ouvrir,
     Sous,
+    Module,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -240,11 +269,14 @@ enum Attente {
     Ouvrir(PathBuf),
     /// Écraser ce fichier.
     Ecraser(PathBuf),
+    /// Commencer le module que dit la page.
+    Module,
 }
 
 #[derive(Clone, Copy)]
 enum Action {
     Neuf,
+    Module,
     Ouvrir,
     Enregistrer,
     Sous,
@@ -307,6 +339,9 @@ struct Editeur {
     filtre: String,
     montrees: usize,
     nom: String,
+    // Un nouveau module
+    titre: String,
+    langage: usize,
     /// Chaque dossier visité a sa surface, et y garde son défilement.
     surfaces: HashMap<PathBuf, usize>,
     arbre: String,
@@ -322,6 +357,8 @@ impl Editeur {
                 (_, h) => format!("compilation interface {h}dp, "),
             };
             format!("{}{bande}texte{} interface 1", if self.message.is_empty() { "" } else { "message interface 64dp, " }, self.numero)
+        } else if self.vue == Vue::Module {
+            "module interface 1".into()
         } else {
             let n = self.surfaces.len();
             format!("choix{} interface 1", self.surfaces.entry(self.dossier.clone()).or_insert(n))
@@ -772,7 +809,7 @@ impl Editeur {
             return;
         }
         let question = match &a {
-            Attente::Neuf | Attente::Ouvrir(_) if self.modifie => {
+            Attente::Neuf | Attente::Ouvrir(_) | Attente::Module if self.modifie => {
                 let nom = self.fichier.as_deref().map_or("Ce texte".into(), |p| format!("« {} »", nom_de(p)));
                 Some((format!("{nom} n'est pas enregistré. Abandonner ses changements ?"), "Abandonner"))
             }
@@ -794,6 +831,7 @@ impl Editeur {
             Attente::Neuf => self.remplacer(String::new(), None),
             Attente::Ouvrir(p) => self.ouvrir(p),
             Attente::Ecraser(p) => self.enregistrer(p),
+            Attente::Module => self.commencer(),
         }
     }
 
@@ -802,6 +840,10 @@ impl Editeur {
         self.compile_apres = false;
         match a {
             Action::Neuf => self.demander(Attente::Neuf),
+            Action::Module => {
+                self.vue = Vue::Module;
+                self.titre.clear();
+            }
             Action::Ouvrir => self.choisir(Vue::Ouvrir),
             Action::Enregistrer => match self.fichier.clone() {
                 Some(p) => self.demander(Attente::Ecraser(p)),
@@ -828,6 +870,47 @@ impl Editeur {
             }
         }
         self.disposer();
+    }
+
+    // ---- Un nouveau module ----
+
+    /// Écrit le module, l'ouvre ici et le compile. Ne touche jamais à un dossier qui existe.
+    fn commencer(&mut self) {
+        let (nom, titre) = (nom_dossier(&self.titre), self.titre.trim().replace(char::is_control, " "));
+        let (_, fichier, modele) = MODELES[self.langage.min(MODELES.len() - 1)];
+        let d = Path::new(RACINE).join(MODULES).join(&nom);
+        let p = d.join(fichier);
+        // Le titre est écrit entre guillemets
+        let titre = titre.replace('\\', r"\\").replace('"', "\\\"");
+        if let Err(e) = fs::create_dir(&d) {
+            self.message = if d.exists() { format!("« {nom} » existe déjà.") } else { format!("Le dossier « {nom} » ne se crée pas : {}.", expliquer(&e)) };
+            return;
+        }
+        if let Err(e) = ecrire(&p, &modele.replace("LE_DOSSIER", &nom).replace("LE_TITRE", &titre)) {
+            let _ = fs::remove_dir(&d);
+            self.message = format!("Le module ne s'écrit pas : {}.", expliquer(&e));
+            return;
+        }
+        self.ouvrir(p);
+        self.compiler();
+    }
+
+    fn page_module(&mut self, ui: Interface) {
+        if ui.champ("Nom du module", &mut self.titre) != Champ::Rien {
+            self.message.clear();
+        }
+        ui.onglets(&MODELES.map(|m| m.0), &mut self.langage);
+        let nom = nom_dossier(&self.titre);
+        let pris = !nom.is_empty() && Path::new(RACINE).join(MODULES).join(&nom).exists();
+        ui.paragraphe(&match (&self.message, nom.is_empty()) {
+            (m, _) if !m.is_empty() => m.clone(),
+            (_, true) => format!("Il aura son dossier dans {MODULES}, à son nom."),
+            _ if pris => format!("{MODULES}/{nom} existe déjà : choisissez un autre nom."),
+            _ => format!("Dossier : {MODULES}/{nom}"),
+        });
+        if ui.bouton("Créer") && !nom.is_empty() && !pris {
+            self.demander(Attente::Module);
+        }
     }
 
     // ---- Choisir un fichier ----
@@ -874,7 +957,7 @@ impl Editeur {
         // Ce qui n'a pas sa place dans la barre est dans les menus
         let (large, module) = (largeur > LARGE, self.module.is_some());
         let ligne = |icone: &str, nom: &str, a| (icone.to_string(), nom.to_string(), a);
-        let mut actions = vec![ligne("plus", "Nouveau", Action::Neuf), ligne("dossier", "Ouvrir", Action::Ouvrir), ligne("enregistrer", "Enregistrer sous", Action::Sous)];
+        let mut actions = vec![ligne("plus", "Nouveau", Action::Neuf), ligne("modules", "Nouveau module", Action::Module), ligne("dossier", "Ouvrir", Action::Ouvrir), ligne("enregistrer", "Enregistrer sous", Action::Sous)];
         if module && !large {
             actions.push(ligne("compiler", "Compiler", Action::Compiler));
         }
@@ -926,6 +1009,15 @@ impl Editeur {
     }
 
     fn barre_choix(&mut self, ui: Interface) {
+        if self.vue == Vue::Module {
+            ui.rangee(&[4.5, 1.0]);
+            ui.paragraphe("Nouveau module");
+            if ui.bouton_icone("fermer", "") {
+                self.vue = Vue::Texte;
+                self.dire(String::new());
+            }
+            return;
+        }
         ui.rangee(&[1.0, 3.5, 1.0]);
         let haut = ui.bouton_icone("haut", "");
         let ici = nom_de(&self.dossier);
@@ -1000,7 +1092,7 @@ impl Editeur {
 impl Module for Editeur {
     const NOM: &'static str = "editeur";
     const TITRE: &'static str = "Éditeur";
-    const VERSION: &'static str = "5";
+    const VERSION: &'static str = "6";
     // Ce qui n'est pas du texte se voit en le lisant
     const OUVRE: &'static str = "*";
 
@@ -1052,6 +1144,8 @@ impl Module for Editeur {
             filtre: String::new(),
             montrees: PAGE,
             nom: String::new(),
+            titre: String::new(),
+            langage: 0,
             surfaces: HashMap::new(),
             arbre: String::new(),
         };
@@ -1120,6 +1214,7 @@ impl Module for Editeur {
                 self.barre(ui, s.taille().0);
             }
             "compilation" => self.montrer_compilation(ui),
+            "module" => self.page_module(ui),
             "recherche" => self.montrer_recherche(ui, s.taille().0),
             "message" => {
                 ui.rangee(&[5.0, 1.0]);
