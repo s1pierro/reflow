@@ -1,0 +1,19 @@
+# Un niveau : des réglages, puis la carte, 32 cases de côté au plus.
+#   ~  l'eau            0 à 9  le sol, à cette hauteur ; on saute d'une marche à la fois
+#   @  le départ        *  une étoile par terre ; a, b, c...  une étoile à la hauteur 1, 2, 3...
+# Enregistré, il change pendant la partie. Un autre fichier .txt ajoute un niveau au menu.
+nom = La petite île
+ciel = 8cbfeb
+
+~~~~~~~~~~~~
+~~000*000~~~
+~0000000000~
+~*0012100*0~
+~0001*10000~
+~0000@00000~
+~0~~00000*0~
+~0*~0011000~
+~00001210*0~
+~~0*00*000~~
+~~~000000~~~
+~~~~~~~~~~~~

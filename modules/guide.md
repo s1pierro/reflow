@@ -377,7 +377,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |
 | `gestes` | les gestes, sur une surface graphique |
 | `notes` | un son continu, versé par un fil ; plusieurs doigts à la fois |
-| `jeu` | des maillages, des images, un nuanceur, le plein écran, un son préparé, plusieurs pièces |
+| `jeu` | des maillages, des images, un nuanceur, le plein écran, un son préparé, plusieurs pièces, un menu, des niveaux lus dans des fichiers texte |
 | `pannes` | toutes les façons de tomber en panne |
 
 La liste complète des fonctions, avec leur mode d'emploi, est dans `contrat.rs` et `contrat.h`.

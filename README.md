@@ -33,7 +33,7 @@ d'APK à télécharger : il faut [la construire](#installer).
 | Minuteur | C | un compte à rebours, qui sonne même sans fenêtre |
 | Clavier de notes | Rust | un clavier de musique, à plusieurs doigts |
 | Radio | Rust | les radios d'Internet, même écran éteint |
-| L'île aux étoiles | C | un petit jeu en 3D |
+| L'île aux étoiles | C | un petit jeu en 3D, dont les niveaux sont des fichiers texte |
 | Gestes | Rust | essayer les gestes : toucher, glisser, pincer, tourner |
 | Pannes | Rust | des pannes provoquées exprès, pour voir comment Reflow se relève |
 
