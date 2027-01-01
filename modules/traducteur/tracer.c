@@ -319,7 +319,7 @@ static void t_place(const Toile *o, Coin *c, uint32_t v) {
     c->y = (t_11bits(v >> 16) + t_11bits(o->reglages[5] >> 11)) * o->fois;
 }
 
-/* `ecarts` : ce que l'arrondi a retiré à chaque coin, ou NULL. `proches` : l'inverse de la
+/* `ecarts` : ce qui manque à chaque coin, en 256es de point, ou NULL. `proches` : l'inverse de la
  * profondeur de chacun, ou NULL. */
 static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *ecarts, const uint32_t *proches) {
     const uint32_t op = m[0] >> 24;
@@ -331,8 +331,8 @@ static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *e
         if (n && lisse) teinte = *m++;
         t_teinte(&c[n], teinte);
         t_place(o, &c[n], *m++);
-        c[n].fx = c[n].x * 128 + (ecarts ? (int16_t)ecarts[n] * o->fois / 2 : 0);
-        c[n].fy = c[n].y * 128 + (ecarts ? (int16_t)(ecarts[n] >> 16) * o->fois / 2 : 0);
+        c[n].fx = c[n].x * 128 + (ecarts ? (int32_t)ecarts[2 * n] * o->fois / 2 : 0);
+        c[n].fy = c[n].y * 128 + (ecarts ? (int32_t)ecarts[2 * n + 1] * o->fois / 2 : 0);
         if (proches) memcpy(&c[n].p, &proches[n], 4);
         if (!texture) continue;
         c[n].u = *m & 255;
