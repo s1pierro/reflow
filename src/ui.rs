@@ -182,6 +182,8 @@ pub struct Ui {
     /// Les surfaces déjà dessinées, et l'exemplaire de chacune.
     pub surfaces: HashMap<Id, Id>,
     pub dessus: crate::dessus::Etat,
+    /// Le module qui se dessine : ses icônes sont à lui.
+    pub module: String,
     /// Le cadre de la fenêtre qui se dessine, en Free flow : rien n'en sort (`Cx::clip`).
     pub socle: Option<Rect>,
     /// Où des doigts se sont posés depuis la dernière image.
@@ -216,6 +218,7 @@ impl Ui {
             longs: HashMap::new(),
             surfaces: HashMap::new(),
             dessus: Default::default(),
+            module: String::new(),
             socle: None,
             appuis: Vec::new(),
             reglages_gestes: ReglagesGestes::default(),

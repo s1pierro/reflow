@@ -225,7 +225,15 @@ let icone = noyau.icone_de("/storage/emulated/0/Music/chant.mp3", false);
 ui.ligne_icone(&icone, "chant.mp3", "4,2 Mo", false);
 ```
 
-Pour donner une icône à votre module, posez-la dans `Reflow/icones/modules`, à son nom.
+Votre module peut apporter les siennes, dans son dossier. Elles le suivent quand on le copie :
+
+- `icone.svg` : la sienne, à la place de la mosaïque ;
+- `icones/antenne.svg` : celle d'un bouton, `ui.bouton_icone("antenne", "Chercher")`. Aucun autre
+  module ne la voit.
+
+Celles de `Reflow/icones` passent avant : chacun peut changer l'icône d'un module sans toucher à son
+dossier, en posant `modules/radio.svg`. C'est à préférer pour les modules fournis avec Reflow : un
+dossier modifié ne suit plus les nouvelles versions. Changer une icône ne demande pas de recompiler.
 
 ## Continuer sans fenêtre
 

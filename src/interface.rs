@@ -191,7 +191,7 @@ extern "C" fn bouton(s: *const TableSurface, libelle: Texte) -> bool {
 
 extern "C" fn bouton_icone(s: *const TableSurface, nom: Texte, libelle: Texte) -> bool {
     avec(s, false, |d| {
-        let i = Icon::nommee(&unsafe { nom.lire() });
+        let i = Icon::demandee(&d.cx.ui.module, &unsafe { nom.lire() });
         poser_bouton(d, Some(i), libelle)
     })
 }
@@ -309,7 +309,7 @@ extern "C" fn ligne_icone(s: *const TableSurface, icone: Texte, libelle: Texte, 
     avec(s, false, |d| {
         let (i, l, t) = unsafe { (icone.lire(), libelle.lire(), detail.lire()) };
         let (k, y) = (d.id("ligne", &l), d.corps.y);
-        let i = (!i.is_empty()).then(|| Icon::nommee(&i));
+        let i = (!i.is_empty()).then(|| Icon::demandee(&d.cx.ui.module, &i));
         let touche = d.cx.row_icone(&mut d.corps, k, i, &l, &t, choisie);
         d.noter("ligne", &l, y);
         touche

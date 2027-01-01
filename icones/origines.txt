@@ -36,3 +36,4 @@ etats/verrouille = s1p--cadenas
 etats/deverrouille = s1p--cadenas-ouvert
 etats/micro = fa7-solid--microphone-alt
 etats/micro-coupe = fa7-solid--microphone-alt-slash
+modules/radio/icone.svg = ic--sharp-radio

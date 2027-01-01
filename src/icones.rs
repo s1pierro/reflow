@@ -1,6 +1,9 @@
 //! Les icônes : des fichiers SVG dans `Reflow/icones`, et `usages.txt`, qui dit laquelle sert à
 //! quoi (docs/contrat.md, point 12).
 //!
+//! Un module peut aussi apporter les siennes, dans son dossier : `icone.svg`, et celles de ses
+//! boutons dans `icones`. Celles de `Reflow/icones` passent avant.
+//!
 //! Le jeu de départ est posé au premier lancement ; ensuite, un fichier changé ou effacé à la main
 //! le reste. Un changement se voit sans rien relancer : le dossier est surveillé dans un fil,
 //! pendant qu'on se sert de Reflow. Ce qui n'a pas de fichier garde le dessin du noyau
@@ -42,7 +45,7 @@ const REGARD: Duration = Duration::from_secs(3);
 const GROS: u64 = 256 * 1024;
 const NOMBRE: usize = 4000;
 
-/// Ce qui change quand on touche à un fichier.
+/// Ce qui change quand on touche à un fichier. Ceux d'un module s'appellent `@radio/icone.svg`.
 type Vu = (String, u64, Option<SystemTime>);
 
 struct Fichier {
@@ -60,8 +63,8 @@ struct Jeu {
     noms: HashMap<String, u32>,
     /// Par rubrique de `usages.txt` : l'usage, l'icône.
     usages: HashMap<String, HashMap<String, String>>,
-    /// L'icône d'un module, par l'empreinte de son nom.
-    modules: HashMap<Id, u32>,
+    /// Les icônes d'un module, par l'empreinte de son nom : la première qui se lit est la bonne.
+    modules: HashMap<Id, Vec<u32>>,
 }
 
 static JEU: Mutex<Option<Arc<Jeu>>> = Mutex::new(None);
@@ -86,12 +89,12 @@ pub fn version() -> u32 {
 /// À chaque image, avant de dessiner. La première fois, pose le jeu de départ et le lit ; ensuite,
 /// regarde de temps en temps si un fichier a changé.
 pub fn suivre(partage: &Path, interne: &Path, regard: &mut Option<Instant>) {
-    let dossier = partage.join("icones");
+    let (dossier, modules) = (partage.join("icones"), partage.join("modules"));
     if regard.is_none() {
         if let Err(e) = poser(&dossier, &interne.join("icones.txt")) {
             crate::android::log(&format!("icônes : {e}"));
         }
-        installer(Arc::new(Jeu::lire(&dossier)));
+        installer(Arc::new(Jeu::lire(&dossier, &modules)));
         *regard = Some(Instant::now());
     }
     if let Some(j) = verrou(&PROCHAIN).take() {
@@ -100,8 +103,8 @@ pub fn suivre(partage: &Path, interne: &Path, regard: &mut Option<Instant>) {
     if regard.is_some_and(|r| r.elapsed() > REGARD) && !REGARDE.swap(true, Relaxed) {
         *regard = Some(Instant::now());
         let lance = std::thread::Builder::new().name("icones".into()).spawn(move || {
-            if jeu().is_none_or(|j| j.vu != parcourir(&dossier)) {
-                *verrou(&PROCHAIN) = Some(Arc::new(Jeu::lire(&dossier)));
+            if jeu().is_none_or(|j| j.vu != parcourir(&dossier, &modules)) {
+                *verrou(&PROCHAIN) = Some(Arc::new(Jeu::lire(&dossier, &modules)));
                 crate::android::reveiller();
             }
             REGARDE.store(false, Relaxed);
@@ -123,10 +126,16 @@ pub fn nommee(usage: &str) -> Option<u32> {
     jeu()?.nommee(usage)
 }
 
-/// L'icône donnée à un module, par l'empreinte de son nom.
+/// La même, demandée par ce module : à défaut, c'est une des siennes.
+pub fn demandee(module: &str, usage: &str) -> Option<u32> {
+    let j = jeu()?;
+    j.nommee(usage).or_else(|| j.du_module(module, usage))
+}
+
+/// L'icône d'un module, par l'empreinte de son nom.
 pub fn module(m: Id) -> Option<u32> {
     let j = jeu()?;
-    j.modules.get(&m).copied().filter(|i| j.dessin(*i).is_some())
+    j.modules.get(&m)?.iter().copied().find(|i| j.dessin(*i).is_some())
 }
 
 /// L'image de cette icône, de `n` pixels de côté.
@@ -157,21 +166,29 @@ fn propre(s: &str) -> String {
 }
 
 impl Jeu {
-    fn lire(d: &Path) -> Jeu {
-        let mut j = Jeu { vu: parcourir(d), ..Jeu::default() };
+    /// `d` : le dossier des icônes ; `modules` : celui des modules.
+    fn lire(d: &Path, modules: &Path) -> Jeu {
+        let mut j = Jeu { vu: parcourir(d, modules), ..Jeu::default() };
         for (nom, _, _) in j.vu.iter().filter(|v| v.0.to_lowercase().ends_with(".svg")) {
             j.noms.insert(propre(nom), j.fichiers.len() as u32);
-            j.fichiers.push(Fichier { chemin: d.join(nom), dessin: OnceLock::new() });
+            let chemin = nom.strip_prefix('@').map_or_else(|| d.join(nom), |n| modules.join(n));
+            j.fichiers.push(Fichier { chemin, dessin: OnceLock::new() });
         }
         j.usages = usages(&std::fs::read_to_string(d.join(USAGES)).unwrap_or_default());
-        for (n, i) in &j.noms {
-            if let Some(m) = n.strip_prefix("modules/") {
-                j.modules.insert(id(m), *i);
-            }
-        }
+        // Du choix de l'utilisateur à celui du module
         for (m, n) in j.usages.get("modules").into_iter().flatten() {
             if let Some(i) = j.noms.get(n) {
-                j.modules.insert(id(m), *i);
+                j.modules.entry(id(m)).or_default().push(*i);
+            }
+        }
+        for (n, i) in &j.noms {
+            if let Some(m) = n.strip_prefix("modules/") {
+                j.modules.entry(id(m)).or_default().push(*i);
+            }
+        }
+        for (n, _, _) in &j.vu {
+            if let Some(m) = n.strip_prefix('@').and_then(|n| n.strip_suffix("/icone.svg")) {
+                j.modules.entry(id(m)).or_default().extend(j.noms.get(&propre(n)));
             }
         }
         j
@@ -195,12 +212,21 @@ impl Jeu {
 
     fn nommee(&self, usage: &str) -> Option<u32> {
         let mut usage = propre(usage);
+        // Celles d'un module ne se demandent que par `demandee`
+        if usage.starts_with('@') {
+            return None;
+        }
         if usage == "fichier" {
             usage = self.usage("types", "*").map_or("types/fichier", |n| n.as_str()).to_string();
         }
         let dit = SOUS_DOSSIERS.iter().find_map(|r| self.usage(r, &usage)).and_then(|n| self.noms.get(n));
         let direct = || if usage.contains('/') { self.noms.get(&usage) } else { SOUS_DOSSIERS.iter().find_map(|d| self.noms.get(&format!("{d}/{usage}"))) };
         dit.or_else(direct).copied().filter(|i| self.dessin(*i).is_some())
+    }
+
+    /// L'icône de ce nom dans le dossier du module.
+    fn du_module(&self, module: &str, usage: &str) -> Option<u32> {
+        self.noms.get(&propre(&format!("@{module}/icones/{}", usage.trim()))).copied().filter(|i| self.dessin(*i).is_some())
     }
 
     /// Le nom de l'icône d'un fichier, ou d'un dossier : du plus précis au plus général.
@@ -236,11 +262,15 @@ fn usages(texte: &str) -> HashMap<String, HashMap<String, String>> {
     r
 }
 
-/// Les fichiers du dossier et de ses sous-dossiers, par ordre de nom.
-fn parcourir(d: &Path) -> Vec<Vu> {
+/// Les fichiers du dossier et de ses sous-dossiers, puis ceux des modules, par ordre de nom.
+fn parcourir(d: &Path, modules: &Path) -> Vec<Vu> {
     fn suivre(d: &Path, prefixe: &str, reste: usize, r: &mut Vec<Vu>) {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
             let Ok(nom) = e.file_name().into_string() else { continue };
+            // L'arobase est aux modules
+            if nom.starts_with(['.', '@']) {
+                continue;
+            }
             let nom = format!("{prefixe}{nom}");
             let Ok(m) = std::fs::metadata(e.path()) else { continue };
             if m.is_dir() && reste > 0 {
@@ -252,6 +282,16 @@ fn parcourir(d: &Path) -> Vec<Vu> {
     }
     let mut r = Vec::new();
     suivre(d, "", 3, &mut r);
+    for e in std::fs::read_dir(modules).into_iter().flatten().flatten() {
+        let Ok(nom) = e.file_name().into_string() else { continue };
+        if nom.starts_with('.') || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if let Some(m) = std::fs::metadata(e.path().join("icone.svg")).ok().filter(|m| m.is_file() && m.len() <= GROS) {
+            r.push((format!("@{nom}/icone.svg"), m.len(), m.modified().ok()));
+        }
+        suivre(&e.path().join("icones"), &format!("@{nom}/icones/"), 0, &mut r);
+    }
     r.sort();
     r
 }
@@ -301,7 +341,7 @@ mod tests {
         assert!(DEPART.iter().filter(|d| d.0 != USAGES).all(|d| Dessin::lire(d.1).is_some()));
         let d = dossier("depart");
         poser(&d.join("icones"), &d.join("notes")).unwrap();
-        let j = Jeu::lire(&d.join("icones"));
+        let j = Jeu::lire(&d.join("icones"), &d.join("modules"));
         for u in ["copier", "dossier", "fichier", "Lecture", "actions/plus", "types/code.svg"] {
             assert!(j.nommee(u).is_some(), "{u}");
         }
@@ -311,6 +351,32 @@ mod tests {
         assert_eq!((f("/a/M.RS"), f("/a/chant.flac"), f("/a/x.zip"), f("/a/sans")), ("types/code".into(), "types/son".into(), "types/fichier".into(), "types/fichier".into()));
         assert_eq!(j.de_fichier("/storage/emulated/0/Reflow/modules", true), "lieux/arborescence");
         assert_eq!(j.de_fichier("/storage/emulated/0/Download", true), "dossier");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn un_module_apporte_ses_icones() {
+        let d = dossier("modules");
+        let (i, m) = (d.join("icones"), d.join("modules"));
+        poser(&i, &d.join("notes")).unwrap();
+        std::fs::create_dir_all(m.join("radio/icones")).unwrap();
+        let svg = "<svg viewBox='0 0 9 9'><path d='M0 0h5v5z'/></svg>";
+        for f in ["radio/icone.svg", "radio/icones/antenne.svg", "radio/icones/copier.svg"] {
+            std::fs::write(m.join(f), svg).unwrap();
+        }
+        let chemin = |j: &Jeu, r: Option<u32>| r.map(|r| j.fichiers[r as usize].chemin.strip_prefix(&d).unwrap().display().to_string());
+        let sienne = |j: &Jeu| j.modules.get(&id("radio")).and_then(|v| v.iter().copied().find(|r| j.dessin(*r).is_some()));
+        let j = Jeu::lire(&i, &m);
+        assert_eq!(chemin(&j, sienne(&j)).as_deref(), Some("modules/radio/icone.svg"));
+        assert_eq!(chemin(&j, j.du_module("radio", "antenne")).as_deref(), Some("modules/radio/icones/antenne.svg"));
+        assert!(j.du_module("carnet", "antenne").is_none() && j.nommee("antenne").is_none());
+        // Le choix de l'utilisateur passe devant, tant que son fichier se lit
+        std::fs::write(i.join("modules/radio.svg"), svg).unwrap();
+        let j = Jeu::lire(&i, &m);
+        assert_eq!(chemin(&j, sienne(&j)).as_deref(), Some("icones/modules/radio.svg"));
+        std::fs::write(i.join("modules/radio.svg"), "abîmé").unwrap();
+        let j = Jeu::lire(&i, &m);
+        assert_eq!(chemin(&j, sienne(&j)).as_deref(), Some("modules/radio/icone.svg"));
         std::fs::remove_dir_all(d).unwrap();
     }
 

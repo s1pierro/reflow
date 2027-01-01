@@ -1140,7 +1140,7 @@ impl Noyau {
         let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
         tous.filter_map(|(m, n, v)| {
             let (icone, mot) = verrou(&v.service().applet).clone()?;
-            let icone = if icone.is_empty() { Icon::Module(id(&m.nom)) } else { Icon::nommee(&icone) };
+            let icone = if icone.is_empty() { Icon::Module(id(&m.nom)) } else { Icon::demandee(&m.nom, &icone) };
             Some(Applet { qui: (m.nom.clone(), n), icone, mot })
         })
         .collect()
@@ -1149,6 +1149,7 @@ impl Noyau {
     /// Remplit le volet d'un applet ; rend la hauteur de son contenu, s'il s'est dessiné.
     pub fn volet(&mut self, cx: &mut Cx, scrolls: &mut Scrolls, c: &Cle, r: Rect) -> Option<f32> {
         let (_, e) = self.exemplaire(&c.0, c.1).ok()?;
+        cx.ui.module.clone_from(&c.0);
         // Ce qu'on fait dans le volet peut changer la fenêtre
         e.souvenir = None;
         let v = e.vivant?;
@@ -1261,6 +1262,7 @@ impl Noyau {
         self.repris = false;
         let Ok((_, e)) = self.exemplaire(&c.0, c.1) else { return false };
         e.fenetre = true;
+        cx.ui.module.clone_from(&c.0);
         if let (Some(v), Some(arbre)) = (e.vivant, e.vivant.and_then(|v| v.arbre())) {
             e.montre = true;
             // Lu avant le dessin : un réveil demandé pendant vaut pour l'image suivante

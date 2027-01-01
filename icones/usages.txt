@@ -109,7 +109,7 @@ dossier = lieux/dossier
 # enregistrer = actions/enregistrer
 
 # ---- Les modules ----
-# Un module garde sa mosaïque tant qu'il n'a pas d'icône ici, ou un fichier à son nom :
-# modules/radio.svg.
+# Un module montre l'icône choisie ici, sinon le fichier à son nom, modules/radio.svg, sinon
+# celle qu'il apporte dans son dossier, icone.svg. Sans rien de tout cela, il a une mosaïque.
 [modules]
 # radio = modules/radio

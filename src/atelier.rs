@@ -80,7 +80,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
     ("gestes", &[("module.rs", include_str!("../modules/gestes/module.rs"))]),
     ("notes", &[("module.rs", include_str!("../modules/notes/module.rs"))]),
     ("pannes", &[("module.rs", include_str!("../modules/pannes/module.rs"))]),
-    ("radio", &[("module.rs", include_str!("../modules/radio/module.rs"))]),
+    ("radio", &[("icone.svg", include_str!("../modules/radio/icone.svg")), ("module.rs", include_str!("../modules/radio/module.rs"))]),
     (
         "jeu",
         &[
@@ -96,7 +96,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 16] = [("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+const EXEMPLES_PASSES: [(&str, u64); 17] = [("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 pub const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
@@ -448,9 +448,9 @@ fn morceaux(nom: &str, d: &Path, outils: &str) -> Result<Vec<Source>, String> {
     }
     let lire = |p: &Path| std::fs::read(p).map_err(|e| format!("{} : {e}", p.display()));
     let base = || CONTRATS.iter().fold(Empreinte(0xcbf2_9ce4_8422_2325).ajouter("outils", outils.as_bytes()), |e, (n, t)| e.ajouter(n, t.as_bytes()));
-    // Le module dépend de tous ses fichiers, une pièce d'elle-même et de `commun`
+    // Le module dépend de tous ses fichiers, sauf son icône, que Reflow lit elle-même ; une pièce d'elle-même et de `commun`
     let (mut tout, mut commun, mut module) = (base(), base(), None);
-    for (n, p) in lister(d)?.into_iter().filter(|(n, p)| p.is_file() && !n.starts_with('.')) {
+    for (n, p) in lister(d)?.into_iter().filter(|(n, p)| p.is_file() && !n.starts_with('.') && n != "icone.svg") {
         let c = lire(&p)?;
         tout = tout.ajouter(&n, &c);
         if n.starts_with("commun.") {

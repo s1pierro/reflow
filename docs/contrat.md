@@ -851,7 +851,9 @@ Une icône est un fichier SVG de `Reflow/icones`, rangé par usage comme dans Gn
   `etats`. Sans fichier non plus, Reflow la dessine si elle la connaît ; sinon, c'est un point
   d'interrogation.
 - **Une seule couleur**, celle du thème. Les couleurs et les animations du fichier ne comptent pas.
-- **Un module** garde sa mosaïque tant qu'aucune icône n'est à son nom.
+- **Un module** peut apporter son icône, `icone.svg`, et celles de ses boutons, dans un dossier
+  `icones`, à côté de son code. Lui seul voit ces dernières. Les fichiers de `Reflow/icones`
+  passent toujours avant. Sans icône, il garde sa mosaïque.
 - **Un changement se voit en quelques secondes**, dans toutes les fenêtres, sans APK ni
   compilation.
 - **Le jeu de départ** vient avec Reflow. Une nouvelle version ne remplace que les fichiers restés
@@ -895,5 +897,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.1 | suite du 3 | un texte long qui prend toute la place va jusqu'aux bords ; le clavier flottant laisse de la place à la barre Couper, Copier, Coller, et la ligne touchée ne saute plus | l'éditeur, sans zone morte |
 | 2.2 | 11 | compiler un module depuis un autre, et lire ses erreurs ; placer le curseur d'un texte long | écrire un module sans quitter l'éditeur |
 | 2.3 | 12 | les icônes en fichiers et leurs usages ; une ligne avec icône et détail ; une fenêtre fermée n'a plus de défilement à laisser à la suivante | changer une icône, l'explorateur |
+| 2.4 | suite du 12 | un module apporte son icône et celles de ses boutons | la radio |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

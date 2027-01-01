@@ -165,11 +165,11 @@ const NOMS_ICONES: [(&str, Icon); 24] = [
 ];
 
 impl Icon {
-    /// L'icône que demande un module : d'abord un fichier, puis le dessin du noyau, sinon un
-    /// point d'interrogation.
-    pub fn nommee(nom: &str) -> Icon {
+    /// L'icône que demande ce module : d'abord un fichier, de `Reflow/icones` ou de son dossier,
+    /// puis le dessin du noyau, sinon un point d'interrogation.
+    pub fn demandee(module: &str, nom: &str) -> Icon {
         let dessin = || NOMS_ICONES.iter().find(|n| n.0 == nom).map_or(Icon::Help, |n| n.1);
-        icones::nommee(nom).map_or_else(dessin, Icon::Svg)
+        icones::demandee(module, nom).map_or_else(dessin, Icon::Svg)
     }
 
     /// Le fichier qui la remplace.
