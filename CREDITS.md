@@ -58,7 +58,8 @@ quels ; Reflow les affiche dans la couleur du thème.
 
 ## Dessinées pour Reflow
 
-Dessinées par s1pierro ou pour Reflow, elles suivent sa licence : `icones/actions/supprimer.svg`, `icones/actions/enregistrer.svg`, `icones/actions/deplacer.svg`, `icones/actions/annuler.svg`, `icones/actions/actualiser.svg`, `icones/actions/compiler.svg`, `icones/actions/plus.svg`, `icones/actions/moins.svg`, `icones/etats/verrouille.svg`, `icones/etats/deverrouille.svg`, `modules/editeur/icones/retablir.svg`, `icones/types/fichier.svg`, `icones/lieux/dossier.svg`, `modules/minuteur/icone.svg`, `modules/jeu/icone.svg`, `modules/calculatrice/icone.svg`.
+Dessinées par Claude, l'IA d'Anthropic, pour Reflow et pour Briques, un autre projet de s1pierro. Elles
+suivent la licence de Reflow : `icones/actions/supprimer.svg`, `icones/actions/enregistrer.svg`, `icones/actions/deplacer.svg`, `icones/actions/annuler.svg`, `icones/actions/actualiser.svg`, `icones/actions/compiler.svg`, `icones/actions/plus.svg`, `icones/actions/moins.svg`, `icones/etats/verrouille.svg`, `icones/etats/deverrouille.svg`, `modules/editeur/icones/retablir.svg`, `icones/types/fichier.svg`, `icones/lieux/dossier.svg`, `modules/minuteur/icone.svg`, `modules/jeu/icone.svg`, `modules/calculatrice/icone.svg`.
 
 ## Le code
 
