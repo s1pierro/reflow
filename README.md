@@ -22,8 +22,7 @@ toucher la déplie. Un module qui ne compile pas ou qui est en panne y passe en 
    compilation, Reflow la déplie dans son dossier privé ; l'archive peut alors être
    effacée.
 2. Un module est un dossier de `/sdcard/Reflow/modules/` : `module.rs` (ou `.c`, `.cpp`), ses
-   pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Un carnet,
-   un minuteur, une radio, un explorateur de fichiers, un éditeur de texte, une calculatrice, deux compteurs, un essai des gestes, un clavier de notes, un petit jeu et des pannes provoquées
+   pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Un minuteur, une radio, un explorateur de fichiers, un éditeur de texte, une calculatrice, un essai des gestes, un clavier de notes, un petit jeu et des pannes provoquées
    exprès servent d'exemples ; Reflow les pose s'ils manquent, et
    les met à jour tant qu'ils sont restés tels quels. Un dossier que vous avez modifié n'est jamais touché.
 3. Seul ce qui a changé est recompilé. Une pièce changée est échangée sans toucher aux

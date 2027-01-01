@@ -56,28 +56,9 @@ const CONTRATS: [(&str, &str); 3] = [
 ];
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
-const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
+const EXEMPLES: [(&str, &[(&str, &str)]); 9] = [
     ("calculatrice", &[("module.json", include_str!("../modules/calculatrice/module.json")), ("icone.svg", include_str!("../modules/calculatrice/icone.svg")), ("module.rs", include_str!("../modules/calculatrice/module.rs"))]),
-    ("carnet", &[("module.json", include_str!("../modules/carnet/module.json")), ("module.rs", include_str!("../modules/carnet/module.rs"))]),
     ("minuteur", &[("module.json", include_str!("../modules/minuteur/module.json")), ("module.c", include_str!("../modules/minuteur/module.c"))]),
-    (
-        "compteur-rust",
-        &[
-            ("module.json", include_str!("../modules/compteur-rust/module.json")),
-            ("module.rs", include_str!("../modules/compteur-rust/module.rs")),
-            ("commun.rs", include_str!("../modules/compteur-rust/commun.rs")),
-            ("pieces/pas.rs", include_str!("../modules/compteur-rust/pieces/pas.rs")),
-        ],
-    ),
-    (
-        "compteur-c",
-        &[
-            ("module.json", include_str!("../modules/compteur-c/module.json")),
-            ("module.c", include_str!("../modules/compteur-c/module.c")),
-            ("commun.h", include_str!("../modules/compteur-c/commun.h")),
-            ("pieces/pas.cpp", include_str!("../modules/compteur-c/pieces/pas.cpp")),
-        ],
-    ),
     ("editeur", &[("module.json", include_str!("../modules/editeur/module.json")), ("icone.svg", include_str!("../modules/editeur/icone.svg")), ("icones/retablir.svg", include_str!("../modules/editeur/icones/retablir.svg")), ("modele.json", include_str!("../modules/editeur/modele.json")), ("modele.rs", include_str!("../modules/editeur/modele.rs")), ("modele.c", include_str!("../modules/editeur/modele.c")), ("modele.cpp", include_str!("../modules/editeur/modele.cpp")), ("module.rs", include_str!("../modules/editeur/module.rs"))]),
     ("explorateur", &[("module.json", include_str!("../modules/explorateur/module.json")), ("icone.svg", include_str!("../modules/explorateur/icone.svg")), ("module.rs", include_str!("../modules/explorateur/module.rs"))]),
     ("gestes", &[("module.json", include_str!("../modules/gestes/module.json")), ("icone.svg", include_str!("../modules/gestes/icone.svg")), ("module.rs", include_str!("../modules/gestes/module.rs"))]),
@@ -100,10 +81,10 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 40] = [("editeur", 0x73a5001bed1abb8b), ("calculatrice", 0xbe39e001cab85604), ("carnet", 0xb3c198d6b95e17b9), ("minuteur", 0x853ba01913d974fd), ("compteur-rust", 0xa42edf940eeb5eee), ("compteur-c", 0xed4c1881a0a35f5f), ("editeur", 0xdeaae6db40e7ba98), ("explorateur", 0x7e73435bbb9259d7), ("gestes", 0x98cdcc3018af0ca5), ("notes", 0x74a92f46ea9a6d68), ("pannes", 0x08e14b2e23c04cc4), ("radio", 0x4eb52f5be7f223e0), ("jeu", 0x8da3df1dedd398f6), ("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+const EXEMPLES_PASSES: [(&str, u64); 34] = [("editeur", 0x73a5001bed1abb8b), ("calculatrice", 0xbe39e001cab85604), ("minuteur", 0x853ba01913d974fd), ("editeur", 0xdeaae6db40e7ba98), ("explorateur", 0x7e73435bbb9259d7), ("gestes", 0x98cdcc3018af0ca5), ("notes", 0x74a92f46ea9a6d68), ("pannes", 0x08e14b2e23c04cc4), ("radio", 0x4eb52f5be7f223e0), ("jeu", 0x8da3df1dedd398f6), ("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("gestes", 0x6a3c4ba0422090cc)];
 
 /// De même leurs descriptifs, chacun à part : on peut changer l'un sans l'autre.
-const DESCRIPTIFS_PASSES: [(&str, u64); 12] = [("calculatrice", 0x4ab616629b629d43), ("carnet", 0xe660c5eb4371b259), ("minuteur", 0x0fac6bf7223333a3), ("compteur-rust", 0x7c09cd8eebbfa954), ("compteur-c", 0xf78eab222275ec88), ("editeur", 0xe3c26b083b7b4e38), ("explorateur", 0x7bd6940554830ba3), ("gestes", 0xdba13bacf3481fdf), ("notes", 0x7eee4a7596a68e29), ("pannes", 0x0227bd1c2f1b6188), ("radio", 0x18008a9529567f0d), ("jeu", 0x5183e697373df200)];
+const DESCRIPTIFS_PASSES: [(&str, u64); 9] = [("calculatrice", 0x4ab616629b629d43), ("minuteur", 0x0fac6bf7223333a3), ("editeur", 0xe3c26b083b7b4e38), ("explorateur", 0x7bd6940554830ba3), ("gestes", 0xdba13bacf3481fdf), ("notes", 0x7eee4a7596a68e29), ("pannes", 0x0227bd1c2f1b6188), ("radio", 0x18008a9529567f0d), ("jeu", 0x5183e697373df200)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 pub const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
@@ -765,17 +746,35 @@ mod tests {
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
     }
 
+    /// Les deux compteurs d'essai, un module et sa pièce : ils ne sont plus fournis.
+    fn poser_compteurs(l: &Lieux) {
+        for (f, t) in [
+            ("compteur-rust/module.rs", include_str!("../essais/compteur-rust/module.rs")),
+            ("compteur-rust/commun.rs", include_str!("../essais/compteur-rust/commun.rs")),
+            ("compteur-rust/pieces/pas.rs", include_str!("../essais/compteur-rust/pieces/pas.rs")),
+            ("compteur-rust/module.json", include_str!("../essais/compteur-rust/module.json")),
+            ("compteur-c/module.c", include_str!("../essais/compteur-c/module.c")),
+            ("compteur-c/commun.h", include_str!("../essais/compteur-c/commun.h")),
+            ("compteur-c/pieces/pas.cpp", include_str!("../essais/compteur-c/pieces/pas.cpp")),
+            ("compteur-c/module.json", include_str!("../essais/compteur-c/module.json")),
+        ] {
+            let p = l.sources().join(f);
+            dossier(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        }
+    }
+
     #[test]
     fn les_sources_modifiees_sont_gardees() {
         let l = lieux("sources");
         poser_sources(&l).unwrap();
-        let d = l.sources().join("compteur-rust");
-        std::fs::write(d.join("module.rs"), "à moi").unwrap();
-        std::fs::remove_file(d.join("pieces/pas.rs")).unwrap();
+        let d = l.sources().join("jeu");
+        std::fs::write(d.join("module.c"), "à moi").unwrap();
+        std::fs::remove_file(d.join("pieces/monde.c")).unwrap();
         poser_sources(&l).unwrap();
         assert!(EXEMPLES_PASSES.iter().all(|(n, _)| EXEMPLES.iter().any(|p| p.0 == *n)));
-        assert_eq!(std::fs::read_to_string(d.join("module.rs")).unwrap(), "à moi");
-        assert!(!d.join("pieces/pas.rs").exists());
+        assert_eq!(std::fs::read_to_string(d.join("module.c")).unwrap(), "à moi");
+        assert!(!d.join("pieces/monde.c").exists());
         std::fs::remove_dir_all(l.partage.parent().unwrap()).unwrap();
     }
 
@@ -798,11 +797,11 @@ mod tests {
     #[test]
     fn l_empreinte_suit_ce_dont_un_morceau_depend() {
         let l = lieux("empreintes");
-        poser_sources(&l).unwrap();
+        poser_compteurs(&l);
         std::fs::create_dir_all(l.sources().join("essai-c")).unwrap();
         let e = || -> Vec<u64> {
             let p = chercher(&l.sources(), "outils").unwrap();
-            assert_eq!(p.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["compteur-c", "compteur-rust", "gestes", "jeu"]);
+            assert_eq!(p.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["compteur-c", "compteur-rust"]);
             p[1].1.as_ref().unwrap().iter().map(|s| s.empreinte).collect()
         };
         let ajouter = |f: &str| {
@@ -841,6 +840,7 @@ mod tests {
         dossier(&l.programmes).unwrap();
         std::fs::copy(relais, l.programmes.join("librelais.so")).unwrap();
         std::os::unix::fs::symlink(tar, l.archive()).unwrap();
+        poser_compteurs(&l);
         let a = Atelier::default();
         let mut n = Noyau::default();
         n.retrouver(&l.espace());

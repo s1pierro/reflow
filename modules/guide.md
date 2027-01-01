@@ -370,13 +370,11 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 
 | Dossier | Ce qu'il montre |
 |---|---|
-| `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
 | `calculatrice` | grand texte, rangées de boutons, deux surfaces découpées, état gardé |
 | `editeur` | texte long, annuler et rétablir, menus, questions, texte gardé dans l'état, fichier reçu, compiler un module (Rust) |
 | `explorateur` | fichiers, les ouvrir ailleurs, surfaces qui changent, actions, questions, travail dans un fil (Rust) |
 | `radio` | réseau, décodeur d'Android, son continu, sans fenêtre, liste (Rust) |
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |
-| `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |
 | `gestes` | les gestes, sur une surface graphique |
 | `notes` | un son continu, versé par un fil ; plusieurs doigts à la fois |
 | `jeu` | des maillages, des images, un nuanceur, le plein écran, un son préparé, plusieurs pièces |

@@ -929,5 +929,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.6 | suite du 6 | une icône par module dans la barre des tâches, un segment par fenêtre ; un texte centré à côté d'un bouton | ouvrir deux éditeurs |
 | 2.7 | 13 | le descriptif d'un module, `module.json` | changer un titre sans compiler |
 | 2.8 | suite du 13 | la catégorie d'un module ; le menu démarrer, et l'Accueil rangé par catégorie | retrouver un module |
+| 2.9 | hors contrat | le carnet et les deux compteurs d'essai ne sont plus fournis | un menu démarrer plus court |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.
