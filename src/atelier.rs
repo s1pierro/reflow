@@ -42,6 +42,8 @@ struct DlInfo {
 const CHARGEUR: &str = "/system/bin/linker64";
 /// Au-delà, une compilation est arrêtée.
 const LIMITE: Duration = Duration::from_secs(180);
+/// Ce qu'il faut faire quand les outils manquent, suivi du dossier où les mettre.
+const OU_PRENDRE: &str = "téléchargez outils.tar sur github.com/s1pierro/reflow, rubrique Releases, puis déposez-le dans";
 /// La place à garder libre en plus des outils dépliés.
 const RESERVE: u64 = 200 << 20;
 
@@ -503,7 +505,7 @@ fn installer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String>
     if !archive.exists() {
         return match la {
             Some(_) => Ok(()),
-            None => Err(format!("les outils manquent : {} n'existe pas (le faire avec passerelle/reflow-outils)", archive.display())),
+            None => Err(format!("les outils manquent : {OU_PRENDRE} {}", l.partage.display())),
         };
     }
     let neuve = archive::premier(&archive, "version.txt")?.trim().to_string();
@@ -644,7 +646,7 @@ fn compiler(l: &Lieux, s: &Source) -> Result<PathBuf, Echec> {
         let cpp = s.langage == Langage::Cpp;
         let entetes = o.join("include/c++/v1");
         if cpp && !entetes.exists() {
-            return Err("ces outils ne savent pas compiler le C++ : refaire outils.tar avec passerelle/reflow-outils".to_string().into());
+            return Err(format!("ces outils ne savent pas compiler le C++ : {OU_PRENDRE} {}", l.partage.display()).into());
         }
         let objet = l.travail().join("morceau.o");
         let mut c = outil(l, "clang");
