@@ -228,7 +228,12 @@ fn render_loop() -> Result<(), String> {
         }
         again = false;
         // Même sans écran : ce qui travaille, pour la notification
-        if let Some((app, _)) = &app {
+        if let Some((app, _)) = &mut app {
+            for (m, n) in crate::veille::a_arreter(|| app.noyau.travaux()) {
+                if let Err(e) = app.noyau.arreter(&m, n) {
+                    log(&format!("arrêt : {e}"));
+                }
+            }
             crate::veille::suivre(env, &app.noyau.travaux());
         }
 

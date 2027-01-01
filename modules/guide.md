@@ -152,6 +152,7 @@ marchent donc comme avant.
 | `creer` | à l'ouverture, au lancement de Reflow, après un remplacement | relire l'état, demander une fenêtre |
 | `dessiner` | quand sa fenêtre doit changer, une fois par surface | montrer, et répondre aux touches |
 | `sauver` | quand le doigt se lève, avant un remplacement, à l'arrière-plan | écrire l'état |
+| `arreter` | au bouton « Arrêter » de la notification | finir le travail en cours, et rendre vrai ; facultative |
 | `detruire` | à la fermeture, ou une fois remplacé | arrêter ses fils ; en Rust, c'est `Drop` |
 
 L'état est du texte, une ligne `clé = valeur` par donnée. Écrivez-y tout ce qui doit survivre à
@@ -286,6 +287,9 @@ Avec ou sans fenêtre, il continue aussi quand Reflow n'est plus à l'écran, et
 d'Android montre le mot de l'applet et la ligne d'état. Tenez celle-ci à jour (`noyau.ligne`, puis
 `noyau.reveiller`) : après dix minutes sans son, sans connexion et sans rien de neuf, la tablette
 peut s'endormir.
+
+La notification porte aussi un bouton « Arrêter », qui appelle `arreter` : finissez-y le travail,
+dites `arriere_plan(false)`, et rendez vrai. Sans cette fonction, Reflow ferme l'exemplaire.
 
 ## Un applet dans la barre du bas
 

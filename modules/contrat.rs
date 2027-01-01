@@ -70,6 +70,8 @@ pub struct TableModule {
     pub options: u32,
     /// Les types de fichiers qu'il ouvre : `png jpg`, ou `*` pour tous. Depuis la 2.0.
     pub ouvre: Texte,
+    /// Arrête son travail en cours ; faux s'il ne sait pas. Depuis la 2.10.
+    pub arreter: Option<extern "C" fn(*mut c_void) -> bool>,
 }
 unsafe impl Sync for TableModule {}
 
@@ -1132,6 +1134,12 @@ pub trait Module: Sized + 'static {
     /// Remplit une surface de la fenêtre, demandée par `Noyau::decouper`. Appelée à chaque
     /// image, pour chaque surface.
     fn dessiner(&mut self, _s: &Surface) {}
+    /// Le bouton « Arrêter » de la notification : met fin au travail annoncé par
+    /// `Noyau::arriere_plan`, et le dit par `arriere_plan(false)`. `false`, s'il ne sait pas le
+    /// faire : Reflow ferme alors l'exemplaire.
+    fn arreter(&mut self) -> bool {
+        false
+    }
 }
 
 thread_local!(static DITE: RefCell<String> = const { RefCell::new(String::new()) });
@@ -1186,6 +1194,11 @@ extern "C" fn dessiner<T: Module>(e: *mut c_void, s: *const TableSurface) {
     garder(b.noyau, || (), || b.module.dessiner(&s))
 }
 
+extern "C" fn arreter<T: Module>(e: *mut c_void) -> bool {
+    let b = unsafe { &mut *(e as *mut Boite<T>) };
+    garder(b.noyau, || true, || b.module.arreter())
+}
+
 pub const fn table<T: Module>() -> TableModule {
     TableModule {
         contrat: CONTRAT,
@@ -1199,6 +1212,7 @@ pub const fn table<T: Module>() -> TableModule {
         dessiner: Some(dessiner::<T>),
         options: if T::UNIQUE { UNIQUE } else { 0 },
         ouvre: Texte::de(T::OUVRE),
+        arreter: Some(arreter::<T>),
     }
 }
 

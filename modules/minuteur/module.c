@@ -140,6 +140,16 @@ static void detruire(ReflowExemplaire *e) {
     free(e);
 }
 
+/* Depuis la notification */
+static bool arreter(ReflowExemplaire *e) {
+    pthread_mutex_lock(&e->verrou);
+    e->fin = 0;
+    /* Le fil le dira, et fera taire la sonnerie */
+    pthread_cond_signal(&e->signal);
+    pthread_mutex_unlock(&e->verrou);
+    return true;
+}
+
 /* La fenêtre et le volet de l'applet montrent la même chose */
 static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
     static const ReflowTexte DUREES[] = { REFLOW_T("1 minute"), REFLOW_T("5 minutes"), REFLOW_T("10 minutes"), REFLOW_T("25 minutes") };
@@ -181,7 +191,7 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
 
 static const ReflowModule MODULE = {
     .contrat = REFLOW_CONTRAT, .taille = sizeof MODULE,
-    .creer = creer, .sauver = sauver, .detruire = detruire, .dessiner = dessiner,
+    .creer = creer, .sauver = sauver, .detruire = detruire, .dessiner = dessiner, .arreter = arreter,
 };
 
 const ReflowModule *reflow_module(void) { return &MODULE; }

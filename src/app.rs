@@ -1088,6 +1088,12 @@ impl App {
                 self.noyau.enregistrer();
                 Ok(self.noyau.texte())
             })(),
+            // Comme le bouton de la notification, et par le même chemin
+            "arreter" => (|| {
+                let n = m.get(2).map_or("1", |v| v.as_str());
+                crate::veille::arreter(&format!("{} {n}", m.get(1).ok_or("arreter <module> [numéro]")?));
+                Ok("arrêt demandé ; suivre avec « etat »".to_string())
+            })(),
             "revenir" => (|| {
                 self.noyau.revenir(m.get(1).ok_or("revenir <module>")?)?;
                 self.demander();

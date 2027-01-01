@@ -76,6 +76,10 @@ typedef struct {
     uint32_t options;
     /* Les types de fichiers qu'il ouvre : REFLOW_T("png jpg"), ou "*" pour tous ; ou rien */
     ReflowTexte ouvre;
+    /* Le bouton « Arrêter » de la notification : met fin au travail annoncé par `arriere_plan`, et
+     * le dit en le rappelant avec false. Rend false s'il ne sait pas le faire : Reflow ferme alors
+     * l'exemplaire, comme si la fonction est NULL. */
+    bool (*arreter)(ReflowExemplaire *e);
 } ReflowModule;
 
 /* Un seul exemplaire à la fois : l'ouvrir encore ramène sa fenêtre */

@@ -103,6 +103,8 @@ typedef struct {
     void (*dessiner)(ReflowExemplaire *e, const ReflowSurface *s);
     uint32_t options;           /* REFLOW_UNIQUE, ou rien */
     ReflowTexte ouvre;          /* les types de fichiers qu'il ouvre (point 10), ou rien */
+    /* Met fin à son travail en cours (point 6) ; false ou NULL, Reflow ferme l'exemplaire */
+    bool (*arreter)(ReflowExemplaire *e);
 } ReflowModule;
 
 enum { REFLOW_UNIQUE = 1 };
@@ -596,6 +598,9 @@ le montre : son nom, le mot de son applet, sa ligne d'état. C'est à cette cond
 n'endort pas une application qui n'est plus à l'écran, même tablette en veille.
 
 - **La toucher ramène Reflow.** Elle se retire d'elle-même, le travail fini.
+- **« Arrêter » y met fin sans ouvrir Reflow** : un bouton par travail, ou un seul pour tous à partir
+  de quatre. Reflow appelle `arreter` : le module cesse son travail et garde sa fenêtre. S'il n'a pas
+  cette fonction, ou si elle rend `false`, l'exemplaire est fermé.
 - **Écarter Reflow des applications récentes l'arrête**, et ses modules avec elle.
 - **Après dix minutes sans rien de neuf** (ni son, ni connexion, ni changement de la ligne d'état
   ou de l'applet), la tablette peut s'endormir ; la notification reste. Un long calcul muet doit
@@ -930,5 +935,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.7 | 13 | le descriptif d'un module, `module.json` | changer un titre sans compiler |
 | 2.8 | suite du 13 | la catégorie d'un module ; le menu démarrer, et l'Accueil rangé par catégorie | retrouver un module |
 | 2.9 | hors contrat | le carnet et les deux compteurs d'essai ne sont plus fournis | un menu démarrer plus court |
+| 2.10 | suite du 6 | `arreter` : le bouton « Arrêter » de la notification ; les niveaux d'un jeu ne comptent plus dans son code | couper la radio depuis une autre application |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

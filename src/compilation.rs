@@ -2,7 +2,6 @@
 //! les erreurs des compilateurs mises sous une même forme. Les modules le lisent depuis n'importe
 //! quel fil.
 
-use crate::atelier::ANCIENS;
 use std::path::{Path, PathBuf};
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -45,7 +44,7 @@ pub fn situer(sources: &Path) {
 }
 
 fn compilable(nom: &str) -> bool {
-    !nom.is_empty() && !nom.starts_with('.') && !nom.contains('/') && !ANCIENS.contains(&nom)
+    !nom.is_empty() && !nom.starts_with('.') && !nom.contains('/')
 }
 
 /// Le module auquel appartient ce fichier.

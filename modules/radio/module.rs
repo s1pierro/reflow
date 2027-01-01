@@ -722,6 +722,12 @@ impl Module for Radio {
         }
     }
 
+    /// Depuis la notification.
+    fn arreter(&mut self) -> bool {
+        self.demander(false);
+        true
+    }
+
     fn dessiner(&mut self, s: &Surface) {
         let ui = s.interface();
         if s.nom() != APPLET {

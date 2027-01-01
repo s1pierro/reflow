@@ -373,6 +373,11 @@ impl Vivant {
         let (module, numero) = &self.service().qui;
         pendant((module.as_str(), *numero), quoi, surface, 0, f)
     }
+    /// Lui demande d'arrêter son travail ; faux s'il ne sait pas, ou s'il date d'avant la 2.10.
+    fn arreter(&self) -> bool {
+        let connue = self.table.taille as usize >= std::mem::offset_of!(TableModule, arreter) + std::mem::size_of::<usize>();
+        connue && self.table.arreter.is_some_and(|f| self.pendant("l'arrêt de son travail", "", || f(self.corps)))
+    }
     fn panne(&self) -> Option<String> {
         verrou(&self.service().panne).clone()
     }
@@ -1174,8 +1179,20 @@ impl Noyau {
     pub fn travaux(&self) -> Vec<Travail> {
         let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
         tous.filter(|(_, _, v)| v.arriere() == CONTINUE && v.panne().is_none())
-            .map(|(m, n, v)| Travail { titre: self.titre(&(m.nom.clone(), n)).nom, mot: verrou(&v.service().applet).as_ref().map_or(String::new(), |a| a.1.clone()), ligne: v.ligne() })
+            .map(|(m, n, v)| Travail { qui: (m.nom.clone(), n), titre: self.titre(&(m.nom.clone(), n)).nom, mot: verrou(&v.service().applet).as_ref().map_or(String::new(), |a| a.1.clone()), ligne: v.ligne() })
             .collect()
+    }
+
+    /// Arrête le travail en cours de cet exemplaire : il s'en charge, et garde sa fenêtre ; s'il ne
+    /// sait pas le faire, il est fermé.
+    pub fn arreter(&mut self, nom: &str, numero: u32) -> Result<(), String> {
+        let (_, e) = self.exemplaire(nom, numero)?;
+        let v = e.vivant.filter(|v| v.arriere() == CONTINUE).ok_or(format!("{nom} {numero} n'a pas de travail en cours"))?;
+        if !v.arreter() {
+            self.fermer(nom, numero)?;
+        }
+        self.enregistrer();
+        Ok(())
     }
 
     /// Les applets de la barre du bas, dans l'ordre des modules.
