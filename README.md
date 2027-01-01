@@ -4,6 +4,8 @@ Un environnement de bureau pour tablette Android, écrit en Rust : une barre des
 démarrer, des fenêtres, et des **modules** que Reflow compile elle-même, sur la tablette. On change
 le code d'un module, on le recompile, et il est remplacé sans fermer sa fenêtre ni perdre son état.
 
+![Reflow sur une tablette : le menu démarrer, un jeu, la radio et la calculatrice dans leurs fenêtres](docs/apercu.png)
+
 L'APK ne contient qu'un noyau d'environ un mégaoctet et les sources des modules. Un module s'écrit
 en Rust, en C ou en C++, dans l'Éditeur de Reflow ou avec l'outil de son choix.
 
