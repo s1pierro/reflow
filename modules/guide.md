@@ -184,6 +184,24 @@ Un module s'ouvre autant de fois qu'on veut, chacun avec son état. Pour qu'il n
 Rust : `const UNIQUE: bool = true;` dans `impl Module`. En C, `REFLOW_UNIQUE` après `dessiner`,
 dans la table. L'ouvrir encore ramène alors sa fenêtre.
 
+## Ouvrir des fichiers
+
+Un module qui sait ouvrir des fichiers le dit dans `impl Module` : `const OUVRE: &'static str =
+"png jpg";`, ou `"*"` pour tous. L'explorateur le propose alors. Le fichier arrive dans `dessiner` :
+
+```rust
+if let Some(chemin) = self.noyau.fichier_recu() {
+    self.ouvrir(&chemin);
+    self.noyau.fichier_montre(&chemin); // pour ne pas l'ouvrir deux fois
+}
+```
+
+En C, `REFLOW_T("png jpg")` après les options, dans la table, puis `recu` et `montre` de
+`reflow_fichiers(noyau)`.
+
+Pour en faire ouvrir un par un autre module, `noyau.ouvreurs(&chemin)` rend le nom et le titre de
+ceux qui le peuvent, et `noyau.ouvrir(&chemin, &nom)` l'ouvre, en réponse à une touche.
+
 ## Continuer sans fenêtre
 
 Fermer la fenêtre arrête l'exemplaire, sauf s'il a dit `noyau.arriere_plan(true)` ; en C,
@@ -283,8 +301,8 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 |---|---|
 | `carnet` | champ, rangée, menu, rubrique, question, applet (Rust) |
 | `calculatrice` | grand texte, rangées de boutons, deux surfaces découpées, état gardé |
-| `editeur` | texte long, annuler et rétablir, menus, questions, texte gardé dans l'état (Rust) |
-| `explorateur` | fichiers, surfaces qui changent, actions, questions, travail dans un fil (Rust) |
+| `editeur` | texte long, annuler et rétablir, menus, questions, texte gardé dans l'état, fichier reçu (Rust) |
+| `explorateur` | fichiers, les ouvrir ailleurs, surfaces qui changent, actions, questions, travail dans un fil (Rust) |
 | `radio` | réseau, décodeur d'Android, son continu, sans fenêtre, liste (Rust) |
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |
 | `compteur-rust`, `compteur-c` | une pièce ; en C, la pièce est en C++ |

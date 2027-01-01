@@ -68,6 +68,8 @@ pub struct TableModule {
     pub dessiner: Option<extern "C" fn(*mut c_void, *const TableSurface)>,
     /// `UNIQUE`, ou zéro. Depuis la 1.6 : une table plus ancienne s'arrête avant.
     pub options: u32,
+    /// Les types de fichiers qu'il ouvre : `png jpg`, ou `*` pour tous. Depuis la 2.0.
+    pub ouvre: Texte,
 }
 unsafe impl Sync for TableModule {}
 
@@ -127,6 +129,17 @@ pub struct TableApplet {
     pub taille: u32,
     pub montrer: extern "C" fn(*const TableNoyau, Texte, Texte),
     pub retirer: extern "C" fn(*const TableNoyau),
+}
+
+/// La pièce du système `reflow.fichiers`.
+#[repr(C)]
+pub struct TableFichiers {
+    pub contrat: u32,
+    pub taille: u32,
+    pub ouvreurs: extern "C" fn(*const TableNoyau, Texte, Ecrire, *mut c_void),
+    pub ouvrir: extern "C" fn(*const TableNoyau, Texte, Texte) -> bool,
+    pub recu: extern "C" fn(*const TableNoyau, Ecrire, *mut c_void) -> bool,
+    pub montre: extern "C" fn(*const TableNoyau, Texte),
 }
 
 /// La surface d'interface du volet d'un applet. Ce nom lui est réservé.
@@ -454,6 +467,37 @@ impl Noyau {
     pub fn sans_applet(&self) {
         if let Some(a) = self.table_applet() {
             (a.retirer)(self.0)
+        }
+    }
+    fn fichiers(&self) -> Option<&TableFichiers> {
+        unsafe { ((self.table().piece)(self.0, Texte::de("reflow.fichiers")) as *const TableFichiers).as_ref() }
+    }
+    /// Les modules qui ouvrent ce fichier, d'après son type : leur nom, et leur titre à montrer.
+    /// Le plus précis d'abord.
+    pub fn ouvreurs(&self, chemin: &str) -> Vec<(String, String)> {
+        let mut s = String::new();
+        if let Some(f) = self.fichiers() {
+            (f.ouvreurs)(self.0, Texte::de(chemin), ajouter_texte, &raw mut s as *mut c_void);
+        }
+        s.lines().filter_map(|l| l.split_once(" = ")).map(|(n, t)| (n.to_string(), t.to_string())).collect()
+    }
+    /// Ouvre ce fichier avec ce module, un de ceux que rend `ouvreurs` : sa fenêtre qui le montre
+    /// déjà passe devant, sinon il en ouvre une. La demande n'est écoutée que pendant un appel de
+    /// `dessiner` qui répond à une touche dans cette fenêtre. Faux si ce module ne l'ouvre pas.
+    pub fn ouvrir(&self, chemin: &str, module: &str) -> bool {
+        self.fichiers().is_some_and(|f| (f.ouvrir)(self.0, Texte::de(chemin), Texte::de(module)))
+    }
+    /// Le fichier qu'un autre module lui demande d'ouvrir, une seule fois. À lire dans
+    /// `dessiner` : la fenêtre peut être neuve, ou déjà ouverte.
+    pub fn fichier_recu(&self) -> Option<String> {
+        let mut s = String::new();
+        self.fichiers().is_some_and(|f| (f.recu)(self.0, ajouter_texte, &raw mut s as *mut c_void)).then_some(s)
+    }
+    /// Dit quel fichier montre la fenêtre, à chaque fois qu'il change ; vide pour aucun. C'est ce
+    /// qui évite d'ouvrir deux fois le même.
+    pub fn fichier_montre(&self, chemin: &str) {
+        if let Some(f) = self.fichiers() {
+            (f.montre)(self.0, Texte::de(chemin))
         }
     }
     /// De quoi confier maillages, images et nuanceurs au processeur graphique.
@@ -948,6 +992,9 @@ pub trait Module: Sized + 'static {
     const VERSION: &'static str;
     /// Un seul exemplaire à la fois : l'ouvrir encore ramène sa fenêtre.
     const UNIQUE: bool = false;
+    /// Les types de fichiers qu'il ouvre, donnés par `Noyau::fichier_recu` : `png jpg`, ou `*`
+    /// pour tous.
+    const OUVRE: &'static str = "";
     /// `None` pour refuser : lors d'un remplacement, l'ancienne version reste alors en place.
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Self>;
     fn sauver(&self, etat: &mut Etat);
@@ -1020,6 +1067,7 @@ pub const fn table<T: Module>() -> TableModule {
         detruire: detruire::<T>,
         dessiner: Some(dessiner::<T>),
         options: if T::UNIQUE { UNIQUE } else { 0 },
+        ouvre: Texte::de(T::OUVRE),
     }
 }
 

@@ -10,6 +10,9 @@
 //!   curseur.
 //! - Une bulle montre la touche sous le doigt (réglable).
 //!
+//! - Dans son bandeau, un bouton écrit le presse-papiers au curseur. La disposition se choisit
+//!   dans le panneau Interface.
+//!
 //! Le clavier occupe le bas de l'écran quand un champ a le focus : l'application lui
 //! retire sa hauteur avant de disposer le reste. Flottant (réglage), il ne retire rien :
 //! plus étroit, il passe par-dessus l'interface, à côté du champ qui a le focus, et se déplace
@@ -70,6 +73,17 @@ pub enum Frappe {
     Entree,
     Gauche,
     Droite,
+    /// Écrit le presse-papiers.
+    Coller,
+}
+
+/// Ce qu'un champ d'une ligne accepte du presse-papiers, en caractères.
+const COLLE: usize = 2000;
+
+/// Un texte copié, réduit à une ligne : ses retours à la ligne deviennent des espaces.
+fn en_ligne(t: &str) -> String {
+    let t = t.trim_end_matches(['\n', '\r']).replace("\r\n", "\n");
+    t.chars().map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c }).filter(|c| !c.is_control()).take(COLLE).collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,7 +122,7 @@ struct Tenue {
 
 const FOND: Id = id("clavier/fond");
 const TOUCHE: Id = id("clavier/touche");
-const DISPOSITION: Id = id("clavier/disposition");
+const COLLER: Id = id("clavier/coller");
 const BAISSER: Id = id("clavier/baisser");
 const DEPLACER: Id = id("clavier/deplacer");
 
@@ -379,7 +393,7 @@ impl Clavier {
         }
         let d = cx.dp;
         cx.ui.region_add(FOND, r, Sense::Sink);
-        // La barre du haut : la disposition (un appui passe à la suivante), baisser ; le
+        // La barre du haut : coller à gauche, baisser à droite ; le
         // clavier flottant se déplace en la tirant
         let bh = self.barre(cx);
         if self.reglages.flottant {
@@ -394,11 +408,8 @@ impl Clavier {
                 None => self.prise = None,
             }
         }
-        let disp = Rect::new(r.x + 6.0 * d, r.y, cx.measure(self.reglages.disposition.nom(), 13.0) + 24.0 * d, bh);
-        if cx.ui.click(DISPOSITION, disp, None) {
-            let toutes = Disposition::TOUTES;
-            let i = toutes.iter().position(|x| *x == self.reglages.disposition).unwrap_or(0);
-            self.reglages.disposition = toutes[(i + 1) % toutes.len()];
+        if cx.ui.click(COLLER, Rect::new(r.x, r.y, bh * 1.4, bh), None) {
+            out.push(Frappe::Coller);
         }
         if cx.ui.click(BAISSER, Rect::new(r.right() - bh * 1.4, r.y, bh * 1.4, bh), None) {
             self.fermer();
@@ -504,9 +515,10 @@ impl Clavier {
         } else {
             cx.dl.rrect(r, 0.0, col.accent);
         }
-        cx.text_at(r.x + 18.0 * d, r.y + bh / 2.0, self.reglages.disposition.nom(), 13.0, col.sur_accent);
-        let b = Rect::new(r.right() - bh * 1.4, r.y, bh * 1.4, bh);
-        cx.icon(Rect::new(b.cx() - bh * 0.3, b.cy() - bh * 0.3, bh * 0.6, bh * 0.6), Icon::Baisser, col.sur_accent);
+        for (x, icone) in [(r.x, Icon::Coller), (r.right() - bh * 1.4, Icon::Baisser)] {
+            let b = Rect::new(x, r.y, bh * 1.4, bh);
+            cx.icon(Rect::new(b.cx() - bh * 0.3, b.cy() - bh * 0.3, bh * 0.6, bh * 0.6), icone, col.sur_accent);
+        }
         let rayon = cx.theme.rayon(self.reglages.touche * d) * 0.35;
         for &(k, sorte, tid) in &self.touches {
             let c = k.inset((cx.theme.marge * 0.25 * d).round());
@@ -624,6 +636,11 @@ impl Edition {
             }
             Frappe::Gauche => self.curseur = self.curseur.saturating_sub(1),
             Frappe::Droite => self.curseur = (self.curseur + 1).min(n),
+            Frappe::Coller => {
+                let (o, t) = (self.octet(self.curseur), en_ligne(&crate::presse::lire().unwrap_or_default()));
+                self.texte.insert_str(o, &t);
+                self.curseur += t.chars().count();
+            }
             Frappe::Entree => return true,
             _ => {}
         }
@@ -734,6 +751,12 @@ fn dessiner_champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Editi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_texte_copie_tient_sur_une_ligne() {
+        assert_eq!(en_ligne("un\r\ndeux\n\ttrois\n"), "un deux  trois");
+    }
+
     use crate::draw::DrawList;
     use crate::text::Text;
     use crate::ui::{Event, Ui};

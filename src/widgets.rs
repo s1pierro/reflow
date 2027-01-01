@@ -105,6 +105,8 @@ pub enum Icon {
     Effacer,
     Entree,
     Baisser,
+    /// Un presse-papiers : coller.
+    Coller,
     /// Une batterie remplie à `niveau` (0 à 100) ; en charge, un éclair.
     Batterie { niveau: u8, charge: bool },
     /// Les fichiers : un dossier, un fichier ; une flèche vers le dossier parent.
@@ -350,6 +352,15 @@ impl Cx<'_> {
             Icon::Baisser => {
                 self.dl.line(p(-7.0, -3.0), p(0.0, 4.0), t, color);
                 self.dl.line(p(0.0, 4.0), p(7.0, -3.0), t, color);
+            }
+            Icon::Coller => {
+                // iconoir--paste-clipboard.svg, ses arrondis en facettes
+                let e = 1.8 * u;
+                let planche = [p(-3.5, -8.0), p(-6.0, -8.0), p(-7.4, -7.4), p(-8.0, -6.0), p(-8.0, 8.0), p(-7.4, 9.4), p(-6.0, 10.0), p(6.0, 10.0), p(7.4, 9.4), p(8.0, 8.0), p(8.0, -6.0), p(7.4, -7.4), p(6.0, -8.0), p(3.5, -8.0)];
+                let pince = [p(-4.0, -5.0), p(-4.0, -7.8), p(-3.1, -8.3), p(-2.3, -10.2), p(0.0, -11.0), p(2.3, -10.2), p(3.1, -8.3), p(4.0, -7.8), p(4.0, -5.0), p(-4.0, -5.0)];
+                for l in planche.windows(2).chain(pince.windows(2)) {
+                    self.dl.line(l[0], l[1], e, color);
+                }
             }
             Icon::Batterie { niveau, charge } => {
                 let (w, h, e) = (18.0 * u, 10.0 * u, 1.5 * u);

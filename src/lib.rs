@@ -35,6 +35,7 @@ pub mod contrat;
 pub mod dessus;
 pub mod draw;
 pub mod fenetres;
+pub mod fichiers;
 pub mod gestes;
 pub mod gles;
 pub mod graphique;

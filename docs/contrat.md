@@ -102,6 +102,7 @@ typedef struct {
     /* Remplit une surface de la fenêtre (points 2 et 3) ; NULL pour un module sans fenêtre */
     void (*dessiner)(ReflowExemplaire *e, const ReflowSurface *s);
     uint32_t options;           /* REFLOW_UNIQUE, ou rien */
+    ReflowTexte ouvre;          /* les types de fichiers qu'il ouvre (point 10), ou rien */
 } ReflowModule;
 
 enum { REFLOW_UNIQUE = 1 };
@@ -376,6 +377,13 @@ sélection et le défilement sont au noyau, qui les retient tant que Reflow est 
 
 Une ligne trop large passe à la suivante, sans rien changer au texte. Le module reçoit le texte
 entier à chaque frappe. Reflow n'offre pas d'annulation : un module peut garder les textes d'avant.
+
+### Coller depuis le clavier
+
+Le bandeau du clavier porte un bouton qui écrit le presse-papiers au curseur, ou à la place de la
+sélection. Un champ d'une ligne en garde 2000 caractères, et ses retours à la ligne deviennent des
+espaces. Un module n'a rien à faire. AZERTY ou QWERTY se choisit dans le panneau Interface, onglet
+Toucher.
 
 ### Le clavier flottant
 
@@ -771,6 +779,35 @@ permis depuis n'importe quel fil.
 L'autorisation d'Android vaut pour toute l'application : **tout module peut aller sur Internet**, et
 lire les fichiers de la tablette. N'installez pas un module sans savoir d'où il vient.
 
+## 10. Les fichiers
+
+La pièce du système `reflow.fichiers` permet à un module d'en faire ouvrir un par un autre, sans
+le connaître : l'explorateur ouvre un texte dans l'éditeur, et ouvrira demain une image dans un
+module d'images, sans changer.
+
+- **Un module dit ce qu'il ouvre** dans sa table : `png jpg`, ou `*` pour tous. Celui qui nomme le
+  type passe avant celui qui ouvre tout.
+- **Celui qui a un fichier** demande `ouvreurs`, montre les titres reçus, puis appelle `ouvrir`. Il
+  doit répondre à une touche dans sa fenêtre, comme pour le plein écran.
+- **Celui qui l'ouvre** lit `recu` dans `dessiner`. La demande arrive une fois, dans une fenêtre
+  neuve ou dans une fenêtre déjà ouverte.
+- **Il dit ce qu'il montre** par `montre`, à chaque changement. Une fenêtre qui montre déjà le
+  fichier passe devant ; sinon, il s'en ouvre une autre, et celles qui sont ouvertes ne changent
+  pas. Un module unique reçoit tout dans la sienne.
+
+En plein écran, ouvrir un fichier en fait sortir : la fenêtre ouverte serait cachée.
+
+```c
+typedef struct {
+    uint32_t contrat, taille;
+    /* Une ligne `nom = titre` pour chacun, le plus précis d'abord */
+    void (*ouvreurs)(const ReflowNoyau *noyau, ReflowTexte chemin, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    bool (*ouvrir)(const ReflowNoyau *noyau, ReflowTexte chemin, ReflowTexte module);
+    bool (*recu)(const ReflowNoyau *noyau, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    void (*montre)(const ReflowNoyau *noyau, ReflowTexte chemin);
+} ReflowFichiers;
+```
+
 ## L'ordre d'écriture
 
 Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
@@ -795,5 +832,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.7 | 9 | le réseau : lire une adresse, en http ou https | une radio |
 | 1.8 | suite du 6 | la notification permanente : continuer hors de l'écran | la radio dans une autre application, tablette en veille |
 | 1.9 | suite du 3 | le texte long, le presse-papiers | un éditeur de texte |
+| 2.0 | 10 | ouvrir un fichier avec un autre module ; coller depuis le clavier | de l'explorateur à l'éditeur |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

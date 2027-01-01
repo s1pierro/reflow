@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const RACINE: &str = "/storage/emulated/0";
@@ -163,6 +165,14 @@ impl Pas {
 
 // ---- La fenêtre ----
 
+/// Le fichier de chaque fenêtre de l'éditeur, sous son numéro : le même ne s'ouvre pas deux fois.
+static OUVERTS: Mutex<Vec<(usize, PathBuf)>> = Mutex::new(Vec::new());
+static SUIVANT: AtomicUsize = AtomicUsize::new(0);
+
+fn ouverts() -> MutexGuard<'static, Vec<(usize, PathBuf)>> {
+    OUVERTS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Vue {
     Texte,
@@ -191,6 +201,8 @@ enum Action {
 
 struct Editeur {
     noyau: Noyau,
+    /// Son numéro dans `OUVERTS`.
+    moi: usize,
     texte: String,
     /// Le texte tel qu'il était à la dernière image : ce qui en diffère peut s'annuler.
     avant: String,
@@ -243,8 +255,13 @@ impl Editeur {
         self.disposer();
     }
 
-    /// La ligne d'état, et si fermer la fenêtre perdrait quelque chose.
+    /// La ligne d'état, le fichier que l'on montre, et si fermer la fenêtre perdrait quelque chose.
     fn etat(&self) {
+        let mut o = ouverts();
+        o.retain(|x| x.0 != self.moi);
+        o.extend(self.fichier.clone().map(|p| (self.moi, p)));
+        drop(o);
+        self.noyau.fichier_montre(&self.fichier.as_deref().map_or(String::new(), |p| p.display().to_string()));
         let nom = self.fichier.as_deref().map_or("Sans nom".into(), court);
         let n = self.texte.bytes().filter(|b| *b == b'\n').count() + 1;
         self.noyau.ligne(&format!("{nom}{} · {n} ligne{}", if self.modifie { " · modifié" } else { "" }, if n > 1 { "s" } else { "" }));
@@ -334,6 +351,26 @@ impl Editeur {
         }
     }
 
+    /// Un autre module demande d'ouvrir ce fichier.
+    fn recevoir(&mut self, p: PathBuf) {
+        self.vue = Vue::Texte;
+        self.dire(String::new());
+        if self.fichier.as_ref() != Some(&p) {
+            self.demander(Attente::Ouvrir(p));
+        }
+    }
+
+    /// Une autre fenêtre de l'éditeur a déjà ce fichier : la montrer plutôt que l'ouvrir ici.
+    fn ailleurs(&mut self, p: &Path) -> bool {
+        let deja = ouverts().iter().any(|x| x.0 != self.moi && x.1 == p);
+        if !deja || !self.noyau.ouvrir(&p.display().to_string(), Self::NOM) {
+            return false;
+        }
+        self.vue = Vue::Texte;
+        self.dire(String::new());
+        true
+    }
+
     fn enregistrer(&mut self, p: PathBuf) {
         match ecrire(&p, &self.texte) {
             Ok(()) => {
@@ -373,6 +410,9 @@ impl Editeur {
     // ---- Les questions ----
 
     fn demander(&mut self, a: Attente) {
+        if matches!(&a, Attente::Ouvrir(p) if self.ailleurs(p)) {
+            return;
+        }
         let question = match &a {
             Attente::Neuf | Attente::Ouvrir(_) if self.modifie => {
                 let nom = self.fichier.as_deref().map_or("Ce texte".into(), |p| format!("« {} »", nom_de(p)));
@@ -562,13 +602,16 @@ impl Editeur {
 impl Module for Editeur {
     const NOM: &'static str = "editeur";
     const TITRE: &'static str = "Éditeur";
-    const VERSION: &'static str = "1";
+    const VERSION: &'static str = "2";
+    // Ce qui n'est pas du texte se voit en le lisant
+    const OUVRE: &'static str = "*";
 
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Editeur> {
         let racine = Path::new(RACINE);
         let chemin = |cle: &str| Some(etat.lire(cle, String::new())).filter(|s| !s.is_empty()).map(PathBuf::from);
         let mut e = Editeur {
             noyau,
+            moi: SUIVANT.fetch_add(1, Relaxed),
             texte: String::new(),
             avant: String::new(),
             fichier: None,
@@ -646,6 +689,9 @@ impl Module for Editeur {
         let ui = s.interface();
         match s.nom() {
             "barre" => {
+                if let Some(p) = self.noyau.fichier_recu() {
+                    self.recevoir(p.into());
+                }
                 self.surveiller();
                 self.barre(ui, s.taille().0 > LARGE);
             }
@@ -664,6 +710,12 @@ impl Module for Editeur {
             }
             _ => self.choix(ui),
         }
+    }
+}
+
+impl Drop for Editeur {
+    fn drop(&mut self) {
+        ouverts().retain(|x| x.0 != self.moi);
     }
 }
 

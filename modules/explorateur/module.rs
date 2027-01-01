@@ -1,4 +1,5 @@
-//! Un explorateur de fichiers : parcourir, regarder, copier, déplacer, renommer, supprimer.
+//! Un explorateur de fichiers : parcourir, regarder, ouvrir avec un autre module, copier,
+//! déplacer, renommer, supprimer.
 //!
 //! Rien n'est jamais écrasé : une copie prend un nom libre, un déplacement aussi. Supprimer est
 //! définitif, donc toujours confirmé. Ce qui peut durer se fait dans un fil, et continue si l'on
@@ -735,13 +736,22 @@ impl Explorateur {
         let p = self.dossier.join(nom);
         ui.paragraphe(&nom_de(&p));
         ui.paragraphe(&self.details);
-        ui.rangee(&[3.0, 1.0]);
+        // D'autres modules savent peut-être l'ouvrir
+        let ouvreurs = p.to_str().map_or(Vec::new(), |c| self.noyau.ouvreurs(c));
+        ui.rangee(if ouvreurs.is_empty() { &[3.0, 1.0] } else { &[3.0, 2.0, 1.0] });
+        let ouvrir = match ouvreurs.as_slice() {
+            [] => None,
+            [(_, titre)] => ui.bouton(&format!("Ouvrir : {titre}")).then_some(0),
+            l => ui.menu_actions("Ouvrir avec", &l.iter().map(|o| o.1.as_str()).collect::<Vec<_>>()),
+        };
         let (action, fermer) = (ui.menu_actions("Actions", &ACTIONS), ui.bouton_icone("fermer", ""));
         if !self.apercu.is_empty() {
             ui.section("Début du fichier");
             ui.paragraphe(&self.apercu);
         }
-        if let Some(a) = action {
+        if let Some((nom, _)) = ouvrir.and_then(|i| ouvreurs.get(i)) {
+            self.noyau.ouvrir(p.to_str().unwrap_or_default(), nom);
+        } else if let Some(a) = action {
             self.agir(a, p);
         } else if fermer {
             self.choisir(None);
@@ -752,7 +762,7 @@ impl Explorateur {
 impl Module for Explorateur {
     const NOM: &'static str = "explorateur";
     const TITRE: &'static str = "Explorateur";
-    const VERSION: &'static str = "1";
+    const VERSION: &'static str = "2";
 
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Explorateur> {
         let racine = Path::new(RACINE);

@@ -20,9 +20,10 @@
 //! un exemplaire abandonné, qu'un de ses fils pourrait encore lire.
 
 use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
-use crate::contrat::{TableApplet, TableFenetre, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
+use crate::contrat::{Ecrire, TableApplet, TableFenetre, TableFichiers, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
 use crate::draw::{Morceau, Rect};
 use crate::fenetres::{bouton_atelier, ecrire_place, id_de, lire_place, Cle, Modele, Place, Titre};
+use crate::fichiers::{self, Ouvreur};
 use crate::graphique::{self, Carnet, Nuanceurs};
 use crate::interface::{self, Element};
 use crate::mesure;
@@ -99,6 +100,11 @@ struct Service {
     vue: AtomicU32,
     /// Son applet dans la barre du bas : l'icône et le mot.
     applet: Mutex<Option<(String, String)>>,
+    /// Le fichier que montre sa fenêtre ; celui qu'on lui demande d'ouvrir ; celui qu'il demande
+    /// d'ouvrir, et à quel module.
+    fichier: Mutex<String>,
+    recu: Mutex<Option<String>>,
+    ouvrir: Mutex<Option<(String, String)>>,
     /// Ce qu'il a confié au processeur graphique.
     carnet: Carnet,
     /// Ses entrées dans le mixeur, et ses sons.
@@ -158,6 +164,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
         "reflow.surfaces" => return &raw const SURFACES as *const c_void,
         "reflow.fenetre" => return &raw const FENETRE as *const c_void,
         "reflow.applet" => return &raw const APPLETS as *const c_void,
+        "reflow.fichiers" => return &raw const FICHIERS as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
         "reflow.graphique" => return &raw const graphique::TABLE as *const c_void,
         "reflow.reseau" => return &raw const reseau::TABLE as *const c_void,
@@ -254,6 +261,33 @@ extern "C" fn vue(n: *const TableNoyau) -> u32 {
     unsafe { &*(n as *const Service) }.vue.load(Relaxed)
 }
 
+static FICHIERS: TableFichiers = TableFichiers { contrat: CONTRAT, taille: std::mem::size_of::<TableFichiers>() as u32, ouvreurs, ouvrir: demander_ouverture, recu, montre: montrer_fichier };
+
+extern "C" fn ouvreurs(_: *const TableNoyau, chemin: Texte, ecrire: Ecrire, sortie: *mut c_void) {
+    let l: String = fichiers::pour(&unsafe { chemin.lire() }).iter().map(|o| format!("{} = {}\n", o.nom, o.titre)).collect();
+    ecrire(sortie, Texte::de(&l));
+}
+
+/// Retient la demande : les fenêtres la lisent après le dessin (`Noyau::demandes_ouvrir`).
+extern "C" fn demander_ouverture(n: *const TableNoyau, chemin: Texte, module: Texte) -> bool {
+    let (s, chemin, module) = unsafe { (&*(n as *const Service), chemin.lire(), module.lire()) };
+    let bon = !chemin.is_empty() && fichiers::pour(&chemin).iter().any(|o| o.nom == module);
+    if bon {
+        *verrou(&s.ouvrir) = Some((chemin, module));
+    }
+    bon
+}
+
+extern "C" fn recu(n: *const TableNoyau, ecrire: Ecrire, sortie: *mut c_void) -> bool {
+    let chemin = verrou(&unsafe { &*(n as *const Service) }.recu).take();
+    chemin.map(|c| ecrire(sortie, Texte::de(&c))).is_some()
+}
+
+extern "C" fn montrer_fichier(n: *const TableNoyau, chemin: Texte) {
+    let (s, chemin) = unsafe { (&*(n as *const Service), chemin.lire()) };
+    *verrou(&s.fichier) = chemin;
+}
+
 extern "C" fn ecrire(sortie: *mut c_void, t: Texte) {
     unsafe { (*(sortie as *mut String)).push_str(&t.lire()) }
 }
@@ -280,7 +314,7 @@ impl Vivant {
             retenir,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place), prise: Prise::new(place), depart: c.depart.clone() }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place), prise: Prise::new(place), depart: c.depart.clone() }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -879,7 +913,17 @@ impl Noyau {
             }
         }
         m.charge = Some(neuve);
+        self.publier();
         Ok(if premiere { "Module chargé." } else { "Module remplacé, état repris." }.to_string())
+    }
+
+    /// Fait savoir quels modules chargés ouvrent des fichiers.
+    fn publier(&self) {
+        let charges = self.modules.iter().filter_map(|m| m.charge.as_ref());
+        // Une table d'avant la 2.0 s'arrête avant ses types
+        let connus = charges.filter(|c| c.table.taille as usize >= std::mem::offset_of!(TableModule, ouvre) + std::mem::size_of::<Texte>());
+        let ouvreurs = connus.map(|c| unsafe { Ouvreur { nom: c.nom.clone(), titre: c.table.titre.lire().replace('\n', " "), types: c.table.ouvre.lire() } });
+        fichiers::publier(ouvreurs.filter(|o| !o.types.trim().is_empty()).collect());
     }
 
     /// Ce que le rendu dit d'un nuanceur qu'un module vient de donner.
@@ -907,7 +951,7 @@ impl Noyau {
         let m = self.modules.iter().find(|m| m.nom == nom)?;
         let t = m.charge.as_ref()?.table;
         // Une table d'avant la 1.6 s'arrête avant ses options
-        let unique = t.taille as usize >= std::mem::size_of::<TableModule>() && t.options & UNIQUE != 0;
+        let unique = t.taille as usize >= std::mem::offset_of!(TableModule, options) + std::mem::size_of::<u32>() && t.options & UNIQUE != 0;
         m.exemplaires.first().filter(|_| unique).map(|e| (m.nom.clone(), e.numero))
     }
 
@@ -925,6 +969,28 @@ impl Noyau {
         e.lancer(c);
         m.exemplaires.push(e);
         Ok(numero)
+    }
+
+    /// Fait ouvrir un fichier par un module : par l'exemplaire qui le montre déjà, par le seul s'il
+    /// est unique, ou par un nouveau. Rend l'exemplaire, et vrai s'il était déjà là.
+    pub fn ouvrir_fichier(&mut self, nom: &str, chemin: &str) -> Result<(Cle, bool), String> {
+        let montre = |e: &&Exemplaire| e.vivant.is_some_and(|v| fichiers::meme(&verrou(&v.service().fichier), chemin));
+        let m = self.modules.iter().find(|m| m.nom == nom).ok_or(format!("module inconnu : {nom}"))?;
+        let la = m.exemplaires.iter().find(montre).map(|e| (nom.to_string(), e.numero)).or_else(|| self.unique(nom));
+        let deja = la.is_some();
+        let c = match la {
+            Some(c) => c,
+            None => (nom.to_string(), self.ouvrir(nom)?),
+        };
+        self.rouvrir(&c);
+        let (_, e) = self.exemplaire(&c.0, c.1)?;
+        // En panne, sa fenêtre le dit
+        if let Some(v) = e.vivant {
+            *verrou(&v.service().recu) = Some(chemin.into());
+        }
+        // Il le lira en se dessinant
+        e.souvenir = None;
+        Ok((c, deja))
     }
 
     fn exemplaire(&mut self, nom: &str, numero: u32) -> Result<(Option<&Charge>, &mut Exemplaire), String> {
@@ -1048,6 +1114,12 @@ impl Noyau {
             d => Some(((m.nom.clone(), n), d == 1)),
         })
         .collect()
+    }
+
+    /// Les fichiers à ouvrir demandés depuis la dernière image : par qui, le chemin et le module.
+    pub fn demandes_ouvrir(&self) -> Vec<(Cle, String, String)> {
+        let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
+        tous.filter_map(|(m, n, v)| verrou(&v.service().ouvrir).take().map(|(chemin, module)| ((m.nom.clone(), n), chemin, module))).collect()
     }
 
     /// Dit à chaque exemplaire comment sa fenêtre se montre.
@@ -1315,6 +1387,7 @@ impl Noyau {
             n += m.charge.take().is_some() as usize;
             m.dit.clear();
         }
+        self.publier();
         n
     }
 

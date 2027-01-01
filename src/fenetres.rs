@@ -711,7 +711,8 @@ impl Fenetres {
         let besoin = |c: &Cle| Some(noyau.minimum(c)).filter(|m| m.0 > 0.0 || m.1 > 0.0).map(|m| (m.0 * cx.dp, m.1 * cx.dp + barre));
         self.besoins = toutes.iter().filter_map(|(f, v, _)| if let Vue::Module(c) = v { Some((*f, besoin(c)?)) } else { None }).collect();
         self.disposition(cx, noyau);
-        for (x, y) in cx.ui.appuis() {
+        // Un menu ou une question répond pour la fenêtre qui l'a ouvert, où qu'il se pose
+        for (x, y) in cx.ui.appuis().iter().filter(|_| !cx.ui.dessus.ouvert()) {
             self.touchee = self.placees.iter().rev().find(|p| p.cadre.contains(*x, *y)).map(|p| p.id);
         }
         let montree = if self.plein() { 2 } else { 1 };
@@ -754,6 +755,7 @@ impl Fenetres {
             }
         }
         self.ecouter_plein(cx, noyau);
+        self.ecouter_fichiers(cx, noyau);
         let mut demande = self.menu(cx, noyau).or(demande);
         // Fermer perdrait un travail : demander d'abord
         let perdrait = |f: &mut Fenetres, d: &Demande| d.ferme().filter(|_| !matches!(d, Demande::Ouvrir(_, m) if f.montree(noyau, m).is_some())).and_then(|x| f.vue(x).cloned()).is_some_and(|v| matches!(&v, Vue::Module(c) if noyau.non_enregistre(c)));
@@ -770,12 +772,41 @@ impl Fenetres {
         compiler
     }
 
+    /// Ce module répond-il à une touche dans sa fenêtre ? Rend cette fenêtre.
+    fn repond(&self, cx: &Cx, c: &Cle) -> Option<FenetreId> {
+        let f = self.placees.iter().find(|p| matches!(&p.vue, Vue::Module(m) if m == c)).map(|p| p.id)?;
+        (self.touchee == Some(f) && (cx.ui.agite() || cx.ui.dessus.repondu())).then_some(f)
+    }
+
+    /// Les fichiers que les modules demandent d'ouvrir, en réponse à une touche dans leur fenêtre :
+    /// un module ne couvre pas l'écran de fenêtres sans qu'on l'ait voulu.
+    fn ecouter_fichiers(&mut self, cx: &Cx, noyau: &mut Noyau) {
+        for (c, chemin, module) in noyau.demandes_ouvrir() {
+            if self.repond(cx, &c).is_none() {
+                continue;
+            }
+            match noyau.ouvrir_fichier(&module, &chemin) {
+                Ok((ouvreur, deja)) => {
+                    // Le plein écran la cacherait
+                    self.quitter_plein();
+                    // Une fenêtre neuve trouve sa place toute seule (`suivre`)
+                    if deja {
+                        let place = noyau.place(&ouvreur);
+                        self.amener(&Vue::Module(ouvreur), place);
+                    }
+                }
+                Err(e) => crate::android::log(&format!("ouvrir {chemin} : {e}")),
+            }
+            crate::android::reveiller();
+        }
+    }
+
     /// Ce que les modules demandent du plein écran. Le prendre doit répondre à une touche dans leur
     /// fenêtre : un module qui le redemanderait sans cesse empêcherait d'en sortir.
     fn ecouter_plein(&mut self, cx: &Cx, noyau: &Noyau) {
         for (c, prendre) in noyau.demandes_plein() {
             let Some(f) = self.placees.iter().find(|p| matches!(&p.vue, Vue::Module(m) if *m == c)).map(|p| p.id) else { continue };
-            if prendre && self.plein.is_none() && self.touchee == Some(f) && cx.ui.agite() {
+            if prendre && self.plein.is_none() && self.repond(cx, &c).is_some() {
                 self.plein = Some(f);
                 crate::android::reveiller();
             } else if !prendre && self.plein == Some(f) {

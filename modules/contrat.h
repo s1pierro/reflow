@@ -36,8 +36,8 @@ struct ReflowNoyau {
     /* La table de fonctions de la pièce en place, ou NULL. À redemander à chaque fois :
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
      * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_applet`,
-     * `reflow_interface`, `reflow_tnt`, `reflow_graphique`, `reflow_son` et
-     * `reflow_reseau`. */
+     * `reflow_interface`, `reflow_tnt`, `reflow_graphique`, `reflow_son`,
+     * `reflow_reseau` et `reflow_fichiers`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -72,6 +72,8 @@ typedef struct {
     void (*dessiner)(ReflowExemplaire *e, const ReflowSurface *s);
     /* REFLOW_UNIQUE, ou rien */
     uint32_t options;
+    /* Les types de fichiers qu'il ouvre : REFLOW_T("png jpg"), ou "*" pour tous ; ou rien */
+    ReflowTexte ouvre;
 } ReflowModule;
 
 /* Un seul exemplaire à la fois : l'ouvrir encore ramène sa fenêtre */
@@ -363,6 +365,24 @@ typedef struct {
     void (*fermer)(const ReflowNoyau *noyau, uint32_t lien);
 } ReflowReseau;
 
+/* `reflow.fichiers` : faire ouvrir un fichier par un autre module, ou en recevoir un */
+typedef struct {
+    uint32_t contrat, taille;
+    /* Les modules qui ouvrent ce fichier, d'après son type : une ligne `nom = titre` pour
+     * chacun, le plus précis d'abord. `ecrire` est appelée une fois. */
+    void (*ouvreurs)(const ReflowNoyau *noyau, ReflowTexte chemin, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Ouvre ce fichier avec ce module : sa fenêtre qui le montre déjà passe devant, sinon il en
+     * ouvre une. La demande n'est écoutée que pendant un appel de `dessiner` qui répond à une
+     * touche dans cette fenêtre. false si ce module ne l'ouvre pas. */
+    bool (*ouvrir)(const ReflowNoyau *noyau, ReflowTexte chemin, ReflowTexte module);
+    /* Le fichier qu'un autre module lui demande d'ouvrir, une seule fois ; false s'il n'y en a
+     * pas. À lire dans `dessiner` : la fenêtre peut être neuve, ou déjà ouverte. */
+    bool (*recu)(const ReflowNoyau *noyau, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Dit quel fichier montre la fenêtre, à chaque fois qu'il change ; vide pour aucun. C'est ce
+     * qui évite d'ouvrir deux fois le même. */
+    void (*montre)(const ReflowNoyau *noyau, ReflowTexte chemin);
+} ReflowFichiers;
+
 /* Le seul symbole cherché : l'un dans un module, l'autre dans une pièce */
 const ReflowModule *reflow_module(void);
 const ReflowPiece *reflow_piece(void);
@@ -407,6 +427,10 @@ static inline const ReflowSon *reflow_son(const ReflowNoyau *noyau) {
 
 static inline const ReflowReseau *reflow_reseau(const ReflowNoyau *noyau) {
     return (const ReflowReseau *)noyau->piece(noyau, reflow_texte("reflow.reseau"));
+}
+
+static inline const ReflowFichiers *reflow_fichiers(const ReflowNoyau *noyau) {
+    return (const ReflowFichiers *)noyau->piece(noyau, reflow_texte("reflow.fichiers"));
 }
 
 /* Copie un texte dans `tampon`, avec un zéro final ; trop long, il est coupé entre deux

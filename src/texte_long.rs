@@ -234,6 +234,16 @@ impl Etat {
         self.aller(a + neuf.len());
     }
 
+    /// Met le presse-papiers à la place de la sélection ; faux s'il est vide.
+    fn coller(&mut self, t: &mut Text, m: &mut Mise) -> bool {
+        let Some(s) = presse::lire() else { return false };
+        // Les fins de ligne du presse-papiers prennent celles du texte
+        let s = s.replace("\r\n", "\n");
+        let s = if m.texte.contains("\r\n") { s.replace('\n', "\r\n") } else { s };
+        self.ecrire(t, m, &s);
+        true
+    }
+
     /// Applique une frappe ; vrai si le texte a changé.
     fn frapper(&mut self, t: &mut Text, m: &mut Mise, f: Frappe) -> bool {
         let (a, b) = self.bouts();
@@ -252,6 +262,7 @@ impl Etat {
                 }
                 self.ecrire(t, m, "");
             }
+            Frappe::Coller => return self.coller(t, m),
             // Une sélection se replie d'abord sur son bout
             Frappe::Gauche => {
                 self.aller(if a == b { m.precedent(a) } else { a });
@@ -379,15 +390,7 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
                 change = true;
             }
             1 => e.aller(z),
-            2 => {
-                if let Some(t) = presse::lire() {
-                    // Les fins de ligne du presse-papiers prennent celles du texte
-                    let t = t.replace("\r\n", "\n");
-                    let t = if m.texte.contains("\r\n") { t.replace('\n', "\r\n") } else { t };
-                    e.ecrire(cx.text, &mut m, &t);
-                    change = true;
-                }
-            }
+            2 => change |= e.coller(cx.text, &mut m),
             3 => (e.ancre, e.curseur, e.barre) = (0, m.texte.len(), true),
             _ => {}
         }

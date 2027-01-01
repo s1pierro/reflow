@@ -24,12 +24,17 @@ pub struct Etat {
     reponse: Option<(Id, usize)>,
     /// Combien de demandes jusqu'ici : un élément qui en fait une se redessine à chaque image.
     demandes: u32,
+    /// Un menu ou une question était à l'écran à la dernière image.
+    ouvert: bool,
+    /// Un élément vient de lire sa réponse, à cette image.
+    repondu: bool,
 }
 
 impl Etat {
     /// La réponse à cet élément, une seule fois.
     pub fn reponse(&mut self, k: Id) -> Option<usize> {
         let r = self.reponse.take_if(|r| r.0 == k)?;
+        self.repondu = true;
         // Ce qu'elle change a pu être dessiné avant : il faut encore une image
         crate::android::reveiller();
         Some(r.1)
@@ -43,6 +48,16 @@ impl Etat {
 
     pub fn demandes(&self) -> u32 {
         self.demandes
+    }
+
+    /// Le doigt qui se pose le fait sur un menu ou une question, pas sur ce qu'il y a dessous.
+    pub fn ouvert(&self) -> bool {
+        self.ouvert
+    }
+
+    /// Un module répond, à cette image, à un choix fait dans un menu ou une question.
+    pub fn repondu(&self) -> bool {
+        self.repondu
     }
 
     /// Cet élément a sa liste dépliée, ou une réponse à lire.
@@ -95,6 +110,7 @@ pub fn montrer(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, replier: bool) -> Ve
     let demande = etat.demande.take();
     // Les éléments ont été dessinés : une réponse que personne n'a lue est perdue
     etat.reponse = None;
+    (etat.ouvert, etat.repondu) = (demande.is_some(), false);
     if !matches!(&demande, Some(Dessus::Menu { id, .. }) if etat.deroule == Some(*id)) {
         etat.deroule = None;
     }
@@ -104,7 +120,7 @@ pub fn montrer(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, replier: bool) -> Ve
         Some(Dessus::Question { id, texte, oui }) => {
             let reponse = if replier { Some(false) } else { question(cx, r, &texte, &oui, &mut touches) };
             if let Some(x) = reponse {
-                cx.ui.dessus.reponse = Some((id, x as usize));
+                (cx.ui.dessus.reponse, cx.ui.dessus.ouvert) = (Some((id, x as usize)), false);
                 touches.clear();
                 crate::android::reveiller();
             }
@@ -118,7 +134,7 @@ pub fn montrer(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, replier: bool) -> Ve
                 fini = choix.is_some();
             }
             if fini {
-                cx.ui.dessus.deroule = None;
+                (cx.ui.dessus.deroule, cx.ui.dessus.ouvert) = (None, false);
                 touches.clear();
                 crate::android::reveiller();
             }
