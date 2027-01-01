@@ -424,6 +424,21 @@ pub struct TableReseau {
     pub fermer: extern "C" fn(*const TableNoyau, u32),
 }
 
+/// La pièce du système `reflow.archives`.
+#[repr(C)]
+pub struct TableArchives {
+    pub contrat: u32,
+    pub taille: u32,
+    pub lister: extern "C" fn(*const TableNoyau, Texte) -> u32,
+    pub extraire: extern "C" fn(*const TableNoyau, Texte, Texte) -> u32,
+    pub compresser: extern "C" fn(*const TableNoyau, Texte, Texte) -> u32,
+    pub etat: extern "C" fn(*const TableNoyau, u32) -> u32,
+    pub avance: extern "C" fn(*const TableNoyau, u32, *mut u32, *mut u64) -> f32,
+    pub message: extern "C" fn(*const TableNoyau, u32, Ecrire, *mut c_void),
+    pub contenu: extern "C" fn(*const TableNoyau, u32, Ecrire, *mut c_void),
+    pub fermer: extern "C" fn(*const TableNoyau, u32),
+}
+
 /// Trames par seconde d'un son continu. Une trame : deux nombres de -1 à 1, à gauche et à droite.
 pub const FREQUENCE: u32 = 48000;
 
@@ -618,6 +633,10 @@ impl Noyau {
     pub fn reseau(&self) -> Reseau {
         Reseau { noyau: *self, t: (self.table().piece)(self.0, Texte::de("reflow.reseau")) as *const TableReseau }
     }
+    /// De quoi lister, extraire et créer des archives.
+    pub fn archives(&self) -> Archives {
+        Archives { noyau: *self, t: (self.table().piece)(self.0, Texte::de("reflow.archives")) as *const TableArchives }
+    }
     fn table_graphique(&self) -> *const TableGraphique {
         (self.table().piece)(self.0, Texte::de("reflow.graphique")) as *const TableGraphique
     }
@@ -788,6 +807,75 @@ impl Reseau {
     }
     pub fn fermer(&self, lien: u32) {
         (self.table().fermer)(self.noyau.0, lien)
+    }
+}
+
+/// Où en est un travail sur une archive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Avancement {
+    EnCours,
+    Fini,
+    /// `Archives::message` dit pourquoi.
+    Echec,
+}
+
+/// Les archives `.zip`, `.tar` et `.tar.gz`. Sert depuis n'importe quel fil. Chaque travail se fait
+/// dans un fil de Reflow : il rend aussitôt un numéro, ou 0 si quatre sont déjà ouverts. Rien n'est
+/// jamais écrasé, et un travail qui échoue ou qu'on ferme efface ce qu'il avait commencé. Il se
+/// ferme avec l'exemplaire, au plus tard. Les chemins sont entiers.
+#[derive(Clone, Copy)]
+pub struct Archives {
+    noyau: Noyau,
+    t: *const TableArchives,
+}
+unsafe impl Send for Archives {}
+unsafe impl Sync for Archives {}
+
+impl Archives {
+    fn table(&self) -> &TableArchives {
+        unsafe { &*self.t }
+    }
+    /// Lit les noms de tout ce que contient l'archive, sans rien écrire ; voir `contenu`.
+    pub fn lister(&self, archive: &str) -> u32 {
+        (self.table().lister)(self.noyau.0, Texte::de(archive))
+    }
+    /// Déplie l'archive dans ce dossier, qui ne doit pas exister. Il ne prend son nom qu'une fois
+    /// complet. Une archive dont un fichier sortirait du dossier est refusée.
+    pub fn extraire(&self, archive: &str, dossier: &str) -> u32 {
+        (self.table().extraire)(self.noyau.0, Texte::de(archive), Texte::de(dossier))
+    }
+    /// Met un fichier ou un dossier dans un `.zip`, qui ne doit pas exister.
+    pub fn compresser(&self, quoi: &str, archive: &str) -> u32 {
+        (self.table().compresser)(self.noyau.0, Texte::de(quoi), Texte::de(archive))
+    }
+    pub fn etat(&self, travail: u32) -> Avancement {
+        match (self.table().etat)(self.noyau.0, travail) {
+            0 => Avancement::EnCours,
+            1 => Avancement::Fini,
+            _ => Avancement::Echec,
+        }
+    }
+    /// La part faite, de 0 à 1, puis les fichiers et les octets traités.
+    pub fn avance(&self, travail: u32) -> (f32, u32, u64) {
+        let (mut f, mut o) = (0, 0);
+        let p = (self.table().avance)(self.noyau.0, travail, &mut f, &mut o);
+        (p, f, o)
+    }
+    /// Pourquoi il a échoué ; fini, ce qu'il a laissé de côté, ou rien.
+    pub fn message(&self, travail: u32) -> String {
+        let mut s = String::new();
+        (self.table().message)(self.noyau.0, travail, ajouter_texte, &raw mut s as *mut c_void);
+        s
+    }
+    /// Ce que `lister` a trouvé jusqu'ici : la taille et le nom. Celui d'un dossier finit par `/`.
+    pub fn contenu(&self, travail: u32) -> Vec<(u64, String)> {
+        let mut s = String::new();
+        (self.table().contenu)(self.noyau.0, travail, ajouter_texte, &raw mut s as *mut c_void);
+        s.lines().filter_map(|l| l.split_once(' ')).filter_map(|(t, n)| Some((t.parse().ok()?, n.to_string()))).collect()
+    }
+    /// Oublie ce travail, et l'arrête s'il n'est pas fini.
+    pub fn fermer(&self, travail: u32) {
+        (self.table().fermer)(self.noyau.0, travail)
     }
 }
 

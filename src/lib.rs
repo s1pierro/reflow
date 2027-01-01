@@ -8,8 +8,10 @@
 //! - `math` : matrices de la 3D ;
 //! - `reglages` : les réglages de l'interface dans un fichier texte ;
 //! - `pilote` : le pilotage depuis Debian (Termux), par le bus d'Android ;
-//! - `atelier`, `archive`, `compilation` : compiler des modules sur l'appareil, et le dire à ceux
-//!   qui le demandent ;
+//! - `atelier`, `compilation` : compiler des modules sur l'appareil, et le dire à ceux qui le
+//!   demandent ;
+//! - `archive`, `zip`, `zlib`, `archives` : lire et créer des archives, pour l'atelier et pour les
+//!   modules ;
 //! - `noyau`, `contrat` : les charger à chaud, les faire vivre et les remplacer ;
 //! - `credits` : les auteurs et les licences de ce que Reflow reprend ;
 //! - `demarrer` : le menu démarrer, et leur classement par catégorie ;
@@ -32,6 +34,7 @@ pub mod acces;
 pub mod android;
 pub mod app;
 pub mod archive;
+pub mod archives;
 pub mod atelier;
 #[cfg(test)]
 mod banc;
@@ -76,3 +79,5 @@ pub mod ui;
 pub mod veille;
 pub mod versions;
 pub mod widgets;
+pub mod zip;
+pub mod zlib;

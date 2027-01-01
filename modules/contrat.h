@@ -37,7 +37,7 @@ struct ReflowNoyau {
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
      * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_applet`,
      * `reflow_interface`, `reflow_tnt`, `reflow_graphique`, `reflow_son`,
-     * `reflow_reseau`, `reflow_fichiers` et `reflow_atelier`. */
+     * `reflow_reseau`, `reflow_fichiers`, `reflow_atelier` et `reflow_archives`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -409,6 +409,34 @@ typedef struct {
     void (*montre)(const ReflowNoyau *noyau, ReflowTexte chemin);
 } ReflowFichiers;
 
+enum { REFLOW_TRAVAILLE = 0, REFLOW_TRAVAIL_FINI, REFLOW_TRAVAIL_ECHEC };
+
+/* `reflow.archives` : les archives `.zip`, `.tar` et `.tar.gz`, depuis Reflow 2.13. Tout sert
+ * depuis n'importe quel fil. Chaque travail se fait dans un fil de Reflow : il rend aussitôt un
+ * numéro, ou 0 si quatre sont déjà ouverts. Rien n'est jamais écrasé, et un travail qui échoue ou
+ * qu'on ferme efface ce qu'il avait commencé. Il se ferme avec l'exemplaire, au plus tard. Les
+ * chemins sont entiers. */
+typedef struct {
+    uint32_t contrat, taille;
+    /* Lit les noms de tout ce que contient l'archive, sans rien écrire ; voir `contenu` */
+    uint32_t (*lister)(const ReflowNoyau *noyau, ReflowTexte archive);
+    /* Déplie l'archive dans ce dossier, qui ne doit pas exister. Il ne prend son nom qu'une fois
+     * complet. Une archive dont un fichier sortirait du dossier est refusée. */
+    uint32_t (*extraire)(const ReflowNoyau *noyau, ReflowTexte archive, ReflowTexte dossier);
+    /* Met un fichier ou un dossier dans un `.zip`, qui ne doit pas exister */
+    uint32_t (*compresser)(const ReflowNoyau *noyau, ReflowTexte quoi, ReflowTexte archive);
+    uint32_t (*etat)(const ReflowNoyau *noyau, uint32_t travail);
+    /* Rend la part faite, de 0 à 1 ; écrit les fichiers et les octets traités, sauf dans NULL */
+    float (*avance)(const ReflowNoyau *noyau, uint32_t travail, uint32_t *fichiers, uint64_t *octets);
+    /* Pourquoi il a échoué ; fini, ce qu'il a laissé de côté, ou rien */
+    void (*message)(const ReflowNoyau *noyau, uint32_t travail, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Ce que `lister` a trouvé jusqu'ici : une ligne `taille nom` pour chacun. Le nom d'un dossier
+     * finit par `/`. `ecrire` est appelée une fois. */
+    void (*contenu)(const ReflowNoyau *noyau, uint32_t travail, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+    /* Oublie ce travail, et l'arrête s'il n'est pas fini */
+    void (*fermer)(const ReflowNoyau *noyau, uint32_t travail);
+} ReflowArchives;
+
 enum { REFLOW_PAS_COMPILE, REFLOW_EN_COURS, REFLOW_COMPILE, REFLOW_ERREUR };
 
 /* `reflow.atelier` : compiler un module */
@@ -485,6 +513,10 @@ static inline const ReflowReseau *reflow_reseau(const ReflowNoyau *noyau) {
 
 static inline const ReflowFichiers *reflow_fichiers(const ReflowNoyau *noyau) {
     return (const ReflowFichiers *)noyau->piece(noyau, reflow_texte("reflow.fichiers"));
+}
+
+static inline const ReflowArchives *reflow_archives(const ReflowNoyau *noyau) {
+    return (const ReflowArchives *)noyau->piece(noyau, reflow_texte("reflow.archives"));
 }
 
 static inline const ReflowAtelier *reflow_atelier(const ReflowNoyau *noyau) {

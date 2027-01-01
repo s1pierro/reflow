@@ -342,6 +342,29 @@ r.fermer(lien);
 `erreur` dit pourquoi une connexion a échoué, `entete` lit un en-tête de la réponse. Vérifiez entre
 deux lectures si le module s'arrête.
 
+## Lire et créer des archives
+
+`noyau.archives()` ; en C, `reflow_archives(noyau)`. Il lit les `.zip`, `.tar` et `.tar.gz`, et crée
+des `.zip`. Le travail se fait dans un fil de Reflow : lancez-le, puis regardez où il en est à
+chaque dessin.
+
+```rust
+// Sur une touche ; 0 : il y en a déjà quatre
+self.travail = self.noyau.archives().extraire("/sdcard/Download/a.zip", "/sdcard/Download/a");
+
+// Dans `dessiner`
+let a = self.noyau.archives();
+match a.etat(self.travail) {
+    Avancement::EnCours => ui.paragraphe(&format!("{:.0} %", a.avance(self.travail).0 * 100.0)),
+    Avancement::Fini => ui.paragraphe("C'est fait."),
+    Avancement::Echec => ui.paragraphe(&a.message(self.travail)),
+}
+```
+
+`fermer` oublie un travail, et l'arrête s'il n'est pas fini : ce qu'il avait commencé est effacé. Le
+dossier ou l'archive à créer ne doit pas exister. Pour continuer sans fenêtre, dites-le par
+`arriere_plan(true)`.
+
 ## Quand la fenêtre se redessine
 
 Après un doigt sur elle, un changement de taille ou d'apparence, et quand le module appelle
@@ -376,7 +399,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 |---|---|
 | `calculatrice` | grand texte, rangées de boutons, deux surfaces découpées, état gardé |
 | `editeur` | texte long, annuler et rétablir, menus, questions, texte gardé dans l'état, fichier reçu, compiler un module (Rust) |
-| `explorateur` | fichiers, les ouvrir ailleurs, surfaces qui changent, actions, questions, travail dans un fil (Rust) |
+| `explorateur` | fichiers, les ouvrir ailleurs, archives, surfaces qui changent, actions, questions, travail dans un fil (Rust) |
 | `radio` | réseau, décodeur d'Android, son continu, sans fenêtre, liste (Rust) |
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |
 | `gestes` | les gestes, sur une surface graphique |

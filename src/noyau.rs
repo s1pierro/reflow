@@ -32,6 +32,7 @@ use crate::interface::{self, Element};
 use crate::mesure;
 use crate::pannes::{self, pendant, Constat};
 use crate::reseau::{self, Prise};
+use crate::archives::{self, Chantier};
 use crate::reveils;
 use crate::son::{self, Fichiers, Poste};
 use crate::surfaces::{Nature, Noeud, Parts};
@@ -116,6 +117,8 @@ struct Service {
     poste: Poste,
     /// Ses connexions.
     prise: Prise,
+    /// Ses archives en cours.
+    chantier: Chantier,
     /// Les réglages de départ de son module.
     depart: Depart,
 }
@@ -129,11 +132,12 @@ const CONTINUE: u32 = 1;
 const FINI: u32 = 2;
 
 impl Service {
-    /// L'exemplaire s'arrête : ses images, ses sons et ses connexions aussi.
+    /// L'exemplaire s'arrête : ses images, ses sons, ses connexions et ses archives aussi.
     fn rendre(&self) {
         self.carnet.fermer();
         self.poste.fermer();
         self.prise.fermer();
+        self.chantier.fermer();
     }
     /// Ce que le processeur graphique et le mixeur n'ont pas accepté.
     fn refuses(&self) -> Vec<String> {
@@ -159,6 +163,12 @@ pub unsafe fn prise<'a>(n: *const TableNoyau) -> &'a Prise {
     &(*(n as *const Service)).prise
 }
 
+/// # Safety
+/// `n` est la table donnée à un exemplaire qui vit encore.
+pub unsafe fn chantier<'a>(n: *const TableNoyau) -> &'a Chantier {
+    &(*(n as *const Service)).chantier
+}
+
 fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -174,6 +184,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
         "reflow.icones" => return &raw const crate::icones::TABLE as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
         "reflow.graphique" => return &raw const graphique::TABLE as *const c_void,
+        "reflow.archives" => return &raw const archives::TABLE as *const c_void,
         "reflow.reseau" => return &raw const reseau::TABLE as *const c_void,
         "reflow.son" => return &raw const son::TABLE as *const c_void,
         "reflow.tnt" => return &raw const tnt::TABLE as *const c_void,
@@ -346,7 +357,7 @@ impl Vivant {
             retenir,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), compiler: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &nommer(&c.nom, Some(table)), c.sons.clone(), place), prise: Prise::new(place), depart: c.depart.clone() }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), compiler: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &nommer(&c.nom, Some(table)), c.sons.clone(), place), prise: Prise::new(place), chantier: Chantier::new(place), depart: c.depart.clone() }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché

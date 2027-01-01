@@ -114,7 +114,7 @@ pub fn suivre(env: Option<*mut c_void>, travaux: &[Travail]) {
 }
 
 fn eveillee(d: &Dit) -> bool {
-    d.depuis.is_some_and(|t| t.elapsed() < CALME) || crate::son::actif() || crate::reseau::actif()
+    d.depuis.is_some_and(|t| t.elapsed() < CALME) || crate::son::actif() || crate::reseau::actif() || crate::archives::actif()
 }
 
 /// Pour le pilote.

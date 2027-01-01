@@ -1,7 +1,8 @@
 //! L'atelier : Reflow compile elle-même ses modules, sans Termux.
 //!
 //! - **Les outils** (rustc, clang, lld, bibliothèque standard, en-têtes) arrivent dans
-//!   une archive, `Reflow/outils.tar`, dépliée une fois dans le dossier privé.
+//!   une archive, `Reflow/outils.tar.gz`, dépliée une fois dans le dossier privé. Une `outils.tar`
+//!   d'avant la 2.13, non compressée, sert encore.
 //! - **Android interdit d'exécuter un fichier du dossier privé** : les programmes sont
 //!   ouverts par le chargeur du système, `/system/bin/linker64`. `rustc` lance lui-même
 //!   l'éditeur de liens : il passe par le relais livré dans l'APK (`src/bin/relais.rs`).
@@ -18,7 +19,7 @@
 use crate::archive;
 use crate::descriptif::{self, FICHIER};
 use crate::versions::{signature, Registre};
-use std::ffi::{c_char, c_int, c_void, CStr, CString, OsStr};
+use std::ffi::{c_char, c_int, c_void, CStr, OsStr};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,7 +28,6 @@ use std::time::{Duration, Instant};
 
 extern "C" {
     fn dladdr(adresse: *const c_void, info: *mut DlInfo) -> c_int;
-    fn statvfs(chemin: *const c_char, v: *mut u64) -> c_int;
 }
 
 #[repr(C)]
@@ -43,9 +43,7 @@ const CHARGEUR: &str = "/system/bin/linker64";
 /// Au-delà, une compilation est arrêtée.
 const LIMITE: Duration = Duration::from_secs(180);
 /// Ce qu'il faut faire quand les outils manquent, suivi du dossier où les mettre.
-const OU_PRENDRE: &str = "téléchargez outils.tar sur github.com/s1pierro/reflow, rubrique Releases, puis déposez-le dans";
-/// La place à garder libre en plus des outils dépliés.
-const RESERVE: u64 = 200 << 20;
+const OU_PRENDRE: &str = "téléchargez outils.tar.gz sur github.com/s1pierro/reflow, rubrique Releases, puis déposez-le dans";
 
 /// Le guide pour écrire un module, posé à côté du contrat.
 const GUIDE: (&str, &str) = ("guide.md", include_str!("../modules/guide.md"));
@@ -88,10 +86,10 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 9] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 39] = [("editeur", 0x73a5001bed1abb8b), ("calculatrice", 0xbe39e001cab85604), ("minuteur", 0x853ba01913d974fd), ("editeur", 0xdeaae6db40e7ba98), ("explorateur", 0x7e73435bbb9259d7), ("gestes", 0x98cdcc3018af0ca5), ("notes", 0x74a92f46ea9a6d68), ("pannes", 0x08e14b2e23c04cc4), ("radio", 0x4eb52f5be7f223e0), ("jeu", 0x8da3df1dedd398f6), ("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("gestes", 0x6a3c4ba0422090cc), ("minuteur", 0xad02461d395f0d16), ("jeu", 0x44565263ca030471), ("minuteur", 0x0c3d28ef9761264b), ("radio", 0xef46cabb21f5f24a), ("calculatrice", 0x5f373b4fffdc97ad)];
+const EXEMPLES_PASSES: [(&str, u64); 40] = [("editeur", 0x73a5001bed1abb8b), ("calculatrice", 0xbe39e001cab85604), ("minuteur", 0x853ba01913d974fd), ("editeur", 0xdeaae6db40e7ba98), ("explorateur", 0x7e73435bbb9259d7), ("gestes", 0x98cdcc3018af0ca5), ("notes", 0x74a92f46ea9a6d68), ("pannes", 0x08e14b2e23c04cc4), ("radio", 0x4eb52f5be7f223e0), ("jeu", 0x8da3df1dedd398f6), ("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("gestes", 0x6a3c4ba0422090cc), ("minuteur", 0xad02461d395f0d16), ("jeu", 0x44565263ca030471), ("minuteur", 0x0c3d28ef9761264b), ("radio", 0xef46cabb21f5f24a), ("calculatrice", 0x5f373b4fffdc97ad), ("explorateur", 0x8529d683785c8dad)];
 
 /// De même leurs descriptifs, chacun à part : on peut changer l'un sans l'autre.
-const DESCRIPTIFS_PASSES: [(&str, u64); 12] = [("calculatrice", 0x4ab616629b629d43), ("minuteur", 0x0fac6bf7223333a3), ("editeur", 0xe3c26b083b7b4e38), ("explorateur", 0x7bd6940554830ba3), ("gestes", 0xdba13bacf3481fdf), ("notes", 0x7eee4a7596a68e29), ("pannes", 0x0227bd1c2f1b6188), ("radio", 0x18008a9529567f0d), ("jeu", 0x5183e697373df200), ("minuteur", 0xf748e135190545c9), ("radio", 0xc10a8906bc881cba), ("jeu", 0xf3bba7474a903e97)];
+const DESCRIPTIFS_PASSES: [(&str, u64); 13] = [("calculatrice", 0x4ab616629b629d43), ("minuteur", 0x0fac6bf7223333a3), ("editeur", 0xe3c26b083b7b4e38), ("explorateur", 0x7bd6940554830ba3), ("gestes", 0xdba13bacf3481fdf), ("notes", 0x7eee4a7596a68e29), ("pannes", 0x0227bd1c2f1b6188), ("radio", 0x18008a9529567f0d), ("jeu", 0x5183e697373df200), ("minuteur", 0xf748e135190545c9), ("radio", 0xc10a8906bc881cba), ("jeu", 0xf3bba7474a903e97), ("explorateur", 0x5ca88e4c69bc00af)];
 
 /// Le dossier des données d'un module, comme les niveaux d'un jeu : on y ajoute et on y change des
 /// fichiers sans toucher au code, qui continue de suivre la version de Reflow.
@@ -194,7 +192,8 @@ impl Lieux {
         self.interne.join("modules")
     }
     pub fn archive(&self) -> PathBuf {
-        self.partage.join("outils.tar")
+        let (gz, tar) = (self.partage.join("outils.tar.gz"), self.partage.join("outils.tar"));
+        if !gz.exists() && tar.exists() { tar } else { gz }
     }
     pub fn sources(&self) -> PathBuf {
         self.partage.join("modules")
@@ -518,28 +517,27 @@ fn installer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String>
             None => Err(format!("les outils manquent : {OU_PRENDRE} {}", l.partage.display())),
         };
     }
-    let neuve = archive::premier(&archive, "version.txt")?.trim().to_string();
+    let rate = |e: String| format!("{} : {e}", archive.display());
+    let neuve = archive::premier(&archive, "version.txt").map_err(rate)?.trim().to_string();
     if la.as_ref() == Some(&neuve) {
         return Ok(());
     }
     dossier(&l.interne)?;
-    let total = std::fs::metadata(&archive).map_err(|e| e.to_string())?.len().max(1);
-    if let Some(libre) = place_libre(&l.interne).filter(|p| *p < total + RESERVE) {
-        return Err(format!("pas assez de place pour les outils : {} Mo libres, {} Mo nécessaires", libre >> 20, (total + RESERVE) >> 20));
-    }
     // Dépliés à côté, puis mis en place d'un coup : une installation coupée ne laisse
     // pas des outils à moitié là
     let neufs = l.interne.join("outils-neufs");
     let _ = std::fs::remove_dir_all(&neufs);
-    let mut dit = 101;
-    let r = archive::deplier(&archive, &neufs, |o| {
-        let p = o * 100 / total;
-        if p != dit {
-            dit = p;
+    let dit = std::cell::Cell::new(101);
+    let r = archive::deplier(&archive, &neufs, &|a| {
+        let p = (a.part * 100.0) as u32;
+        if dit.replace(p) != p {
             etape(etat, montrer, format!("installation des outils, {p} %"));
         }
+        true
     });
-    if let Err(e) = r {
+    // Un outil qui manquerait se verrait bien plus tard
+    let r = r.and_then(|b| if b.laisses == 0 { Ok(()) } else { Err("elle contient des liens".into()) });
+    if let Err(e) = r.map_err(rate) {
         let _ = std::fs::remove_dir_all(&neufs);
         return Err(e);
     }
@@ -547,13 +545,6 @@ fn installer(etat: &Mutex<Etat>, l: &Lieux, montrer: fn()) -> Result<(), String>
     std::fs::rename(&neufs, l.outils()).map_err(|e| format!("mise en place des outils : {e}"))?;
     verrou(etat).suivi.outils = Some(neuve);
     Ok(())
-}
-
-fn place_libre(p: &Path) -> Option<u64> {
-    let c = CString::new(p.to_string_lossy().as_bytes()).ok()?;
-    // struct statvfs : f_bsize, f_frsize, f_blocks, f_bfree, f_bavail… en 64 bits
-    let mut v = [0u64; 32];
-    (unsafe { statvfs(c.as_ptr(), v.as_mut_ptr()) } == 0).then(|| v[4].saturating_mul(v[1]))
 }
 
 /// L'empreinte de tous les fichiers d'un module, sauf son descriptif et ses données, dans l'ordre de
@@ -866,7 +857,7 @@ mod tests {
     }
 
     /// Toute la chaîne, avec les vrais outils (dans Termux) :
-    /// REFLOW_OUTILS=<outils.tar> REFLOW_RELAIS=<relais> cargo test chaine -- --ignored
+    /// REFLOW_OUTILS=<outils.tar.gz> REFLOW_RELAIS=<relais> cargo test chaine -- --ignored
     #[test]
     #[ignore]
     fn chaine_complete() {

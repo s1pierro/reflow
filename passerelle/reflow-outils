@@ -1,7 +1,7 @@
 #!/bin/bash
 # reflow-outils — prépare la trousse de compilation de Reflow (rustc, clang, lld, la
 # bibliothèque standard de Rust et les en-têtes d'Android) à partir des paquets de Termux,
-# depuis Debian : /sdcard/Reflow/outils.tar, que Reflow déplie dans son dossier privé.
+# depuis Debian : /sdcard/Reflow/outils.tar.gz, que Reflow déplie dans son dossier privé.
 # Une fois déplié, l'archive peut être effacée ; Reflow n'a plus besoin de Termux.
 # L'archive contient les licences de tout ce qu'elle réunit, et la liste des paquets d'origine.
 # Usage : reflow-outils [archive]
@@ -13,7 +13,7 @@ CIBLE=aarch64-linux-android
 ICI=$(dirname "$(readlink -f "$0")")
 PUBLIER=
 if [ "${1:-}" = --publier ]; then PUBLIER=1; shift; : "${1:?quelle archive ?}"; fi
-SORTIE="${1:-/sdcard/Reflow/outils.tar}"
+SORTIE="${1:-/sdcard/Reflow/outils.tar.gz}"
 D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
 mkdir -p "$D"/{bin,lib,lier} "$D/lib/rustlib/$CIBLE/lib" "$(dirname "$SORTIE")"
@@ -117,7 +117,7 @@ fi
 echo "$($P/bin/rustc --version | cut -d' ' -f1,2), clang ${CLANG##*-}, préparés le $(date '+%Y-%m-%d à %H:%M:%S')" > "$D/version.txt"
 # version.txt en premier : Reflow la lit sans parcourir l'archive
 rm -f "$SORTIE.partiel"
-tar --format=ustar --hard-dereference --owner=0 --group=0 -h -C "$D" -cf "$SORTIE.partiel" version.txt licences bin lib lier include
+tar --format=ustar --hard-dereference --owner=0 --group=0 -h -C "$D" -cf - version.txt licences bin lib lier include | gzip -6 -n > "$SORTIE.partiel"
 mv "$SORTIE.partiel" "$SORTIE"
 echo "ok"
 cat "$D/version.txt"

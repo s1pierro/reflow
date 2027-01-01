@@ -1,8 +1,8 @@
 //! Un explorateur de fichiers : parcourir, regarder, ouvrir avec un autre module, copier,
-//! déplacer, renommer, supprimer.
+//! déplacer, renommer, supprimer, compresser, extraire.
 //!
-//! Rien n'est jamais écrasé : une copie prend un nom libre, un déplacement aussi. Supprimer est
-//! définitif, donc toujours confirmé. Ce qui peut durer se fait dans un fil, et continue si l'on
+//! Rien n'est jamais écrasé : une copie prend un nom libre, un déplacement et une archive aussi.
+//! Supprimer est définitif, donc toujours confirmé. Ce qui peut durer se fait dans un fil, et continue si l'on
 //! ferme la fenêtre.
 #[path = "../contrat.rs"]
 mod contrat;
@@ -40,8 +40,12 @@ const BEAUCOUP: usize = 20;
 const COMPTE: usize = 2000;
 /// En dp : plus large, la fiche se met à côté de la liste.
 const LARGE: f32 = 640.0;
+/// Combien de lignes on montre du début d'un fichier, ou du contenu d'une archive.
+const APERCU: usize = 60;
+/// Les archives que Reflow sait extraire.
+const ARCHIVES: [&str; 4] = [".zip", ".tar.gz", ".tgz", ".tar"];
 
-const PLUS: [&str; 9] = [
+const PLUS: [&str; 10] = [
     "Nouveau dossier",
     "Trier par nom",
     "Trier par date",
@@ -50,9 +54,10 @@ const PLUS: [&str; 9] = [
     "Copier ce dossier",
     "Déplacer ce dossier",
     "Renommer ce dossier",
+    "Compresser ce dossier",
     "Supprimer ce dossier",
 ];
-const ACTIONS: [(&str, &str); 4] = [("copier", "Copier"), ("deplacer", "Déplacer"), ("", "Renommer"), ("supprimer", "Supprimer")];
+const ACTIONS: [(&str, &str); 5] = [("copier", "Copier"), ("deplacer", "Déplacer"), ("", "Renommer"), ("", "Compresser"), ("supprimer", "Supprimer")];
 
 struct Entree {
     nom: OsString,
@@ -110,6 +115,21 @@ fn existe(p: &Path) -> bool {
 /// Le même fichier, sous deux noms : le stockage d'Android ne distingue pas les majuscules.
 fn meme(a: &Path, b: &Path) -> bool {
     matches!((fs::symlink_metadata(a), fs::symlink_metadata(b)), (Ok(a), Ok(b)) if (a.dev(), a.ino()) == (b.dev(), b.ino()))
+}
+
+/// Le nom d'une archive sans sa fin : « photos » pour « photos.tar.gz » ; rien si ce n'en est pas une.
+fn sans_archive(nom: &str) -> Option<&str> {
+    let fin = ARCHIVES.iter().find(|f| nom.to_ascii_lowercase().ends_with(*f))?;
+    Some(&nom[..nom.len() - fin.len()]).filter(|n| !n.is_empty())
+}
+
+/// Un nom libre dans ce dossier, pour un autre dossier : « v1.2 », sinon « v1.2 (2) ».
+fn dossier_libre(dossier: &Path, nom: &str) -> PathBuf {
+    let p = dossier.join(nom);
+    if !existe(&p) {
+        return p;
+    }
+    (2..).map(|n| dossier.join(format!("{nom} ({n})"))).find(|p| !existe(p)).unwrap()
 }
 
 /// Un nom libre dans ce dossier : « photo.jpg », sinon « photo (2).jpg ».
@@ -186,15 +206,17 @@ fn apercu(p: &Path) -> String {
         Err(e) if e.valid_up_to() + 4 > d.len() => std::str::from_utf8(&d[..e.valid_up_to()]).unwrap_or_default(),
         Err(_) => return String::new(),
     };
-    let lignes: Vec<String> = t.lines().take(60).map(|l| l.chars().take(300).collect()).collect();
+    let lignes: Vec<String> = t.lines().take(APERCU).map(|l| l.chars().take(300).collect()).collect();
     lignes.join("\n")
 }
 
-// ---- Le travail : copier, déplacer, supprimer ----
+// ---- Le travail : copier, déplacer, supprimer, compresser, extraire ----
 
 enum Tache {
     Copier { quoi: PathBuf, dans: PathBuf, deplacer: bool },
     Supprimer(PathBuf),
+    Compresser(PathBuf),
+    Extraire(PathBuf),
 }
 
 #[derive(Default)]
@@ -218,6 +240,8 @@ struct Ouvrier {
     deplace: bool,
     fichiers: usize,
     octets: u64,
+    /// La part faite, sur cent, quand on la connaît.
+    part: Option<u32>,
     dernier: Instant,
 }
 
@@ -230,6 +254,7 @@ impl Ouvrier {
         if self.dernier.elapsed() > Duration::from_millis(250) {
             self.dernier = Instant::now();
             let dit = match (self.fichiers, self.octets) {
+                (n, _) if self.part.is_some() => format!("{} : {} %{}", self.verbe, self.part.unwrap_or(0), if n > 1 { format!(", {n} fichiers") } else { String::new() }),
                 (0 | 1, 0) => format!("{}…", self.verbe),
                 (0 | 1, o) => format!("{} : {}", self.verbe, taille(o)),
                 (n, 0) => format!("{} : {n} fichiers", self.verbe),
@@ -296,8 +321,57 @@ impl Ouvrier {
         Ok(())
     }
 
+    /// Suit un travail confié à Reflow. Rend ce qu'il dit à la fin.
+    fn suivre(&mut self, travail: u32) -> Result<String, String> {
+        let a = self.noyau.archives();
+        if travail == 0 {
+            return Err("trop d'archives sont en cours".into());
+        }
+        loop {
+            let etat = a.etat(travail);
+            let (part, fichiers, octets) = a.avance(travail);
+            (self.part, self.fichiers, self.octets) = (Some((part * 100.0) as u32), fichiers as usize, octets);
+            if etat != Avancement::EnCours {
+                let dit = a.message(travail);
+                a.fermer(travail);
+                return if etat == Avancement::Fini { Ok(dit) } else { Err(dit) };
+            }
+            if self.avancer().is_err() {
+                // Reflow efface lui-même ce qu'il avait commencé
+                a.fermer(travail);
+                return Err("arrêté".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// « : 12 fichiers », et ce que Reflow a laissé de côté.
+    fn compte(&self, dit: &str) -> String {
+        let n = self.fichiers;
+        format!(" : {n} fichier{}{}{dit}", if n > 1 { "s" } else { "" }, if dit.is_empty() { "" } else { ", " })
+    }
+
     fn faire(&mut self, t: &Tache) -> String {
         match t {
+            Tache::Compresser(p) => {
+                let (nom, dans) = (nom_de(p), p.parent().unwrap_or(Path::new(RACINE)));
+                let ou = if dans == Path::new(RACINE) { "Tablette".into() } else { nom_de(dans) };
+                let vers = libre(dans, OsStr::new(&format!("{nom}.zip")));
+                let travail = self.noyau.archives().compresser(&p.to_string_lossy(), &vers.to_string_lossy());
+                match self.suivre(travail) {
+                    Ok(dit) => format!("« {} » est créé dans « {} »{}.", nom_de(&vers), ou, self.compte(&dit)),
+                    Err(e) => format!("« {nom} » n'est pas compressé : {e}."),
+                }
+            }
+            Tache::Extraire(p) => {
+                let nom = nom_de(p);
+                let vers = dossier_libre(p.parent().unwrap_or(Path::new(RACINE)), sans_archive(&nom).unwrap_or("archive"));
+                let travail = self.noyau.archives().extraire(&p.to_string_lossy(), &vers.to_string_lossy());
+                match self.suivre(travail) {
+                    Ok(dit) => format!("« {nom} » est extrait dans le dossier « {} »{}.", nom_de(&vers), self.compte(&dit)),
+                    Err(e) => format!("« {nom} » n'est pas extrait : {e}."),
+                }
+            }
             Tache::Supprimer(p) => match self.supprimer(p) {
                 Ok(()) => format!("« {} » est supprimé.", nom_de(p)),
                 Err(e) => format!("« {} » n'est pas supprimé en entier : {}.", nom_de(p), expliquer(&e)),
@@ -353,6 +427,8 @@ struct Explorateur {
     choisi: Option<OsString>,
     details: String,
     apercu: String,
+    /// La lecture de ce que contient l'archive choisie.
+    lecture: Option<u32>,
     saisie: Option<Saisie>,
     nom: String,
     tampon: Option<Tampon>,
@@ -380,6 +456,7 @@ impl Explorateur {
     fn aller(&mut self, p: PathBuf) {
         self.dossier = p;
         (self.choisi, self.saisie) = (None, None);
+        self.fin_lecture();
         self.filtre.clear();
         self.message.clear();
         self.montrees = PAGE;
@@ -430,6 +507,7 @@ impl Explorateur {
         });
         if self.choisi.as_ref().is_some_and(|c| !self.entrees.iter().any(|e| e.nom == *c)) {
             self.choisi = None;
+            self.fin_lecture();
         }
         self.dire();
         self.disposer();
@@ -467,15 +545,48 @@ impl Explorateur {
     fn choisir(&mut self, nom: Option<OsString>) {
         self.saisie = None;
         self.choisi = nom;
+        self.fin_lecture();
         if let Some(n) = &self.choisi {
             let p = self.dossier.join(n);
             self.details = match fs::metadata(&p) {
                 Ok(m) => format!("{} · {}", taille(m.len()), m.modified().map_or(String::new(), date)),
                 Err(e) => format!("Illisible : {}.", expliquer(&e)),
             };
-            self.apercu = apercu(&p);
+            if sans_archive(&nom_de(&p)).is_some() {
+                self.apercu.clear();
+                self.lecture = Some(self.noyau.archives().lister(&p.to_string_lossy())).filter(|t| *t > 0);
+            } else {
+                self.apercu = apercu(&p);
+            }
         }
         self.disposer();
+    }
+
+    fn fin_lecture(&mut self) {
+        if let Some(t) = self.lecture.take() {
+            self.noyau.archives().fermer(t);
+        }
+    }
+
+    /// Montre les premiers noms de l'archive, sans attendre les autres.
+    fn lire_archive(&mut self) {
+        let Some(t) = self.lecture else { return };
+        let a = self.noyau.archives();
+        // L'état d'abord : ce qui arrive entre les deux n'est pas perdu
+        let etat = a.etat(t);
+        let l = a.contenu(t);
+        let mut lignes: Vec<String> = l.iter().take(APERCU).map(|(n, nom)| if nom.ends_with('/') { nom.clone() } else { format!("{nom} · {}", taille(*n)) }).collect();
+        match etat {
+            Avancement::Echec => lignes.push(format!("Illisible : {}.", a.message(t))),
+            Avancement::Fini if l.len() > APERCU => lignes.push(format!("et {} autres", l.len() - APERCU)),
+            Avancement::EnCours if l.len() > APERCU => lignes.push("et d'autres".into()),
+            Avancement::EnCours if l.is_empty() => lignes.push("Lecture…".into()),
+            _ => {}
+        }
+        self.apercu = lignes.join("\n");
+        if etat != Avancement::EnCours || l.len() > APERCU {
+            self.fin_lecture();
+        }
     }
 
     fn demander_nom(&mut self, s: Saisie) {
@@ -559,6 +670,8 @@ impl Explorateur {
             Tache::Supprimer(_) => "Suppression",
             Tache::Copier { deplacer: true, .. } => "Déplacement",
             Tache::Copier { .. } => "Copie",
+            Tache::Compresser(_) => "Compression",
+            Tache::Extraire(_) => "Extraction",
         };
         *verrou(&self.suivi.dit) = format!("{verbe}…");
         self.suivi.arret.store(false, Relaxed);
@@ -567,7 +680,7 @@ impl Explorateur {
         let (noyau, suivi) = (self.noyau, self.suivi.clone());
         self.fil = Some(std::thread::spawn(move || {
             garder(noyau, || (), || {
-                let mut o = Ouvrier { noyau, suivi: suivi.clone(), verbe, deplace: matches!(t, Tache::Copier { deplacer: true, .. }), fichiers: 0, octets: 0, dernier: Instant::now() };
+                let mut o = Ouvrier { noyau, suivi: suivi.clone(), verbe, deplace: matches!(t, Tache::Copier { deplacer: true, .. }), fichiers: 0, octets: 0, part: None, dernier: Instant::now() };
                 let bilan = o.faire(&t);
                 noyau.ligne(&bilan);
                 *verrou(&suivi.bilan) = Some(bilan);
@@ -606,6 +719,8 @@ impl Explorateur {
             1 | 2 if self.garde(&p) => self.message = "Ce dossier est nécessaire à la tablette ou à Reflow : il reste où il est.".into(),
             1 => self.emporter(p, true),
             2 => self.demander_nom(Saisie::Renommer(p)),
+            3 if self.racine(&p) => self.message = "L'archive n'aurait pas de place à côté : choisissez un dossier plus petit.".into(),
+            3 => self.lancer(Tache::Compresser(p)),
             _ => self.condamner(p),
         }
     }
@@ -722,6 +837,7 @@ impl Explorateur {
     }
 
     fn fiche(&mut self, ui: Interface) {
+        self.lire_archive();
         if let Some(s) = &self.saisie {
             let (titre, oui) = match s {
                 Saisie::Nouveau => ("Nouveau dossier", "Créer"),
@@ -747,9 +863,11 @@ impl Explorateur {
         let p = self.dossier.join(nom);
         ui.paragraphe(&nom_de(&p));
         ui.paragraphe(&self.details);
-        // D'autres modules savent peut-être l'ouvrir
-        let ouvreurs = p.to_str().map_or(Vec::new(), |c| self.noyau.ouvreurs(c));
-        ui.rangee(if ouvreurs.is_empty() { &[3.0, 1.0] } else { &[3.0, 2.0, 1.0] });
+        let archive = sans_archive(&nom_de(&p)).is_some();
+        // D'autres modules savent peut-être l'ouvrir ; une archive s'extrait d'ici
+        let ouvreurs = p.to_str().filter(|_| !archive).map_or(Vec::new(), |c| self.noyau.ouvreurs(c));
+        ui.rangee(if ouvreurs.is_empty() && !archive { &[3.0, 1.0] } else { &[3.0, 2.0, 1.0] });
+        let extraire = archive && ui.bouton("Extraire");
         let ouvrir = match ouvreurs.as_slice() {
             [] => None,
             [(_, titre)] => ui.bouton(&format!("Ouvrir : {titre}")).then_some(0),
@@ -757,10 +875,12 @@ impl Explorateur {
         };
         let (action, fermer) = (ui.menu_icones("Actions", &ACTIONS), ui.bouton_icone("fermer", ""));
         if !self.apercu.is_empty() {
-            ui.section("Début du fichier");
+            ui.section(if archive { "Contenu" } else { "Début du fichier" });
             ui.paragraphe(&self.apercu);
         }
-        if let Some((nom, _)) = ouvrir.and_then(|i| ouvreurs.get(i)) {
+        if extraire {
+            self.lancer(Tache::Extraire(p));
+        } else if let Some((nom, _)) = ouvrir.and_then(|i| ouvreurs.get(i)) {
             self.noyau.ouvrir(p.to_str().unwrap_or_default(), nom);
         } else if let Some(a) = action {
             self.agir(a, p);
@@ -797,6 +917,7 @@ impl Module for Explorateur {
             choisi: None,
             details: String::new(),
             apercu: String::new(),
+            lecture: None,
             saisie: None,
             nom: String::new(),
             tampon: None,

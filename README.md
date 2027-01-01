@@ -31,7 +31,7 @@ servir, il suffit de [télécharger deux fichiers](#installer).
 |---|---|---|
 | Calculatrice | Rust | les quatre opérations, et les calculs précédents à reprendre |
 | Éditeur | Rust | écrire du texte, et des modules que l'on compile sans quitter Reflow |
-| Explorateur | Rust | parcourir les fichiers de la tablette, les ouvrir et les ranger |
+| Explorateur | Rust | parcourir les fichiers de la tablette, les ouvrir, les ranger, et faire ou défaire des archives |
 | Minuteur | C | un compte à rebours, qui sonne même sans fenêtre |
 | Clavier de notes | Rust | un clavier de musique, à plusieurs doigts |
 | Radio | Rust | les radios d'Internet, même écran éteint |
@@ -44,12 +44,12 @@ Ils servent aussi d'exemples. Leurs sources sont posées dans `/sdcard/Reflow/mo
 
 ## Installer
 
-Il faut une tablette ou un téléphone arm64, sous Android 8 ou plus récent, et 1,1 Go de libre le
-temps de l'installation. Reflow en garde ensuite un peu moins de la moitié.
+Il faut une tablette ou un téléphone arm64, sous Android 8 ou plus récent, et 800 Mo de libre le
+temps de l'installation. Reflow en garde ensuite un peu plus de la moitié.
 
 1. **Téléchargez** l'APK de la
    [dernière version publiée](https://github.com/s1pierro/reflow/releases/latest), et
-   [`outils.tar`](https://github.com/s1pierro/reflow/releases/download/v2.12.2/outils.tar) (430 Mo).
+   [`outils.tar.gz`](https://github.com/s1pierro/reflow/releases/download/v2.13/outils.tar.gz) (133 Mo).
    Cette archive contient les compilateurs : sans elle, Reflow ne peut charger aucun module.
 2. **Installez l'APK.** Android demande d'abord d'autoriser l'installation depuis votre navigateur
    ou votre gestionnaire de fichiers. Google Play Protect peut ensuite afficher « Appli non
@@ -57,11 +57,12 @@ temps de l'installation. Reflow en garde ensuite un peu moins de la moitié.
    continuer, touchez « Installer quand même », car « OK » annule l'installation.
 3. **Ouvrez Reflow** et accordez-lui l'accès à tous les fichiers : ses réglages et les sources des
    modules sont dans le dossier `Reflow` du stockage partagé.
-4. **Déplacez `outils.tar`** dans ce dossier `Reflow`, avec votre gestionnaire de fichiers.
+4. **Déplacez `outils.tar.gz`** dans ce dossier `Reflow`, avec votre gestionnaire de fichiers, sans
+   la décompresser.
 5. Dans Reflow, touchez l'icône en bas à gauche, puis **Modules**, puis **« Compiler et charger »**.
    Le bouton dit où en est l'installation. Les modules apparaissent ensuite dans le menu démarrer.
 
-Vous pouvez alors effacer `outils.tar` : Reflow en garde le contenu dans son dossier privé. Les
+Vous pouvez alors effacer `outils.tar.gz` : Reflow en garde le contenu dans son dossier privé. Les
 licences de ces outils sont dans l'archive, dossier `licences`.
 
 ## Construire Reflow soi-même
@@ -85,7 +86,7 @@ d'abord désinstaller celle-ci. Le [tutoriel](docs/tutoriel.md) explique chaque 
 pour exemple.
 
 **Les outils de compilation**, si vous ne voulez pas de l'archive publiée. Le script
-`passerelle/reflow-outils` les prend dans Termux et écrit `/sdcard/Reflow/outils.tar` :
+`passerelle/reflow-outils` les prend dans Termux et écrit `/sdcard/Reflow/outils.tar.gz` :
 
 ```bash
 pkg install rust clang lld ndk-sysroot

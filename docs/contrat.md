@@ -904,6 +904,30 @@ y est facultatif. Son nom n'y est pas : c'est celui du dossier.
 - **Ni dépendances ni permissions.** Aucun module n'a besoin d'un autre, et Reflow ne sait pas
   interdire le réseau ou les fichiers à du code compilé : l'écrire promettrait ce qui n'est pas.
 
+## 14. Les archives
+
+La pièce du système `reflow.archives` liste, extrait et crée des archives.
+
+| Format | Lire | Créer |
+|---|---|---|
+| `.zip` | oui, sauf protégé par un mot de passe | oui |
+| `.tar.gz`, `.tgz`, `.tar` | oui | non |
+
+- **Un travail rend aussitôt un numéro**, et se fait dans un fil de Reflow. `etat` et `avance`
+  disent où il en est ; la fenêtre se redessine quatre fois par seconde au plus.
+- **Rien n'est jamais écrasé** : le dossier ou l'archive à créer ne doit pas exister.
+- **Rien ne reste à moitié** : un travail qui échoue, qu'on ferme, ou dont l'exemplaire s'arrête
+  efface ce qu'il avait commencé. Un dossier s'appelle `….partiel` tant qu'il n'est pas complet ;
+  il ne peut en rester un que si Android arrête Reflow à ce moment-là.
+- **Une archive n'est pas crue sur parole** : un fichier qui sortirait du dossier la fait refuser
+  tout entière, les liens sont laissés de côté, les sommes de contrôle sont vérifiées, et le travail
+  s'arrête avant qu'il ne reste moins de 200 Mo sur l'appareil.
+- **Pas de dossier dans un dossier du même nom** : `photos.zip` qui ne contient que `photos/` en
+  donne un seul.
+- Un exemplaire en a quatre ouverts au plus.
+
+La compression elle-même vient d'Android, qui prête `libz.so` à toutes les applications.
+
 ## L'ordre d'écriture
 
 Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
@@ -941,5 +965,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.10 | suite du 6 | `arreter` : le bouton « Arrêter » de la notification ; les niveaux d'un jeu ne comptent plus dans son code | couper la radio depuis une autre application |
 | 2.11 | hors contrat | les crédits dans le panneau Préférences ; l'icône de Reflow pour le menu démarrer, où se rangent aussi les panneaux Modules et Préférences | savoir de qui viennent les icônes |
 | 2.12 | suite du 3 | un curseur ne se règle plus quand on fait défiler la page, et prend toute la largeur | parcourir les Préférences sans rien changer |
+| 2.13 | 14 | lister, extraire et créer des archives ; les outils arrivent compressés | compresser un dossier dans l'explorateur, et le retrouver |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.
