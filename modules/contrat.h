@@ -60,7 +60,9 @@ typedef struct {
 
 typedef struct {
     uint32_t contrat, taille;
-    /* `nom` est celui du dossier du module */
+    /* Ces trois-là, les options et les types se disent plutôt dans `module.json`, à côté du code,
+     * qui l'emporte sur eux (`guide.md`) : laissez-les vides. `nom`, s'il est donné, est celui du
+     * dossier du module. */
     ReflowTexte nom, titre, version;
     /* Rend NULL pour refuser */
     ReflowExemplaire *(*creer)(const ReflowNoyau *noyau, ReflowTexte etat);

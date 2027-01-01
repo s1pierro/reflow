@@ -20,6 +20,7 @@
 //! un exemplaire abandonné, qu'un de ses fils pourrait encore lire.
 
 use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
+use crate::descriptif::{self, Descriptif};
 use crate::compilation;
 use crate::contrat::{Ecrire, TableApplet, TableAtelier, TableFenetre, TableFichiers, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
 use crate::draw::{Morceau, Rect};
@@ -344,7 +345,7 @@ impl Vivant {
             retenir,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), compiler: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &unsafe { table.titre.lire() }, c.sons.clone(), place), prise: Prise::new(place), depart: c.depart.clone() }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), compiler: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &nommer(&c.nom, Some(table)), c.sons.clone(), place), prise: Prise::new(place), depart: c.depart.clone() }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -520,6 +521,8 @@ struct Charge {
 struct Module {
     nom: String,
     charge: Option<Charge>,
+    /// Celle que disait le descriptif de ce qui est chargé ; vide s'il ne disait rien.
+    version: String,
     /// Leurs textes, relus à chaque livraison ; les exemplaires les partagent. De même ses sons.
     nuanceurs: Nuanceurs,
     sons: Fichiers,
@@ -533,6 +536,14 @@ struct Module {
     banni: Option<(u64, String)>,
     /// Depuis quand la version en place l'est.
     depuis: Option<Instant>,
+}
+
+impl Module {
+    /// La version qui tourne ; vide s'il n'est pas chargé, ou s'il ne la dit pas.
+    fn version(&self) -> String {
+        let Some(c) = &self.charge else { return String::new() };
+        if self.version.is_empty() { unsafe { c.table.version.lire() } } else { self.version.clone() }
+    }
 }
 
 /// Une version a fait ses preuves quand elle a tourné ce temps sans panne.
@@ -565,8 +576,11 @@ pub struct VueExemplaire {
 pub struct VueModule {
     pub nom: String,
     pub titre: String,
-    /// Vide si le module n'est pas chargé.
+    /// Vide si le module n'est pas chargé, ou s'il ne la dit pas.
     pub version: String,
+    pub descriptif: Descriptif,
+    /// Ce qui ne va pas dans son descriptif.
+    pub faute: Option<String>,
     pub charge: bool,
     pub pieces: Vec<String>,
     pub dit: String,
@@ -579,7 +593,7 @@ pub struct VueModule {
 impl VueModule {
     /// Il y a quelque chose à corriger ou à relancer.
     pub fn probleme(&self) -> bool {
-        self.erreur.is_some() || self.exemplaires.iter().any(|e| e.panne.is_some() || e.refus.is_some() || !e.refuses.is_empty())
+        self.erreur.is_some() || self.faute.is_some() || self.exemplaires.iter().any(|e| e.panne.is_some() || e.refus.is_some() || !e.refuses.is_empty())
     }
 
     /// En deux mots, le plus grave d'abord ; vide s'il n'y a rien à dire.
@@ -797,12 +811,13 @@ impl Noyau {
 
     /// Oublie les modules dont le dossier a disparu, sauf ceux qui tournent encore.
     pub fn oublier(&mut self, existe: impl Fn(&str) -> bool) {
-        self.modules.retain(|m| m.charge.is_some() || !m.exemplaires.is_empty() || existe(&m.nom));
+        self.modules.retain(|m| !m.exemplaires.is_empty() || existe(&m.nom));
+        self.publier();
     }
 
     fn module(&mut self, nom: &str) -> &mut Module {
         let i = self.modules.iter().position(|m| m.nom == nom).unwrap_or_else(|| {
-            self.modules.push(Module { nom: nom.into(), charge: None, nuanceurs: Nuanceurs::default(), sons: Fichiers::default(), depart: Depart::default(), exemplaires: Vec::new(), dit: String::new(), erreur: None, banni: None, depuis: None });
+            self.modules.push(Module { nom: nom.into(), charge: None, version: String::new(), nuanceurs: Nuanceurs::default(), sons: Fichiers::default(), depart: Depart::default(), exemplaires: Vec::new(), dit: String::new(), erreur: None, banni: None, depuis: None });
             self.modules.len() - 1
         });
         &mut self.modules[i]
@@ -852,8 +867,10 @@ impl Noyau {
         let bilan = match r.and_then(|o| self.installer(&l.module, o)) {
             Ok(mut quoi) => {
                 self.versions.installer(&l.module, jeu);
+                self.versions.numeroter(&l.module, &l.version);
                 self.versions.ecrire();
                 let m = self.module(&l.module);
+                m.version = l.version;
                 m.banni = None;
                 if quoi != INCHANGE {
                     m.depuis = Some(Instant::now());
@@ -983,12 +1000,18 @@ impl Noyau {
         Ok(if premiere { "Module chargé." } else { "Module remplacé, état repris." }.to_string())
     }
 
+    /// Un descriptif a changé : les titres, et ce que les modules ouvrent.
+    pub fn decrire(&mut self) {
+        self.publier();
+        self.redessiner();
+    }
+
     /// Fait savoir quels modules chargés ouvrent des fichiers.
     fn publier(&self) {
         let charges = self.modules.iter().filter_map(|m| m.charge.as_ref());
         // Une table d'avant la 2.0 s'arrête avant ses types
-        let connus = charges.filter(|c| c.table.taille as usize >= std::mem::offset_of!(TableModule, ouvre) + std::mem::size_of::<Texte>());
-        let ouvreurs = connus.map(|c| unsafe { Ouvreur { nom: c.nom.clone(), titre: c.table.titre.lire().replace('\n', " "), types: c.table.ouvre.lire() } });
+        let dits = |c: &Charge| if c.table.taille as usize >= std::mem::offset_of!(TableModule, ouvre) + std::mem::size_of::<Texte>() { unsafe { c.table.ouvre.lire() } } else { String::new() };
+        let ouvreurs = charges.map(|c| Ouvreur { nom: c.nom.clone(), titre: nommer(&c.nom, Some(c.table)).replace('\n', " "), types: descriptif::de(&c.nom).ouvre.unwrap_or_else(|| dits(c)) });
         fichiers::publier(ouvreurs.filter(|o| !o.types.trim().is_empty()).collect());
     }
 
@@ -1017,7 +1040,8 @@ impl Noyau {
         let m = self.modules.iter().find(|m| m.nom == nom)?;
         let t = m.charge.as_ref()?.table;
         // Une table d'avant la 1.6 s'arrête avant ses options
-        let unique = t.taille as usize >= std::mem::offset_of!(TableModule, options) + std::mem::size_of::<u32>() && t.options & UNIQUE != 0;
+        let dit = || t.taille as usize >= std::mem::offset_of!(TableModule, options) + std::mem::size_of::<u32>() && t.options & UNIQUE != 0;
+        let unique = descriptif::de(nom).unique.unwrap_or_else(dit);
         m.exemplaires.first().filter(|_| unique).map(|e| (m.nom.clone(), e.numero))
     }
 
@@ -1209,15 +1233,18 @@ impl Noyau {
         let charges = self.modules.iter().filter_map(|m| Some((m, m.charge.as_ref()?)));
         let mut l: Vec<Modele> = charges
             .map(|(m, c)| {
-                let (titre, version) = unsafe { (c.table.titre.lire(), c.table.version.lire()) };
                 let n = m.exemplaires.iter().filter(|e| e.a_fenetre()).count();
                 let ouvert = match n {
-                    0 if m.exemplaires.iter().any(|e| e.vivant.is_some()) => " · sans fenêtre".into(),
+                    0 if m.exemplaires.iter().any(|e| e.vivant.is_some()) => "sans fenêtre".into(),
                     0 => String::new(),
-                    1 => " · 1 fenêtre".into(),
-                    n => format!(" · {n} fenêtres"),
+                    1 => "1 fenêtre".into(),
+                    n => format!("{n} fenêtres"),
                 };
-                Modele { nom: m.nom.clone(), titre, legende: format!("Version {version}{ouvert}") }
+                let legende = match (descriptif::de(&m.nom).description, m.version()) {
+                    (d, v) if d.is_empty() && !v.is_empty() => format!("Version {v}"),
+                    (d, _) => d,
+                };
+                Modele { nom: m.nom.clone(), titre: nommer(&m.nom, Some(c.table)), legende, ouvert }
             })
             .collect();
         l.sort_by_key(|m| m.titre.to_lowercase());
@@ -1232,7 +1259,7 @@ impl Noyau {
     /// Ce que montre la barre d'une fenêtre. Le numéro n'est dit que s'il distingue.
     pub fn titre(&self, c: &Cle) -> Titre {
         let m = self.modules.iter().find(|m| m.nom == c.0);
-        let nom = m.and_then(|m| m.charge.as_ref()).map_or(c.0.clone(), |h| unsafe { h.table.titre.lire() });
+        let nom = nommer(&c.0, m.and_then(|m| m.charge.as_ref()).map(|h| h.table));
         let e = m.and_then(|m| m.exemplaires.iter().find(|e| e.numero == c.1));
         Titre {
             nom: if m.is_some_and(|m| m.exemplaires.len() > 1) { format!("{nom} {}", c.1) } else { nom },
@@ -1472,8 +1499,10 @@ impl Noyau {
             .iter()
             .map(|m| VueModule {
                 nom: m.nom.clone(),
-                titre: m.charge.as_ref().map_or(m.nom.clone(), |c| unsafe { c.table.titre.lire() }),
-                version: m.charge.as_ref().map_or(String::new(), |c| unsafe { c.table.version.lire() }),
+                titre: nommer(&m.nom, m.charge.as_ref().map(|c| c.table)),
+                version: m.version(),
+                descriptif: descriptif::de(&m.nom),
+                faute: descriptif::faute(&m.nom),
                 charge: m.charge.is_some(),
                 pieces: m.charge.as_ref().map_or(Vec::new(), |c| c.pieces.read().unwrap_or_else(|p| p.into_inner()).iter().map(|p| p.nom.clone()).collect()),
                 dit: m.dit.clone(),
@@ -1489,7 +1518,7 @@ impl Noyau {
         let mut r = self.arret.as_ref().map_or(String::new(), |a| format!("dernier arrêt : {}\n", a.replace('\n', "\n  ")));
         for m in self.vues() {
             r += &format!("module {} ", m.nom);
-            r += &if m.charge { format!("chargé ({}, version {})", m.titre, m.version) } else { format!("déchargé ({})", m.titre) };
+            r += &if m.charge { format!("chargé ({}, version {})", m.titre, if m.version.is_empty() { "?" } else { &m.version }) } else { format!("déchargé ({})", m.titre) };
             if !m.pieces.is_empty() {
                 r += &format!(", pièces : {}", m.pieces.join(", "));
             }
@@ -1502,6 +1531,9 @@ impl Noyau {
             }
             if let Some(e) = &m.erreur {
                 r += &format!("  erreur : {}\n", e.replace('\n', "\n    "));
+            }
+            if let Some(f) = &m.faute {
+                r += &format!("  descriptif : {f}\n");
             }
             for e in &m.exemplaires {
                 r += &match &e.panne {
@@ -1584,6 +1616,12 @@ fn lire_espace(t: &str) -> Vec<(String, u32, String)> {
     r
 }
 
+/// Le titre d'un module : celui de son descriptif, sinon celui de son code, sinon son nom.
+fn nommer(nom: &str, table: Option<&TableModule>) -> String {
+    let code = || table.map(|t| unsafe { t.titre.lire() }).filter(|t| !t.is_empty());
+    descriptif::titre(nom).or_else(code).unwrap_or_else(|| nom.into())
+}
+
 fn verifier(contrat: u32, taille: usize, attendue: usize, dit: Texte, nom: &str) -> Result<(), String> {
     if contrat != CONTRAT {
         return Err(format!("contrat {contrat} ; cette version de Reflow attend le {CONTRAT}"));
@@ -1592,7 +1630,7 @@ fn verifier(contrat: u32, taille: usize, attendue: usize, dit: Texte, nom: &str)
         return Err(format!("table de {taille} octets au lieu de {attendue}"));
     }
     let dit = unsafe { dit.lire() };
-    if dit != nom {
+    if !dit.is_empty() && dit != nom {
         return Err(format!("il se nomme « {dit} » dans son code, mais « {nom} » sur le disque"));
     }
     Ok(())

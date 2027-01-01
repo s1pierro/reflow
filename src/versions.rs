@@ -30,6 +30,9 @@ pub struct Versions {
     /// Elle a tourné quelque temps sans panne : c'est elle qu'on gardera.
     pub marche: bool,
     pub precedente: Jeu,
+    /// Ce que le descriptif disait de l'une et de l'autre ; vide s'il ne disait rien.
+    pub version: String,
+    pub avant: String,
     /// Les sources qu'on ne compile plus, parce qu'on est revenu à la version d'avant.
     pub ecartee: Option<u64>,
 }
@@ -60,6 +63,8 @@ impl Registre {
             match cle {
                 "actuelle" => v.actuelle = lire_jeu(valeur, dossier),
                 "precedente" => v.precedente = lire_jeu(valeur, dossier),
+                "version" => v.version = valeur.into(),
+                "avant" => v.avant = valeur.into(),
                 "marche" => v.marche = valeur == "oui",
                 "ecartee" => v.ecartee = u64::from_str_radix(valeur, 16).ok(),
                 _ => {}
@@ -74,6 +79,9 @@ impl Registre {
         let mut t = String::new();
         for (nom, v) in &self.modules {
             t += &format!("[{nom} {CONTRAT}]\nactuelle = {}\nmarche = {}\nprecedente = {}\n", ecrire_jeu(&v.actuelle), if v.marche { "oui" } else { "non" }, ecrire_jeu(&v.precedente));
+            for (cle, dit) in [("version", &v.version), ("avant", &v.avant)].into_iter().filter(|x| !x.1.is_empty()) {
+                t += &format!("{cle} = {dit}\n");
+            }
             if let Some(e) = v.ecartee {
                 t += &format!("ecartee = {e:x}\n");
             }
@@ -104,11 +112,25 @@ impl Registre {
         let ancienne = std::mem::replace(&mut v.actuelle, j);
         if v.marche && !ancienne.is_empty() {
             v.precedente = ancienne;
+            v.avant = std::mem::take(&mut v.version);
         } else if meme {
             v.precedente.clear();
+            v.avant.clear();
         }
         (v.marche, v.ecartee) = (false, None);
         self.change = true;
+    }
+
+    /// Le numéro que donne le descriptif de la version en place.
+    pub fn numeroter(&mut self, nom: &str, version: &str) {
+        if let Some(v) = self.modules.get_mut(nom).filter(|v| v.version != version) {
+            v.version = version.into();
+            self.change = true;
+        }
+    }
+
+    pub fn numero(&self, nom: &str) -> String {
+        self.modules.get(nom).map_or(String::new(), |v| v.version.clone())
     }
 
     /// Ce module a-t-il déjà été mis en place, à ce lancement ou à un autre ?
@@ -130,6 +152,7 @@ impl Registre {
         let v = self.modules.get_mut(nom).filter(|v| !v.precedente.is_empty()).ok_or(format!("{nom} n'a pas de version précédente"))?;
         v.ecartee = Some(signer(&v.actuelle));
         v.actuelle = std::mem::take(&mut v.precedente);
+        v.version = std::mem::take(&mut v.avant);
         v.marche = true;
         self.change = true;
         self.ecrire();

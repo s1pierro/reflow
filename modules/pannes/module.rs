@@ -43,10 +43,6 @@ fn tourner_en_rond(secondes: i64) {
 }
 
 impl Module for Pannes {
-    const NOM: &'static str = "pannes";
-    const TITRE: &'static str = "Pannes";
-    const VERSION: &'static str = "1";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Self> {
         noyau.decouper("page interface");
         Some(Pannes { noyau, compte: etat.lire("compte", 0), secondes: etat.lire("secondes", 12) })

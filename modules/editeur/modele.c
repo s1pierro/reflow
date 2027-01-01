@@ -3,7 +3,7 @@
  * Changez ce fichier, puis touchez la roue dentée de l'Éditeur : la fenêtre se met à jour et
  * garde son état. Tout ce qu'un module sait faire est dans `../guide.md`.
  *
- * Pour lui donner une icône, posez un dessin nommé `icone.svg` à côté de ce fichier. */
+ * Son titre et sa version sont dans `module.json`. Pour lui donner une icône, posez un dessin nommé `icone.svg` à côté de ce fichier. */
 #include "contrat.h"
 #include <stdio.h>
 
@@ -50,11 +50,9 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
     ui->paragraphe(s, T(t));
 }
 
-/* Le premier nom est celui de son dossier ; puis son titre et sa version */
 static const ReflowModule MODULE = {
-    REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("LE_DOSSIER"), REFLOW_T("LE_TITRE"), REFLOW_T("1"),
-    creer, sauver, detruire, dessiner,
+    .contrat = REFLOW_CONTRAT, .taille = sizeof MODULE,
+    .creer = creer, .sauver = sauver, .detruire = detruire, .dessiner = dessiner,
 };
 
 const ReflowModule *reflow_module(void) { return &MODULE; }

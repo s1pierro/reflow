@@ -1,0 +1,9 @@
+{
+  "titre": "Minuteur",
+  "version": "5",
+  "description": "Compte à rebours jusqu'à la sonnerie, même sans fenêtre.",
+  "auteur": "",
+  "licence": "",
+  "reflow": "2.7",
+  "unique": true
+}

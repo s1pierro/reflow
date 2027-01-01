@@ -11,9 +11,11 @@
 //! - `atelier`, `archive`, `compilation` : compiler des modules sur l'appareil, et le dire à ceux
 //!   qui le demandent ;
 //! - `noyau`, `contrat` : les charger à chaud, les faire vivre et les remplacer ;
+//! - `descriptif` : leur `module.json`, titre, version et ce qu'ils ouvrent ;
 //! - `fenetres`, `surfaces`, `interface` : leurs fenêtres, leur découpage, leurs éléments ;
 //! - `texte_long`, `presse` : le texte de plusieurs lignes, et le presse-papiers ;
 //! - `icones`, `svg` : les icônes, des fichiers que l'on change sans rien compiler ;
+//! - `guet` : surveiller leurs fichiers, tant que Reflow est à l'écran ;
 //! - `tnt`, `gestes`, `potentiometre` : leurs gestes, et le bouton rond qui en vient ;
 //! - `graphique`, `toiles` : leurs images, ce que le module demande et ce qu'OpenGL en fait ;
 //! - `son`, `mixage` : leurs sons, additionnés dans une seule sortie, et la table de mixage ;
@@ -35,6 +37,7 @@ pub mod clavier;
 pub mod compilation;
 #[path = "../modules/contrat.rs"]
 pub mod contrat;
+pub mod descriptif;
 pub mod dessus;
 pub mod draw;
 pub mod fenetres;
@@ -42,6 +45,7 @@ pub mod fichiers;
 pub mod gestes;
 pub mod gles;
 pub mod graphique;
+pub mod guet;
 pub mod icones;
 pub mod interface;
 pub mod math;

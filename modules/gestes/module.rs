@@ -66,10 +66,6 @@ impl Gestes {
 }
 
 impl Module for Gestes {
-    const NOM: &'static str = "gestes";
-    const TITRE: &'static str = "Gestes";
-    const VERSION: &'static str = "2";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Gestes> {
         noyau.decouper("lignes(toucher graphique 1, lecture interface 1)");
         let g = noyau.graphique();

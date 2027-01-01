@@ -1115,10 +1115,12 @@ impl Etat {
 
 /// Un module : ce type est un exemplaire, avec toutes ses données.
 pub trait Module: Sized + 'static {
-    /// Celui du dossier du module.
-    const NOM: &'static str;
-    const TITRE: &'static str;
-    const VERSION: &'static str;
+    // Ces constantes se disent plutôt dans `module.json`, à côté du code, qui l'emporte sur elles
+    // (`guide.md`).
+    /// Celui du dossier du module, ou rien.
+    const NOM: &'static str = "";
+    const TITRE: &'static str = "";
+    const VERSION: &'static str = "";
     /// Un seul exemplaire à la fois : l'ouvrir encore ramène sa fenêtre.
     const UNIQUE: bool = false;
     /// Les types de fichiers qu'il ouvre, donnés par `Noyau::fichier_recu` : `png jpg`, ou `*`

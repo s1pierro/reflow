@@ -246,10 +246,6 @@ fn aerer(calcul: &str) -> String {
 }
 
 impl Module for Calculatrice {
-    const NOM: &'static str = "calculatrice";
-    const TITRE: &'static str = "Calculatrice";
-    const VERSION: &'static str = "4";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Calculatrice> {
         noyau.minimum(220.0, 340.0);
         noyau.decouper("lignes(calcul interface 1, touches interface 236dp fixe)");

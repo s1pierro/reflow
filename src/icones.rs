@@ -5,8 +5,8 @@
 //! boutons dans `icones`. Celles de `Reflow/icones` passent avant.
 //!
 //! Le jeu de départ est posé au premier lancement ; ensuite, un fichier changé ou effacé à la main
-//! le reste. Un changement se voit sans rien relancer : le dossier est surveillé dans un fil,
-//! pendant qu'on se sert de Reflow. Ce qui n'a pas de fichier garde le dessin du noyau
+//! le reste. Un changement se voit sans rien relancer : le dossier est surveillé dans un fil
+//! (`guet`), tant que Reflow est à l'écran. Ce qui n'a pas de fichier garde le dessin du noyau
 //! (`Cx::icon`).
 
 use crate::contrat::{Ecrire, TableIcones, TableNoyau, Texte, CONTRAT};
@@ -15,9 +15,9 @@ use crate::ui::{id, Id};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 macro_rules! jeu {
     ($($n:literal)*) => { [$(($n, include_str!(concat!("../icones/", $n)))),*] };
@@ -39,8 +39,6 @@ const USAGES: &str = "usages.txt";
 /// Où chercher un usage que `usages.txt` ne dit pas. Pas dans `types` : « son » est un
 /// haut-parleur, pas un fichier de musique.
 const SOUS_DOSSIERS: [&str; 3] = ["actions", "lieux", "etats"];
-/// Entre deux regards sur le dossier.
-const REGARD: Duration = Duration::from_secs(3);
 /// Un fichier plus gros n'est pas une icône ; et combien on en retient.
 const GROS: u64 = 256 * 1024;
 const NOMBRE: usize = 4000;
@@ -70,7 +68,6 @@ struct Jeu {
 static JEU: Mutex<Option<Arc<Jeu>>> = Mutex::new(None);
 /// Relu dans un fil, à mettre en place au début d'une image.
 static PROCHAIN: Mutex<Option<Arc<Jeu>>> = Mutex::new(None);
-static REGARDE: AtomicBool = AtomicBool::new(false);
 static VERSION: AtomicU32 = AtomicU32::new(0);
 
 fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -86,33 +83,29 @@ pub fn version() -> u32 {
     VERSION.load(Relaxed)
 }
 
-/// À chaque image, avant de dessiner. La première fois, pose le jeu de départ et le lit ; ensuite,
-/// regarde de temps en temps si un fichier a changé.
-pub fn suivre(partage: &Path, interne: &Path, regard: &mut Option<Instant>) {
-    let (dossier, modules) = (partage.join("icones"), partage.join("modules"));
-    if regard.is_none() {
+/// À chaque image, avant de dessiner. Si le dossier est neuf, y pose le jeu de départ et le lit ;
+/// ensuite, met en place ce que le guet a relu (`regarder`).
+pub fn suivre(partage: &Path, interne: &Path, neuf: bool) {
+    if neuf {
+        let dossier = partage.join("icones");
         if let Err(e) = poser(&dossier, &interne.join("icones.txt")) {
             crate::android::log(&format!("icônes : {e}"));
         }
-        installer(Arc::new(Jeu::lire(&dossier, &modules)));
-        *regard = Some(Instant::now());
+        installer(Arc::new(Jeu::lire(&dossier, &partage.join("modules"))));
     }
     if let Some(j) = verrou(&PROCHAIN).take() {
         installer(j);
     }
-    if regard.is_some_and(|r| r.elapsed() > REGARD) && !REGARDE.swap(true, Relaxed) {
-        *regard = Some(Instant::now());
-        let lance = std::thread::Builder::new().name("icones".into()).spawn(move || {
-            if jeu().is_none_or(|j| j.vu != parcourir(&dossier, &modules)) {
-                *verrou(&PROCHAIN) = Some(Arc::new(Jeu::lire(&dossier, &modules)));
-                crate::android::reveiller();
-            }
-            REGARDE.store(false, Relaxed);
-        });
-        if lance.is_err() {
-            REGARDE.store(false, Relaxed);
-        }
+}
+
+/// Relit le dossier si un fichier a changé ; vrai s'il y a du nouveau. Dans le fil du guet.
+pub fn regarder(partage: &Path) -> bool {
+    let (dossier, modules) = (partage.join("icones"), partage.join("modules"));
+    let change = jeu().is_none_or(|j| j.vu != parcourir(&dossier, &modules));
+    if change {
+        *verrou(&PROCHAIN) = Some(Arc::new(Jeu::lire(&dossier, &modules)));
     }
+    change
 }
 
 fn installer(j: Arc<Jeu>) {

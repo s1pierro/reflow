@@ -1,0 +1,9 @@
+{
+  "titre": "Éditeur",
+  "version": "7",
+  "description": "Écrire du texte, et des modules que l'on compile sans quitter Reflow.",
+  "auteur": "",
+  "licence": "",
+  "reflow": "2.7",
+  "ouvre": ["*"]
+}

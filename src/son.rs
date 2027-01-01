@@ -791,7 +791,7 @@ pub fn vues() -> (VueVoie, Vec<VueVoie>) {
     let mut r: Vec<VueVoie> = Vec::new();
     for s in m.sources.iter().filter(|s| !s.ferme && !s.entrees.is_empty()) {
         let i = r.iter().position(|v| v.cle == s.module).unwrap_or_else(|| {
-            r.push(VueVoie { cle: s.module.clone(), nom: s.titre.clone(), voie: m.reglages.voie(&s.module), niveau: 0.0, entrees: Vec::new() });
+            r.push(VueVoie { cle: s.module.clone(), nom: crate::descriptif::titre(&s.module).unwrap_or_else(|| s.titre.clone()), voie: m.reglages.voie(&s.module), niveau: 0.0, entrees: Vec::new() });
             r.len() - 1
         });
         r[i].niveau = r[i].niveau.max(s.niveau);

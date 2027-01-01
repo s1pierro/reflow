@@ -70,9 +70,8 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
 }
 
 static const ReflowModule MODULE = {
-    REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("compteur-c"), REFLOW_T("Compteur en C"), REFLOW_T("2"),
-    creer, sauver, detruire, dessiner,
+    .contrat = REFLOW_CONTRAT, .taille = sizeof MODULE,
+    .creer = creer, .sauver = sauver, .detruire = detruire, .dessiner = dessiner,
 };
 
 const ReflowModule *reflow_module(void) { return &MODULE; }

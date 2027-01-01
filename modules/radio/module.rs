@@ -689,11 +689,6 @@ impl Radio {
 }
 
 impl Module for Radio {
-    const NOM: &'static str = "radio";
-    const TITRE: &'static str = "Radio";
-    const VERSION: &'static str = "2";
-    const UNIQUE: bool = true;
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Radio> {
         let nombre: usize = etat.lire("stations", usize::MAX);
         let (mut stations, connues): (Vec<(String, String)>, usize) = if nombre == usize::MAX {

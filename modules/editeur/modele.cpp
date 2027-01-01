@@ -5,7 +5,7 @@
 //
 // Une exception ne doit pas sortir d'ici : `reflow::garder` la rattrape, et la montre.
 //
-// Pour lui donner une icône, posez un dessin nommé `icone.svg` à côté de ce fichier.
+// Son titre et sa version sont dans `module.json`. Pour lui donner une icône, posez un dessin nommé `icone.svg` à côté de ce fichier.
 #include "contrat.hpp"
 #include <string>
 
@@ -51,11 +51,9 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
     });
 }
 
-// Le premier nom est celui de son dossier ; puis son titre et sa version
 static const ReflowModule MODULE = {
-    REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("LE_DOSSIER"), REFLOW_T("LE_TITRE"), REFLOW_T("1"),
-    creer, sauver, detruire, dessiner,
+    .contrat = REFLOW_CONTRAT, .taille = sizeof MODULE,
+    .creer = creer, .sauver = sauver, .detruire = detruire, .dessiner = dessiner,
 };
 
 const ReflowModule *reflow_module(void) { return &MODULE; }

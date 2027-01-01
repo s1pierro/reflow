@@ -56,12 +56,13 @@ const CONTRATS: [(&str, &str); 3] = [
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
 const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
-    ("calculatrice", &[("icone.svg", include_str!("../modules/calculatrice/icone.svg")), ("module.rs", include_str!("../modules/calculatrice/module.rs"))]),
-    ("carnet", &[("module.rs", include_str!("../modules/carnet/module.rs"))]),
-    ("minuteur", &[("module.c", include_str!("../modules/minuteur/module.c"))]),
+    ("calculatrice", &[("module.json", include_str!("../modules/calculatrice/module.json")), ("icone.svg", include_str!("../modules/calculatrice/icone.svg")), ("module.rs", include_str!("../modules/calculatrice/module.rs"))]),
+    ("carnet", &[("module.json", include_str!("../modules/carnet/module.json")), ("module.rs", include_str!("../modules/carnet/module.rs"))]),
+    ("minuteur", &[("module.json", include_str!("../modules/minuteur/module.json")), ("module.c", include_str!("../modules/minuteur/module.c"))]),
     (
         "compteur-rust",
         &[
+            ("module.json", include_str!("../modules/compteur-rust/module.json")),
             ("module.rs", include_str!("../modules/compteur-rust/module.rs")),
             ("commun.rs", include_str!("../modules/compteur-rust/commun.rs")),
             ("pieces/pas.rs", include_str!("../modules/compteur-rust/pieces/pas.rs")),
@@ -70,20 +71,22 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
     (
         "compteur-c",
         &[
+            ("module.json", include_str!("../modules/compteur-c/module.json")),
             ("module.c", include_str!("../modules/compteur-c/module.c")),
             ("commun.h", include_str!("../modules/compteur-c/commun.h")),
             ("pieces/pas.cpp", include_str!("../modules/compteur-c/pieces/pas.cpp")),
         ],
     ),
-    ("editeur", &[("icone.svg", include_str!("../modules/editeur/icone.svg")), ("icones/retablir.svg", include_str!("../modules/editeur/icones/retablir.svg")), ("modele.rs", include_str!("../modules/editeur/modele.rs")), ("modele.c", include_str!("../modules/editeur/modele.c")), ("modele.cpp", include_str!("../modules/editeur/modele.cpp")), ("module.rs", include_str!("../modules/editeur/module.rs"))]),
-    ("explorateur", &[("icone.svg", include_str!("../modules/explorateur/icone.svg")), ("module.rs", include_str!("../modules/explorateur/module.rs"))]),
-    ("gestes", &[("icone.svg", include_str!("../modules/gestes/icone.svg")), ("module.rs", include_str!("../modules/gestes/module.rs"))]),
-    ("notes", &[("icone.svg", include_str!("../modules/notes/icone.svg")), ("module.rs", include_str!("../modules/notes/module.rs"))]),
-    ("pannes", &[("icone.svg", include_str!("../modules/pannes/icone.svg")), ("module.rs", include_str!("../modules/pannes/module.rs"))]),
-    ("radio", &[("icone.svg", include_str!("../modules/radio/icone.svg")), ("module.rs", include_str!("../modules/radio/module.rs"))]),
+    ("editeur", &[("module.json", include_str!("../modules/editeur/module.json")), ("icone.svg", include_str!("../modules/editeur/icone.svg")), ("icones/retablir.svg", include_str!("../modules/editeur/icones/retablir.svg")), ("modele.json", include_str!("../modules/editeur/modele.json")), ("modele.rs", include_str!("../modules/editeur/modele.rs")), ("modele.c", include_str!("../modules/editeur/modele.c")), ("modele.cpp", include_str!("../modules/editeur/modele.cpp")), ("module.rs", include_str!("../modules/editeur/module.rs"))]),
+    ("explorateur", &[("module.json", include_str!("../modules/explorateur/module.json")), ("icone.svg", include_str!("../modules/explorateur/icone.svg")), ("module.rs", include_str!("../modules/explorateur/module.rs"))]),
+    ("gestes", &[("module.json", include_str!("../modules/gestes/module.json")), ("icone.svg", include_str!("../modules/gestes/icone.svg")), ("module.rs", include_str!("../modules/gestes/module.rs"))]),
+    ("notes", &[("module.json", include_str!("../modules/notes/module.json")), ("icone.svg", include_str!("../modules/notes/icone.svg")), ("module.rs", include_str!("../modules/notes/module.rs"))]),
+    ("pannes", &[("module.json", include_str!("../modules/pannes/module.json")), ("icone.svg", include_str!("../modules/pannes/icone.svg")), ("module.rs", include_str!("../modules/pannes/module.rs"))]),
+    ("radio", &[("module.json", include_str!("../modules/radio/module.json")), ("icone.svg", include_str!("../modules/radio/icone.svg")), ("module.rs", include_str!("../modules/radio/module.rs"))]),
     (
         "jeu",
         &[
+            ("module.json", include_str!("../modules/jeu/module.json")),
             ("commun.h", include_str!("../modules/jeu/commun.h")),
             ("module.c", include_str!("../modules/jeu/module.c")),
             ("pieces/affichage.c", include_str!("../modules/jeu/pieces/affichage.c")),
@@ -96,7 +99,7 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 27] = [("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+const EXEMPLES_PASSES: [(&str, u64); 39] = [("calculatrice", 0xbe39e001cab85604), ("carnet", 0xb3c198d6b95e17b9), ("minuteur", 0x853ba01913d974fd), ("compteur-rust", 0xa42edf940eeb5eee), ("compteur-c", 0xed4c1881a0a35f5f), ("editeur", 0xdeaae6db40e7ba98), ("explorateur", 0x7e73435bbb9259d7), ("gestes", 0x98cdcc3018af0ca5), ("notes", 0x74a92f46ea9a6d68), ("pannes", 0x08e14b2e23c04cc4), ("radio", 0x4eb52f5be7f223e0), ("jeu", 0x8da3df1dedd398f6), ("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 pub const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
@@ -150,6 +153,8 @@ pub struct Livraison {
     /// Combien de temps cela a pris, et les erreurs du compilateur (`compilation::fautes`).
     pub secondes: f32,
     pub fautes: String,
+    /// Celle que dit son descriptif ; vide s'il ne dit rien.
+    pub version: String,
     /// Ses nuanceurs, `nuanceurs/*.glsl` : leur nom et leur texte.
     pub nuanceurs: Vec<(String, String)>,
     /// Ses sons, `sons/*.wav` : leur nom et leur fichier.
@@ -158,7 +163,7 @@ pub struct Livraison {
 
 impl Livraison {
     fn de(module: &str, unites: Result<(Unite, Vec<Unite>), String>, dit: String) -> Livraison {
-        Livraison { module: module.into(), unites, dit, secondes: 0.0, fautes: String::new(), nuanceurs: Vec::new(), sons: Vec::new() }
+        Livraison { module: module.into(), unites, dit, secondes: 0.0, fautes: String::new(), version: String::new(), nuanceurs: Vec::new(), sons: Vec::new() }
     }
 }
 
@@ -336,13 +341,20 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, seul: Option<&str>, montrer: fn()) 
     let registre = Registre::lire(&l.versions(), &l.modules());
     for (nom, sources) in projets.iter().filter(|p| seul.is_none_or(|s| p.0 == s)) {
         // Une erreur dans un module n'arrête pas les autres
-        let mut livraison = match sources {
+        let d = crate::descriptif::relire(&l.sources(), nom);
+        let convient = d.exige().map_or(Ok(()), Err);
+        let mut version = d.version;
+        let mut livraison = match convient.and(sources.as_ref().map_err(String::clone)) {
             Ok(s) => match registre.gardee(nom, signature(s.iter().map(|s| s.empreinte))) {
-                Some(mut pieces) => Livraison::de(nom, Ok((pieces.remove(0), pieces)), "Version précédente, gardée jusqu'à ce que ses sources changent.".into()),
+                Some(mut pieces) => {
+                    version = registre.numero(nom);
+                    Livraison::de(nom, Ok((pieces.remove(0), pieces)), "Version précédente, gardée jusqu'à ce que ses sources changent.".into())
+                }
                 None => livrer(etat, l, montrer, nom, s),
             },
-            Err(e) => Livraison::de(nom, Err(e.clone()), String::new()),
+            Err(e) => Livraison::de(nom, Err(e), String::new()),
         };
+        livraison.version = version;
         livraison.nuanceurs = nuanceurs(&l.sources().join(nom));
         livraison.sons = sons(&l.sources().join(nom));
         verrou(etat).livraisons.push(livraison);
@@ -357,7 +369,7 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, seul: Option<&str>, montrer: fn()) 
 /// Un module dont le dossier n'existe plus ne revient pas.
 pub fn deja_en_place(l: &Lieux, registre: &Registre) -> Vec<Livraison> {
     let la = registre.en_place().filter(|(nom, _)| l.sources().join(nom).is_dir());
-    la.map(|(nom, mut jeu)| Livraison { nuanceurs: nuanceurs(&l.sources().join(&nom)), sons: sons(&l.sources().join(&nom)), ..Livraison::de(&nom, Ok((jeu.remove(0), jeu)), String::new()) }).collect()
+    la.map(|(nom, mut jeu)| Livraison { version: registre.numero(&nom), nuanceurs: nuanceurs(&l.sources().join(&nom)), sons: sons(&l.sources().join(&nom)), ..Livraison::de(&nom, Ok((jeu.remove(0), jeu)), String::new()) }).collect()
 }
 
 /// Compile ce qui doit l'être d'un module. Tous ses morceaux, ou aucun.
@@ -448,9 +460,10 @@ fn morceaux(nom: &str, d: &Path, outils: &str) -> Result<Vec<Source>, String> {
     }
     let lire = |p: &Path| std::fs::read(p).map_err(|e| format!("{} : {e}", p.display()));
     let base = || CONTRATS.iter().fold(Empreinte(0xcbf2_9ce4_8422_2325).ajouter("outils", outils.as_bytes()), |e, (n, t)| e.ajouter(n, t.as_bytes()));
-    // Le module dépend de tous ses fichiers, sauf son icône, que Reflow lit elle-même ; une pièce d'elle-même et de `commun`
+    // Le module dépend de tous ses fichiers, sauf son icône et son descriptif, que Reflow lit
+    // elle-même ; une pièce d'elle-même et de `commun`
     let (mut tout, mut commun, mut module) = (base(), base(), None);
-    for (n, p) in lister(d)?.into_iter().filter(|(n, p)| p.is_file() && !n.starts_with('.') && n != "icone.svg") {
+    for (n, p) in lister(d)?.into_iter().filter(|(n, p)| p.is_file() && !n.starts_with('.') && n != "icone.svg" && n != crate::descriptif::FICHIER) {
         let c = lire(&p)?;
         tout = tout.ajouter(&n, &c);
         if n.starts_with("commun.") {

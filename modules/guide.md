@@ -12,9 +12,23 @@ qui marche, l'ouvre et le compile. À la main :
 
 1. Créez un dossier à côté de ce fichier : `bonjour`. Son nom n'a que des lettres sans accent,
    des chiffres, `-` et `_`.
-2. Mettez-y un seul fichier `module.rs`, ou `module.c`, ou `module.cpp`.
+2. Mettez-y un seul fichier `module.rs`, ou `module.c`, ou `module.cpp`, et son descriptif,
+   `module.json`.
 3. Dans Reflow, panneau Modules, touchez « Compiler et charger ». La fenêtre s'ouvre.
 4. Changez le fichier, touchez encore : le module est remplacé et reprend de son état.
+
+### Le descriptif : `bonjour/module.json`
+
+```json
+{
+  "titre": "Bonjour",
+  "version": "1",
+  "description": "Dire bonjour, et compter.",
+  "reflow": "2.7"
+}
+```
+
+Tout y est facultatif ; les autres clés sont plus bas, dans « Le descriptif ».
 
 ### En Rust : `bonjour/module.rs`
 
@@ -30,10 +44,6 @@ struct Bonjour {
 }
 
 impl Module for Bonjour {
-    const NOM: &'static str = "bonjour"; // celui du dossier
-    const TITRE: &'static str = "Bonjour";
-    const VERSION: &'static str = "1";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Bonjour> {
         noyau.decouper("page interface");
         Some(Bonjour { noyau, nom: etat.lire("nom", String::new()), fois: etat.lire("fois", 0) })
@@ -100,9 +110,8 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
 }
 
 static const ReflowModule MODULE = {
-    REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("bonjour"), REFLOW_T("Bonjour"), REFLOW_T("1"),
-    creer, sauver, detruire, dessiner,
+    .contrat = REFLOW_CONTRAT, .taille = sizeof MODULE,
+    .creer = creer, .sauver = sauver, .detruire = detruire, .dessiner = dessiner,
 };
 
 const ReflowModule *reflow_module(void) { return &MODULE; }
@@ -110,6 +119,30 @@ const ReflowModule *reflow_module(void) { return &MODULE; }
 
 En C++, incluez `contrat.hpp`, et entourez de `reflow::garder(noyau, [&] { … })` ce qui peut
 lancer une exception. En Rust, un `panic` est déjà rattrapé.
+
+## Le descriptif
+
+`module.json` présente le module. Le nom n'y est pas : c'est celui du dossier.
+
+| Clé | Ce qu'elle dit |
+|---|---|
+| `"titre"` | le nom montré partout ; sans lui, c'est celui du dossier |
+| `"version"` | sa version, à votre façon : `"3"`, `"1.2"` |
+| `"description"` | ce qu'il fait, en une phrase ; l'Accueil la montre |
+| `"auteur"`, `"licence"` | montrés dans le panneau Modules |
+| `"reflow"` | la plus ancienne version de Reflow qui lui convient ; une plus ancienne ne le compile pas, et dit pourquoi |
+| `"unique"` | `true` : un seul exemplaire à la fois |
+| `"ouvre"` | les types de fichiers qu'il ouvre : `["png", "jpg"]`, ou `["*"]` pour tous |
+
+Un changement se voit en quelques secondes, sans compiler. Sauf la version : elle est lue à
+« Compiler et charger », pour que Reflow montre celle qui tourne. Une clé inconnue est ignorée.
+
+Une faute dans ce fichier n'arrête pas le module : ce qu'il disait avant reste en place, et le
+panneau Modules dit la ligne à corriger.
+
+Sans ce fichier, ou pour une clé qui n'y est pas, c'est le code qui compte : `NOM`, `TITRE`,
+`VERSION`, `UNIQUE` et `OUVRE` dans `impl Module`, ou la table en C. Les modules écrits avant la 2.7
+marchent donc comme avant.
 
 ## Quand Reflow appelle le module
 
@@ -185,14 +218,13 @@ valeur vient de changer.
 
 ## Un seul exemplaire
 
-Un module s'ouvre autant de fois qu'on veut, chacun avec son état. Pour qu'il n'y en ait qu'un, en
-Rust : `const UNIQUE: bool = true;` dans `impl Module`. En C, `REFLOW_UNIQUE` après `dessiner`,
-dans la table. L'ouvrir encore ramène alors sa fenêtre.
+Un module s'ouvre autant de fois qu'on veut, chacun avec son état. Pour qu'il n'y en ait
+qu'un : `"unique": true` dans `module.json`. L'ouvrir encore ramène alors sa fenêtre.
 
 ## Ouvrir des fichiers
 
-Un module qui sait ouvrir des fichiers le dit dans `impl Module` : `const OUVRE: &'static str =
-"png jpg";`, ou `"*"` pour tous. L'explorateur le propose alors. Le fichier arrive dans `dessiner` :
+Un module qui sait ouvrir des fichiers le dit dans `module.json` : `"ouvre": ["png", "jpg"]`, ou
+`["*"]` pour tous. L'explorateur le propose alors. Le fichier arrive dans `dessiner` :
 
 ```rust
 if let Some(chemin) = self.noyau.fichier_recu() {
@@ -201,8 +233,7 @@ if let Some(chemin) = self.noyau.fichier_recu() {
 }
 ```
 
-En C, `REFLOW_T("png jpg")` après les options, dans la table, puis `recu` et `montre` de
-`reflow_fichiers(noyau)`.
+En C, `recu` et `montre` de `reflow_fichiers(noyau)`.
 
 Pour en faire ouvrir un par un autre module, `noyau.ouvreurs(&chemin)` rend le nom et le titre de
 ceux qui le peuvent, et `noyau.ouvrir(&chemin, &nom)` l'ouvre, en réponse à une touche.

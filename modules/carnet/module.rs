@@ -2,7 +2,7 @@
 //! question, et un applet dans la barre du bas.
 //!
 //! À essayer : ajoutez une ligne, puis touchez l'applet. Pour en faire un autre module, copiez ce
-//! dossier sous un nouveau nom, et changez NOM pour ce nom.
+//! dossier sous un nouveau nom, et changez le titre dans `module.json`.
 #[path = "../contrat.rs"]
 mod contrat;
 use contrat::*;
@@ -78,10 +78,6 @@ impl Carnet {
 }
 
 impl Module for Carnet {
-    const NOM: &'static str = "carnet";
-    const TITRE: &'static str = "Carnet";
-    const VERSION: &'static str = "1";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Carnet> {
         let n: usize = etat.lire("nombre", 0);
         let lignes = (0..n.min(1000)).map(|i| (etat.lire(&format!("ligne{i}"), String::new()), etat.lire(&format!("fait{i}"), false)));

@@ -154,6 +154,11 @@ fn now() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
+/// Reflow se voit : Android lui a donné une surface.
+pub fn a_l_ecran() -> bool {
+    SHARED.lock().is_ok_and(|s| !s.window.is_null())
+}
+
 /// Redessine dès que possible : appelé hors du thread de rendu (le pilote).
 pub fn reveiller() {
     crate::reveils::noter();

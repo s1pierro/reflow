@@ -3,7 +3,7 @@
 //! Changez ce fichier, puis touchez la roue dentée de l'Éditeur : la fenêtre se met à jour et
 //! garde son état. Tout ce qu'un module sait faire est dans `../guide.md`.
 //!
-//! Pour lui donner une icône, posez un dessin nommé `icone.svg` à côté de ce fichier.
+//! Son titre et sa version sont dans `module.json`. Pour lui donner une icône, posez un dessin nommé `icone.svg` à côté de ce fichier.
 #[path = "../contrat.rs"]
 mod contrat;
 use contrat::*;
@@ -15,10 +15,6 @@ struct MonModule {
 }
 
 impl Module for MonModule {
-    const NOM: &'static str = "LE_DOSSIER"; // celui de son dossier
-    const TITRE: &'static str = "LE_TITRE";
-    const VERSION: &'static str = "1";
-
     /// À l'ouverture, et après chaque compilation : relire l'état, demander la fenêtre.
     fn creer(noyau: Noyau, etat: &Etat) -> Option<MonModule> {
         noyau.decouper("page interface");

@@ -33,6 +33,9 @@ const ENSEMBLE: Duration = Duration::from_millis(1500);
 const RECENTS: usize = 6;
 /// Le dossier des modules, et de quoi en commencer un : le langage, le nom du fichier, son texte.
 const MODULES: &str = "Reflow/modules";
+/// Le nom de son dossier : pour s'ouvrir lui-même.
+const MOI: &str = "editeur";
+const DESCRIPTIF: &str = include_str!("modele.json");
 const MODELES: [(&str, &str, &str); 3] =
     [("Rust", "module.rs", include_str!("modele.rs")), ("C", "module.c", include_str!("modele.c")), ("C++", "module.cpp", include_str!("modele.cpp"))];
 /// Au-delà, en octets, ce qui est choisi dans le texte n'est plus un mot à chercher.
@@ -645,7 +648,7 @@ impl Editeur {
     /// Une autre fenêtre de l'éditeur a déjà ce fichier : la montrer plutôt que l'ouvrir ici.
     fn ailleurs(&mut self, p: &Path) -> bool {
         let deja = ouverts().iter().any(|x| x.0 != self.moi && x.1 == p);
-        if !deja || !self.noyau.ouvrir(&p.display().to_string(), Self::NOM) {
+        if !deja || !self.noyau.ouvrir(&p.display().to_string(), MOI) {
             return false;
         }
         self.vue = Vue::Texte;
@@ -775,7 +778,7 @@ impl Editeur {
             if ici {
                 self.viser();
             } else {
-                self.noyau.ouvrir(&f.chemin, Self::NOM);
+                self.noyau.ouvrir(&f.chemin, MOI);
             }
         }
         if suite && ui.bouton("Erreur suivante") {
@@ -886,7 +889,9 @@ impl Editeur {
             self.message = if d.exists() { format!("« {nom} » existe déjà.") } else { format!("Le dossier « {nom} » ne se crée pas : {}.", expliquer(&e)) };
             return;
         }
-        if let Err(e) = ecrire(&p, &modele.replace("LE_DOSSIER", &nom).replace("LE_TITRE", &titre)) {
+        let j = d.join("module.json");
+        if let Err(e) = ecrire(&j, &DESCRIPTIF.replace("LE_TITRE", &titre)).and_then(|_| ecrire(&p, modele)) {
+            let _ = fs::remove_file(&j);
             let _ = fs::remove_dir(&d);
             self.message = format!("Le module ne s'écrit pas : {}.", expliquer(&e));
             return;
@@ -1090,12 +1095,6 @@ impl Editeur {
 }
 
 impl Module for Editeur {
-    const NOM: &'static str = "editeur";
-    const TITRE: &'static str = "Éditeur";
-    const VERSION: &'static str = "6";
-    // Ce qui n'est pas du texte se voit en le lisant
-    const OUVRE: &'static str = "*";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Editeur> {
         let racine = Path::new(RACINE);
         let chemin = |cle: &str| Some(etat.lire(cle, String::new())).filter(|s| !s.is_empty()).map(PathBuf::from);

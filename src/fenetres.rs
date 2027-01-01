@@ -152,7 +152,10 @@ pub struct Titre {
 pub struct Modele {
     pub nom: String,
     pub titre: String,
+    /// Ce qu'il fait ; à défaut, sa version.
     pub legende: String,
+    /// `2 fenêtres` ; vide s'il n'est pas ouvert.
+    pub ouvert: String,
 }
 
 /// Ce que demandent le menu et l'Accueil.
@@ -1255,10 +1258,25 @@ fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], e
         let ic = (c.h - 2.0 * pad).clamp(24.0 * d, 56.0 * d);
         cx.icon(Rect::new(c.x + pad, c.cy() - ic / 2.0, ic, ic), Icon::Module(id(&m.nom)), col.accent);
         let x = c.x + 2.0 * pad + ic;
-        cx.clip(Some(Rect::new(x, c.y, (c.right() - pad - x).max(0.0), c.h).intersect(&vue)));
+        let w = (c.right() - pad - x).max(0.0);
+        cx.clip(Some(Rect::new(x, c.y, w, c.h).intersect(&vue)));
         let t = cx.theme.texte;
-        cx.text_at(x, c.cy() - 11.0 * d * t, &m.titre, 17.0, col.texte);
-        cx.text_at(x, c.cy() + 12.0 * d * t, &m.legende, 13.0, col.pale);
+        // Ce qu'il fait, sur deux lignes au plus
+        let px = cx.px(13.0);
+        let mut lignes = cx.text.wrap(&m.legende, px, w);
+        if lignes.len() > 2 {
+            let suite = lignes.split_off(1).join(" ");
+            lignes.push(cx.abreger(&suite, 13.0, w));
+        }
+        let pas = 18.0 * d * t;
+        let y = c.cy() - (if lignes.is_empty() { 0.0 } else { 5.0 * d * t } + pas * lignes.len() as f32) / 2.0;
+        let ouvert = cx.measure(&m.ouvert, 13.0);
+        let titre = cx.abreger(&m.titre, 17.0, w - ouvert - if ouvert > 0.0 { 8.0 * d } else { 0.0 });
+        cx.text_at(x, y, &titre, 17.0, col.texte);
+        cx.text_at(x + w - ouvert, y, &m.ouvert, 13.0, col.pale);
+        for (i, l) in lignes.iter().enumerate() {
+            cx.text_at(x, y + 5.0 * d * t + pas * (i + 1) as f32, l, 13.0, col.pale);
+        }
         cx.clip(Some(vue));
     }
     b.y += modeles.len().div_ceil(colonnes) as f32 * (haute + ecart);

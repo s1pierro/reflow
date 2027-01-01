@@ -21,7 +21,6 @@ use crate::son;
 use crate::ui::{id, sub_id, Id};
 use crate::widgets::{Body, Cx, Entete, Icon, Scrolls, Theme, ACCENTS};
 use std::path::PathBuf;
-use std::time::Instant;
 
 /// Les panneaux de l'application.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -82,8 +81,8 @@ pub struct App {
     pub dossier: Option<PathBuf>,
     /// Le dossier privé de l'application, et l'atelier qui y compile les modules.
     pub interne: Option<PathBuf>,
-    /// Le dossier dont les icônes sont lues, et la dernière fois qu'on l'a regardé.
-    icones: (PathBuf, Option<Instant>),
+    /// Le dossier dont les icônes et les descriptifs sont lus.
+    lu: Option<PathBuf>,
     pub atelier: Atelier,
     /// Les modules chargés et leurs exemplaires.
     pub noyau: Noyau,
@@ -152,7 +151,7 @@ impl App {
             fichier_reglages: None,
             dossier: None,
             interne: None,
-            icones: Default::default(),
+            lu: None,
             atelier: Atelier::default(),
             noyau: Noyau::default(),
             fenetres: Fenetres::default(),
@@ -310,7 +309,7 @@ impl App {
     }
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
-        self.suivre_icones();
+        self.suivre_dossier();
         cx.text.renouveler();
         cx.theme = self.theme;
         cx.ui.reglages_gestes = self.gestes;
@@ -591,13 +590,19 @@ impl App {
         Some(Lieux { interne: self.interne.clone()?, programmes: crate::atelier::dossier_programmes()?, partage: self.dossier.clone()? })
     }
 
-    /// Les icônes du dossier de Reflow ; il change quand l'accès aux fichiers est donné.
-    fn suivre_icones(&mut self) {
+    /// Les icônes du dossier de Reflow et les descriptifs des modules ; il change quand l'accès aux
+    /// fichiers est donné.
+    fn suivre_dossier(&mut self) {
         let (Some(partage), Some(interne)) = (&self.dossier, &self.interne) else { return };
-        if self.icones.0 != *partage {
-            self.icones = (partage.clone(), None);
+        let neuf = self.lu.as_ref() != Some(partage);
+        if neuf {
+            self.lu = Some(partage.clone());
         }
-        crate::icones::suivre(partage, interne, &mut self.icones.1);
+        crate::icones::suivre(partage, interne, neuf);
+        if crate::descriptif::suivre(&partage.join("modules"), neuf) {
+            self.noyau.decrire();
+        }
+        crate::guet::tenir(partage);
     }
 
     /// Tous les modules, ou un seul.
@@ -638,7 +643,10 @@ impl App {
             self.noyau.livrer(x, &l.outils());
         }
         if fini {
-            self.noyau.oublier(|nom| l.sources().join(nom).exists());
+            // Un dossier qui ne se lit plus ne fait pas oublier ses modules
+            if l.sources().is_dir() {
+                self.noyau.oublier(|nom| l.sources().join(nom).exists());
+            }
             self.noyau.enregistrer();
             let _ = std::fs::write(l.partage.join("atelier.txt"), self.atelier.suivi().texte() + &self.noyau.texte());
             let pourquoi = self.atelier.suivi().erreur;
@@ -728,6 +736,17 @@ impl App {
     fn module(&mut self, cx: &mut Cx, b: &mut Body, m: &VueModule, base: Id) {
         if let Some(e) = &m.erreur {
             e.lines().for_each(|l| cx.paragraph(b, l));
+        }
+        if let Some(f) = &m.faute {
+            cx.paragraph(b, &format!("{f}."));
+        }
+        let d = &m.descriptif;
+        if !d.description.is_empty() {
+            cx.paragraph(b, &d.description);
+        }
+        let signe: Vec<String> = [("Auteur", &d.auteur), ("Licence", &d.licence)].into_iter().filter(|x| !x.1.is_empty()).map(|(quoi, t)| format!("{quoi} : {t}")).collect();
+        if !signe.is_empty() {
+            cx.paragraph(b, &signe.join(" · "));
         }
         if !m.pieces.is_empty() {
             cx.paragraph(b, &format!("Pièces : {}.", m.pieces.join(", ")));

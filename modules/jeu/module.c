@@ -186,9 +186,8 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
 }
 
 static const ReflowModule MODULE = {
-    REFLOW_CONTRAT, sizeof MODULE,
-    REFLOW_T("jeu"), REFLOW_T("L'île aux étoiles"), REFLOW_T("2"),
-    creer, sauver, detruire, dessiner,
+    .contrat = REFLOW_CONTRAT, .taille = sizeof MODULE,
+    .creer = creer, .sauver = sauver, .detruire = detruire, .dessiner = dessiner,
 };
 
 const ReflowModule *reflow_module(void) { return &MODULE; }

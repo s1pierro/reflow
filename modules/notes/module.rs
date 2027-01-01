@@ -111,10 +111,6 @@ fn sous(x: f32, y: f32, l: f32, h: f32) -> Option<usize> {
 }
 
 impl Module for Notes {
-    const NOM: &'static str = "notes";
-    const TITRE: &'static str = "Clavier de notes";
-    const VERSION: &'static str = "2";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Notes> {
         noyau.decouper("lignes(reglages interface 150dp, clavier graphique 1)");
         noyau.minimum(320.0, 280.0);

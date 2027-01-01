@@ -24,10 +24,6 @@ impl Compteur {
 }
 
 impl Module for Compteur {
-    const NOM: &'static str = "compteur-rust";
-    const TITRE: &'static str = "Compteur en Rust";
-    const VERSION: &'static str = "3";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Compteur> {
         let compte = Compte {
             valeur: etat.lire("valeur", 0),

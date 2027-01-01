@@ -872,6 +872,25 @@ typedef struct {
 } ReflowIcones;
 ```
 
+## 13. Le descriptif d'un module
+
+`module.json`, à côté du code, présente le module : `titre`, `version`, `description`, `auteur`,
+`licence`, `reflow` (la plus ancienne version de Reflow qui lui convient), `unique`, `ouvre`. Tout
+y est facultatif. Son nom n'y est pas : c'est celui du dossier.
+
+- **Il l'emporte sur la table du module.** Une clé absente laisse parler la table, et sans elle le
+  titre est le nom du dossier. Un module sans descriptif marche comme avant. La table ne change pas,
+  mais ses textes peuvent maintenant être vides, `nom` compris.
+- **Un changement se voit en quelques secondes**, sans compiler : il ne compte pas dans ce dont
+  dépend une compilation. La version, elle, est lue quand l'atelier livre le module, et gardée avec
+  lui : Reflow montre celle qui tourne, et la bonne si l'on revient à la précédente.
+- **Mal écrit, il ne casse rien.** Le dernier qui se lisait reste en place, et le panneau Modules
+  dit la ligne fautive. Une clé inconnue est ignorée.
+- **Trop récent**, le module n'est pas compilé, et dit quelle version de Reflow il demande. S'il
+  tournait déjà, il continue.
+- **Ni dépendances ni permissions.** Aucun module n'a besoin d'un autre, et Reflow ne sait pas
+  interdire le réseau ou les fichiers à du code compilé : l'écrire promettrait ce qui n'est pas.
+
 ## L'ordre d'écriture
 
 Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
@@ -903,5 +922,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.4 | suite du 12 | un module apporte son icône et celles de ses boutons | la radio |
 | 2.5 | suite des 11 et 12 | des icônes dans les menus ; où l'on en est dans un texte long | chercher dans l'éditeur, l'explorateur |
 | 2.6 | suite du 6 | une icône par module dans la barre des tâches, un segment par fenêtre ; un texte centré à côté d'un bouton | ouvrir deux éditeurs |
+| 2.7 | 13 | le descriptif d'un module, `module.json` | changer un titre sans compiler |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

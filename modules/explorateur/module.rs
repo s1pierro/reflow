@@ -771,10 +771,6 @@ impl Explorateur {
 }
 
 impl Module for Explorateur {
-    const NOM: &'static str = "explorateur";
-    const TITRE: &'static str = "Explorateur";
-    const VERSION: &'static str = "4";
-
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Explorateur> {
         let racine = Path::new(RACINE);
         let mut lieux = vec![("Tablette".to_string(), racine.to_path_buf())];
