@@ -11,8 +11,9 @@ use crate::mips::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
 
-/// Combien d'instructions dans une pièce : assez peu pour que clang n'y passe pas trop longtemps.
-const PIECE: usize = 8000;
+/// Combien d'octets de code pour une pièce : assez peu pour que clang n'y passe pas trop longtemps.
+/// Elles se coupent à des adresses fixes : une fonction de plus ne change que la sienne.
+const PIECE: u32 = 0x8000;
 /// Ce qu'il y a en tête d'une pièce traduite : c'est à cela qu'on reconnaît les siennes.
 pub const MARQUE: &str = "/* Écrit par le Traducteur PS1.";
 
@@ -39,17 +40,13 @@ pub fn morceau(v: Vue, nom: &str, recouvert: u32, b: &mut Bilan) -> Vec<Piece> {
     // Du remplissage jusqu'au bout n'est pas une fonction : la place d'un morceau à venir
     let vide = |f: &Fonction| f.corps.iter().all(|a| v.lire(*a).is_some_and(|i| i.mot == NOP));
     let fonctions: Vec<&Fonction> = v.ici.fonctions.iter().filter(|f| !vide(f)).collect();
-    let (mut pieces, mut lot, mut n) = (Vec::new(), Vec::new(), 0);
-    for (i, f) in fonctions.iter().enumerate() {
-        lot.push(*f);
-        n += f.corps.len();
-        if n >= PIECE || i + 1 == fonctions.len() {
-            let p = format!("{nom}_{:02}", pieces.len() + 1);
-            pieces.push(Piece { texte: piece(v, &p, recouvert, &lot, b), nom: p });
-            (n, _) = (0, lot.clear());
-        }
-    }
-    pieces
+    let numero = |f: &Fonction| (f.debut - v.ici.base.unwrap_or(0)) / PIECE + 1;
+    let lots = fonctions.chunk_by(|f, g| numero(f) == numero(g));
+    lots.map(|lot| {
+        let p = format!("{nom}_{:02}", numero(lot[0]));
+        Piece { texte: piece(v, &p, recouvert, lot, b), nom: p }
+    })
+    .collect()
 }
 
 fn piece(v: Vue, nom: &str, recouvert: u32, lot: &[&Fonction], b: &mut Bilan) -> String {

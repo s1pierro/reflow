@@ -21,12 +21,16 @@ pub struct Fichier {
 
 pub struct Disque {
     image: File,
+    /// Le fichier qui contient les données.
+    pub piste: PathBuf,
     /// Combien d'octets par secteur, et où commencent les données dans chacun.
-    pas: u64,
+    pub pas: u64,
     saut: u64,
     /// Le nom que le disque se donne.
     pub volume: String,
     pub musiques: usize,
+    /// Le premier secteur de chaque piste, puis la fin du disque.
+    pub debuts: Vec<u32>,
     pub fichiers: Vec<Fichier>,
 }
 
@@ -34,18 +38,28 @@ fn u32le(d: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
 }
 
-/// La piste de données que nomme un `.cue`, et combien il y a de pistes de musique.
-fn lire_cue(cue: &Path) -> Result<(PathBuf, usize), String> {
+/// La piste de données que nomme un `.cue`, combien il y a de pistes de musique, et le début de
+/// chaque piste.
+fn lire_cue(cue: &Path) -> Result<(PathBuf, usize, Vec<u32>), String> {
     let t = fs::read(cue).map_err(|e| format!("le .cue ne se lit pas : {e}"))?;
     let t = String::from_utf8_lossy(&t);
-    let (mut fichier, mut donnees, mut musiques) = (None, None, 0);
+    let (mut fichier, mut donnees, mut musiques) = (None::<PathBuf>, None, 0);
+    // Les fichiers se suivent sur le disque
+    let (mut debuts, mut avant) = (Vec::new(), 0);
+    let secteurs = |f: &Option<PathBuf>| f.as_ref().and_then(|f| fs::metadata(f).ok()).map_or(0, |m| (m.len() / 2352) as u32);
     for l in t.lines().map(str::trim) {
         if let Some(r) = l.strip_prefix("FILE ") {
             let nom = match r.split('"').nth(1) {
                 Some(n) => n,
                 None => r.rsplit_once(' ').map_or(r, |x| x.0),
             };
+            avant += secteurs(&fichier);
             fichier = Some(cue.with_file_name(nom));
+        } else if let Some(r) = l.strip_prefix("INDEX 01 ") {
+            let t: Vec<u32> = r.trim().split(':').filter_map(|x| x.parse().ok()).collect();
+            if let [m, s, n] = t[..] {
+                debuts.push(avant + (m * 60 + s) * 75 + n);
+            }
         } else if l.starts_with("TRACK ") {
             if l.ends_with("AUDIO") {
                 musiques += 1;
@@ -58,13 +72,14 @@ fn lire_cue(cue: &Path) -> Result<(PathBuf, usize), String> {
     if !d.is_file() {
         return Err(format!("il manque « {} », que nomme le .cue", d.file_name().unwrap_or_default().to_string_lossy()));
     }
-    Ok((d, musiques))
+    debuts.push(avant + secteurs(&fichier));
+    Ok((d, musiques, debuts))
 }
 
 impl Disque {
     pub fn ouvrir(chemin: &Path) -> Result<Disque, String> {
         let cue = chemin.extension().is_some_and(|e| e.eq_ignore_ascii_case("cue"));
-        let (piste, musiques) = if cue { lire_cue(chemin)? } else { (chemin.to_path_buf(), 0) };
+        let (piste, musiques, mut debuts) = if cue { lire_cue(chemin)? } else { (chemin.to_path_buf(), 0, Vec::new()) };
         let image = File::open(&piste).map_err(|e| format!("l'image ne s'ouvre pas : {e}"))?;
         // Un secteur brut commence par 00 FF…FF 00, puis son adresse et son mode
         let mut t = [0u8; 16];
@@ -75,7 +90,10 @@ impl Disque {
             (true, _) => (2352, 24),
             _ => (SECTEUR as u64, 0),
         };
-        let mut d = Disque { image, pas, saut, volume: String::new(), musiques, fichiers: Vec::new() };
+        if debuts.len() < 2 {
+            debuts = vec![0, image.metadata().map_or(0, |m| (m.len() / pas) as u32)];
+        }
+        let mut d = Disque { image, piste, pas, saut, volume: String::new(), musiques, debuts, fichiers: Vec::new() };
         let v = d.lire(16, SECTEUR).map_err(|_| "cette image est trop courte pour un disque")?;
         if v.get(1..6) != Some(b"CD001") {
             return Err("ce n'est pas un disque de données : choisissez le .cue, ou la première piste".into());

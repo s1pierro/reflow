@@ -170,6 +170,13 @@ impl<'a> Vue<'a> {
         None
     }
 
+    /// L'adresse que finit de calculer cette instruction, un `addiu` ou un `ori`. Elle est souvent
+    /// dans le créneau d'un appel, qui la reçoit avant d'avoir rien changé.
+    fn adresse(&self, a: u32, i: Instruction, debut: u32) -> Option<u32> {
+        let haut = self.constante(a, i.rs(), debut, 0)?;
+        Some(if i.op == Op::Ori { haut | i.mot & 0xffff } else { haut.wrapping_add(i.nombre() as u32) })
+    }
+
     /// Les destinations d'un saut par une table : `lw r, table(indice)`, puis `jr r`.
     pub fn table(&self, saut: u32, r: u8, debut: u32) -> Option<Vec<u32>> {
         let avant = |de: u32, r: u8| (1..24).map(|k| de.wrapping_sub(4 * k)).take_while(|a| *a >= debut).find_map(|a| self.lire(a).filter(|i| i.ecrit() == Some(r)).map(|i| (a, i)));
@@ -276,7 +283,7 @@ impl<'a> Vue<'a> {
             let Some(i) = self.lire(*a) else { continue };
             f.gte += (i.op == Op::Gte) as usize;
             if matches!(i.op, Op::Addiu | Op::Ori) && i.rs() != 0 && i.rt() != SP {
-                f.confiees.extend(self.constante(a + 4, i.rt(), debut, 0).filter(|c| *c >= MEMOIRE && c % 4 == 0));
+                f.confiees.extend(self.adresse(*a, i, debut).filter(|c| *c >= MEMOIRE && c % 4 == 0));
             }
             if i.memoire() {
                 if let Some(c) = self.constante(*a, i.rs(), debut, 0) {
@@ -332,7 +339,7 @@ impl<'a> Vue<'a> {
             return self.fonction(c).map(|f| f.nom.clone());
         }
         let c = match i.op {
-            Op::Addiu | Op::Ori if i.rs() != 0 => self.constante(a + 4, i.rt(), debut, 0)?,
+            Op::Addiu | Op::Ori if i.rs() != 0 => self.adresse(a, i, debut)?,
             _ if i.memoire() => self.constante(a, i.rs(), debut, 0)?.wrapping_add(i.nombre() as u32),
             _ => return None,
         };

@@ -2,7 +2,7 @@
 //!
 //! Le résultat est un autre module, `ps1-…`, écrit à côté de celui-ci : ses pièces sont le code
 //! traduit, `modele.h` dit ce que fait chaque instruction, `console.c` lui répond et note ce qu'il
-//! demande, `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la
+//! demande, avec `lecteur.c` pour le disque ; `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la
 //! tablette connaît les résultats.
 //!
 //! L'analyse vient du module `analyseur`, dont il reprend les fichiers. Après un changement
@@ -18,6 +18,7 @@ mod mips;
 mod traduire;
 use analyse::Analyse;
 use contrat::*;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -44,6 +45,11 @@ fn compte(n: usize, quoi: &str) -> String {
 fn simple(s: &str) -> String {
     let s: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
     s.trim_matches('_').to_string()
+}
+
+/// Un texte à mettre entre guillemets dans du C ou du JSON.
+fn texte(s: &str) -> String {
+    s.replace(['\\', '"'], "'")
 }
 
 #[derive(Clone)]
@@ -99,6 +105,8 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
         poser(&d.join("donnees/programme.exe"), &p)?;
     }
     let (mut bilan, mut pieces) = (Bilan::default(), Vec::new());
+    let recouvert = analyse.morceaux[1..].iter().filter_map(|m| m.base).min();
+    let (mut morceaux, mut traces) = (String::new(), String::new());
     for (i, m) in analyse.morceaux.iter().enumerate() {
         if arret.load(Relaxed) {
             return Err("arrêtée".into());
@@ -107,8 +115,17 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
         // « CMR2/GAME.OVR » devient « game » ; deux fichiers peuvent porter le même nom
         let court = if i == 0 { "tronc".into() } else { simple(Path::new(&m.nom).file_stem().unwrap_or_default().to_str().unwrap_or("code")) };
         let court = if pieces.iter().any(|p: &Piece| p.nom.starts_with(&format!("{court}_"))) { format!("{court}{i}") } else { court };
-        let recouvert = analyse.morceaux[1..].iter().filter_map(|m| m.base).filter(|_| i == 0).min().unwrap_or(u32::MAX);
-        pieces.extend(traduire::morceau(analyse.vue(i), &court, recouvert, &mut bilan));
+        let p = traduire::morceau(analyse.vue(i), &court, recouvert.filter(|_| i == 0).unwrap_or(u32::MAX), &mut bilan);
+        if i > 0 && !p.is_empty() {
+            // À quoi le reconnaître en mémoire : quelques-unes de ses instructions
+            let n = m.fonctions.len();
+            let reperes: BTreeSet<u32> = (0..n.min(64)).map(|k| m.fonctions[k * n / n.min(64)].debut).collect();
+            let mots: String = reperes.iter().filter_map(|a| Some(format!("0x{a:08x}u, 0x{:08x}u, ", analyse.vue(i).lire(*a)?.mot))).collect();
+            let noms: String = p.iter().map(|p| format!("\"{}\", ", p.nom)).collect();
+            traces.push_str(&format!("static const uint32_t TRACES_{i}[] = {{ {mots}0 }};\nstatic const char *const PIECES_{i}[] = {{ {noms}NULL }};\n"));
+            morceaux.push_str(&format!("    {{ \"{}\", PIECES_{i}, TRACES_{i} }},\n", texte(&m.nom)));
+        }
+        pieces.extend(p);
     }
     let essai = matches!(s, Source::Essai);
     dire("Écriture…");
@@ -130,7 +147,19 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
     // Les morceaux chargés en cours de route se posent au même endroit : un seul à la fois. Au
     // départ, il n'y a que l'exécutable.
     let premieres: String = pieces.iter().filter(|p| p.nom.starts_with("tronc_")).map(|p| format!("\"{}\", ", p.nom)).collect();
-    let texte = |s: &str| s.replace(['\\', '"'], "'");
+    // Le disque : où il est, ses pistes et ses fichiers
+    let (mut image, mut pas, mut pistes, mut fichiers) = (String::new(), 0, String::new(), String::new());
+    if let Some(k) = &analyse.disque {
+        image = k.piste.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        pas = k.pas;
+        pistes = k.debuts.iter().map(|d| format!("{d}, ")).collect();
+        fichiers = k.fichiers.iter().map(|f| format!("    {{ {}, {}, \"{}\" }},\n", f.secteur, f.taille, texte(&f.nom))).collect();
+    }
+    let disque = format!(
+        "#define IMAGE_DISQUE \"{image}\"\n#define PAS {pas}\nstatic const uint32_t PISTES[] = {{ {pistes}0, 0 }};\nstatic const struct {{ uint32_t secteur, taille; const char *nom; }} FICHIERS[] = {{\n{fichiers}    {{ 0, 0, NULL }},\n}};\n\
+         /* Le code qui se charge en cours de route, à la même place : ses pièces, et de quoi le reconnaître */\n#define RECOUVERT 0x{:08x}u\ntypedef struct {{ const char *nom; const char *const *pieces; const uint32_t *traces; }} MorceauConnu;\n{traces}static const MorceauConnu MORCEAUX[] = {{\n{morceaux}    {{ NULL, NULL, NULL }},\n}};\n",
+        recouvert.unwrap_or(0),
+    );
     // Les noms des fonctions du système, pour le journal
     let mut noms = String::new();
     for (i, t) in [0xa0, 0xb0, 0xc0].into_iter().enumerate() {
@@ -142,7 +171,7 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
         }
     }
     let h = format!(
-        "{MARQUE} */\n#define TITRE \"{}\"\n#define DOSSIER \"{}\"\n#define FONCTIONS {}\n/* L'essai compare ses résultats ; un jeu montre ce qu'il demande */\n#define JEU {}\nstatic const char *const PIECES[] = {{ {premieres}NULL }};\nstatic const char *const SYSTEME[3][256] = {{\n{noms}}};\n",
+        "{MARQUE} */\n#define TITRE \"{}\"\n#define DOSSIER \"{}\"\n#define FONCTIONS {}\n/* L'essai compare ses résultats ; un jeu montre ce qu'il demande */\n#define JEU {}\nstatic const char *const PIECES[] = {{ {premieres}NULL }};\nstatic const char *const SYSTEME[3][256] = {{\n{noms}}};\n{disque}",
         texte(&titre),
         d.display(),
         bilan.fonctions,
@@ -150,6 +179,7 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
     );
     poser(&d.join("programme.h"), h.as_bytes())?;
     poser(&d.join("commun.h"), include_bytes!("modele.h"))?;
+    poser(&d.join("lecteur.c"), include_bytes!("lecteur.c"))?;
     poser(&d.join("console.c"), include_bytes!("console.c"))?;
     poser(&d.join("module.c"), include_bytes!("modele.c"))?;
     let json = format!("{{\n  \"titre\": \"{}\",\n  \"version\": \"1\",\n  \"description\": \"Écrit par le Traducteur PS1.\",\n  \"categorie\": \"Jeux\",\n  \"reflow\": \"2.7\",\n  \"unique\": true\n}}\n", texte(&titre));

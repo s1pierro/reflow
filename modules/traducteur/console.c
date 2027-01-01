@@ -1,8 +1,7 @@
 /* Ce que le code traduit demande à la console, et ce qu'on lui répond. Écrit par le Traducteur PS1,
  * qui le remplace à chaque traduction ; `module.c` l'inclut.
  *
- * Il n'y a encore ni image, ni son, ni manettes, ni disque, ni interruptions. Le programme tourne
- * dans un fil, et chaque demande est notée : la première fois qu'elle vient d'un endroit, et trois
+ * Il n'y a encore ni image, ni son, ni manettes. Le programme tourne dans un fil, et chaque demande est notée : la première fois qu'elle vient d'un endroit, et trois
  * fois encore, dans `donnees/journal.txt` ; toutes, dans un compte. Une demande « sans effet »
  * a reçu une réponse plausible, mais rien n'a été fait. */
 #include <pthread.h>
@@ -11,10 +10,11 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <time.h>
+#include "lecteur.c"
 
 #define MEMOIRE 0x200000
-/* Retours en arrière entre deux regards à l'horloge */
-#define TOURS 1000000
+/* Retours en arrière entre deux regards à l'horloge : c'est là qu'arrivent les interruptions */
+#define TOURS 2000
 /* En secondes : sans rien de neuf, puis en tout */
 #define PATIENCE 5.0
 #define DUREE 60.0
@@ -24,7 +24,10 @@
 #define DERNIERES 60
 #define EVENEMENTS 32
 
-enum { SYSTEME_ = 1, SERVICE, LECTURE, ECRITURE, CALCUL };
+enum { SYSTEME_ = 1, SERVICE, LECTURE, ECRITURE, CALCUL, COMMANDE, TRANSFERT, MORCEAU };
+
+/* Les signaux d'interruption, par leur bit */
+enum { S_IMAGE = 1, S_DISQUE = 4, S_TRANSFERT = 8 };
 
 typedef struct {
     uint32_t genre, quoi;
@@ -47,7 +50,16 @@ typedef struct {
     double debut, neuf, reveil;
     /* Les registres des circuits, tels qu'écrits */
     uint8_t circuits[0x2000];
-    uint32_t trame;
+    uint32_t trame, attente[32];
+    bool recu;
+    double image_suivante, image_duree, minuteurs[3];
+    Lecteur lecteur;
+    /* Une interruption est en cours ; `retour` la quitte */
+    bool dedans;
+    jmp_buf retour;
+    /* Où le programme veut reprendre à chaque interruption, et ce qu'il fait passer avant */
+    uint32_t reprise, chaines[4], efface[4];
+    int morceau;
     Evenement evenements[EVENEMENTS];
     /* Le journal : ce que lit la fenêtre est sous le verrou */
     pthread_mutex_t verrou;
@@ -162,6 +174,16 @@ static const char *texte_en(Console *c, uint32_t a, uint32_t max, char *t, size_
 /* ---- Le système de la console ---- */
 #define EVENEMENT 0xf1000000u
 
+static void livrer(Console *c, uint32_t classe, uint32_t genre) {
+    Machine *m = c->hote;
+    for (int i = 0; i < EVENEMENTS; i++) {
+        Evenement *x = &m->evenements[i];
+        if (!x->pris || !x->permis || x->classe != classe || x->genre != genre) continue;
+        if (x->mode == 0x1000 && x->fonction) appeler(c, x->fonction);
+        else x->arrive = true;
+    }
+}
+
 static uint32_t evenement(Machine *m, uint32_t n, uint32_t quoi, Console *c) {
     Evenement *const e = (n & 0xffff0000u) == EVENEMENT && (n & 0xffff) < EVENEMENTS ? &m->evenements[n & 0xffff] : NULL;
     if (quoi == 0x08) {
@@ -172,12 +194,7 @@ static uint32_t evenement(Machine *m, uint32_t n, uint32_t quoi, Console *c) {
         return 0xffffffffu;
     }
     if (quoi == 0x07) {
-        for (int i = 0; i < EVENEMENTS; i++) {
-            Evenement *x = &m->evenements[i];
-            if (!x->pris || !x->permis || x->classe != c->r[a0] || x->genre != c->r[a1]) continue;
-            if (x->mode == 0x1000 && x->fonction) appeler(c, x->fonction);
-            else x->arrive = true;
-        }
+        livrer(c, c->r[a0], c->r[a1]);
         return 0;
     }
     if (!e || !e->pris) return 0;
@@ -221,6 +238,31 @@ static void du_systeme(Console *c, uint32_t table, uint32_t n) {
     case 0xb056: v = 0x674; break;
     case 0xb057: v = 0x874; break;
     case 0xa072: break;
+    case 0xb017:
+        if (m->dedans) longjmp(m->retour, 1);
+        break;
+    case 0xb018: m->reprise = 0; break;
+    case 0xb019: m->reprise = x; break;
+    /* Ce qui passe avant, par priorité : une liste dont chaque maillon dit le suivant */
+    case 0xc002:
+        ecrire32(c, y, m->chaines[x & 3]);
+        m->chaines[x & 3] = y;
+        break;
+    case 0xc003: {
+        uint32_t *tete = &m->chaines[x & 3], avant = 0;
+        for (uint32_t k = *tete, n_ = 0; k && n_ < 64; avant = k, k = lire32(c, k), n_++) if (k == y) {
+            if (avant) ecrire32(c, avant, lire32(c, k));
+            else *tete = lire32(c, k);
+            v = k;
+            break;
+        }
+        break;
+    }
+    case 0xc00a:
+        v = m->efface[x & 3];
+        m->efface[x & 3] = y;
+        break;
+    case 0xb05b: break;
     default: fait = false;
     }
     if (table == 0xb0 && n >= 0x07 && n <= 0x0d) v = evenement(m, x, n, c);
@@ -234,9 +276,34 @@ static void du_systeme(Console *c, uint32_t table, uint32_t n) {
     r[v0] = v;
 }
 
+/* ---- Les morceaux de code qui se chargent à la même place ---- */
+/* Met en place les fonctions du morceau qui se trouve en mémoire. Rend false s'il n'est pas connu. */
+static bool installer(Console *c) {
+    Machine *m = c->hote;
+    for (int i = 0; MORCEAUX[i].nom; i++) {
+        const MorceauConnu *x = &MORCEAUX[i];
+        int bons = 0, tous = 0;
+        for (const uint32_t *t = x->traces; *t; t += 2, tous++) bons += lire32(c, t[0]) == t[1];
+        if (!tous || bons * 20 < tous * 19) continue;
+        memset(c->fonctions + ((RECOUVERT & 0x1fffff) >> 2), 0, (MEMOIRE - (RECOUVERT & 0x1fffff)) / 4 * sizeof(Fonction));
+        for (int k = 0; x->pieces[k]; k++) {
+            const Code *p = m->noyau->piece(m->noyau, reflow_texte(x->pieces[k]));
+            for (uint32_t j = 0; p && j < p->combien; j++) c->fonctions[(p->fonctions[j].adresse & 0x1fffff) >> 2] = p->fonctions[j].f;
+        }
+        m->morceau = i;
+        if (demander(c, MORCEAU, (uint32_t)i, (uint32_t)i, false)) noter(m, "==== le code de %s est en place", x->nom);
+        return true;
+    }
+    return false;
+}
+
 static void inconnue(Console *c, uint32_t a) {
     const uint32_t p = a & 0x1fffffff;
-    if (p == 0xa0 || p == 0xb0 || p == 0xc0) du_systeme(c, p, c->r[t1]);
+    if (p == 0xa0 || p == 0xb0 || p == 0xc0) {
+        du_systeme(c, p, c->r[t1]);
+        return;
+    }
+    if (RECOUVERT && p >= (RECOUVERT & 0x1fffffff) && p < MEMOIRE && installer(c) && c->fonctions[p >> 2]) c->fonctions[p >> 2](c);
     else FINIR("Il appelle %08x, qui n'est pas traduite. Retour prévu : %08x.", a, c->r[ra]);
 }
 
@@ -245,7 +312,10 @@ static void systeme(Console *c) {
     if (n == 1) {
         c->r[v0] = (etat & 0x401) == 0x401;
         c->cop0[12] = etat & ~0x401u;
-    } else if (n == 2) c->cop0[12] = etat | 0x401;
+    } else if (n == 2) {
+        c->cop0[12] = etat | 0x401;
+        c->tours = 0;
+    }
     if (demander(c, SERVICE, n, n, n != 1 && n != 2)) noter(c->hote, "service %u, %s, depuis %08x", n, n == 1 ? "interdire les interruptions" : n == 2 ? "permettre les interruptions" : "inconnu", c->r[ra] - 8);
 }
 
@@ -265,26 +335,88 @@ static uint8_t *registre(Machine *m, uint32_t p, int n) {
     return p >= 0x1f801000 && p + (uint32_t)n <= 0x1f803000 ? m->circuits + (p - 0x1f801000) : NULL;
 }
 
+/* Un signal : il attend dans le registre des interruptions que le programme soit prêt */
+static void signaler(Machine *m, uint32_t s) { m->circuits[0x70] |= (uint8_t)s; }
+
+static void avancer(Machine *m) {
+    const double ici = horloge();
+    if (ici >= m->image_suivante) {
+        signaler(m, S_IMAGE);
+        m->image_suivante += m->image_duree;
+        if (m->image_suivante < ici) m->image_suivante = ici + m->image_duree;
+    }
+    const uint64_t avant = m->lecteur.secteurs;
+    if (lecteur_avancer(&m->lecteur, ici) && m->lecteur.permis & m->lecteur.drapeau) signaler(m, S_DISQUE);
+    if (m->lecteur.secteurs != avant) m->neuf = ici;
+}
+
+static uint32_t mot_circuit(Machine *m, uint32_t p) { return u32le(m->circuits + (p - 0x1f801000)); }
+static void poser_circuit(Machine *m, uint32_t p, uint32_t v) { memcpy(m->circuits + (p - 0x1f801000), &v, 4); }
+
+/* Un transfert direct entre la mémoire et un circuit, fait d'un coup */
+static const char *const VOIES[] = { "vers le décodeur de vidéo", "depuis le décodeur de vidéo", "de l'image", "du disque", "du son", "libre", "qui vide une liste d'affichage" };
+
+static void transferer(Console *c, uint32_t voie) {
+    Machine *m = c->hote;
+    const uint32_t r0 = 0x1f801080 + voie * 16, commande = mot_circuit(m, r0 + 8), taille = mot_circuit(m, r0 + 4), genre = commande >> 9 & 3;
+    uint32_t a = mot_circuit(m, r0) & 0x1ffffc, n = taille & 0xffff;
+    if (!n) n = 0x10000;
+    if (genre == 1) n *= taille >> 16 ? taille >> 16 : 1;
+    if (genre == 2) n = 0;
+    if (n > MEMOIRE / 4) n = MEMOIRE / 4;
+    const bool fait = voie == 3 || voie == 6;
+    if (voie == 3) {
+        /* Ce qu'un morceau de code avait mis là n'y est plus */
+        const uint32_t d = RECOUVERT & 0x1fffff;
+        for (uint32_t k = 0; k < n; k++) {
+            uint32_t v = 0;
+            for (int o = 0; o < 32; o += 8) v |= lecteur_octet(&m->lecteur) << o;
+            const uint32_t ou = (a + 4 * k) & 0x1ffffc;
+            memcpy(c->memoire + ou, &v, 4);
+            if (d && ou >= d) c->fonctions[ou >> 2] = NULL;
+        }
+    } else if (voie == 6) {
+        for (uint32_t k = 0; k < n; k++, a = (a - 4) & 0x1ffffc) {
+            const uint32_t v = k + 1 == n ? 0xffffff : (a - 4) & 0x1ffffc;
+            memcpy(c->memoire + a, &v, 4);
+        }
+    } else if (!(commande & 1)) for (uint32_t k = 0; k < n; k++) memset(c->memoire + ((a + 4 * k) & 0x1ffffc), 0, 4);
+    if (demander(c, TRANSFERT, voie, voie, !fait)) noter(m, "transfert %s : %u mots en %08x, après %08x, dans f_%08x%s", VOIES[voie], n, mot_circuit(m, r0), c->r[ra] - 8, dans(c, c->r[ra] - 8), fait ? "" : " ; sans effet");
+    poser_circuit(m, r0 + 8, commande & ~0x11000000u);
+    const uint32_t d = mot_circuit(m, 0x1f8010f4);
+    if (d >> (16 + voie) & 1) {
+        const bool signal = d >> 23 & 1 && !(d & 0x7f000000);
+        poser_circuit(m, 0x1f8010f4, d | 0x1000000u << voie);
+        if (signal) signaler(m, S_TRANSFERT);
+    }
+}
+
 static uint32_t lire_circuit(Console *c, uint32_t a, int n) {
     Machine *m = c->hote;
     const uint32_t p = a & 0x1fffffff, k = circuit(p), mot = p & ~3u;
     const uint8_t *g = registre(m, p, n);
     uint32_t v = 0;
+    if (k == INTERRUPTIONS || k == DISQUE) avancer(m);
     if (g) memcpy(&v, g, (size_t)n);
     /* Ce que répondrait un circuit qui a tout fini aussitôt */
-    if (k == TRANSFERTS && (mot & 15) == 8 && mot < 0x1f8010f0) v &= ~(0x01000000u >> (p & 3) * 8);
-    else if (mot == 0x1f801814) v = (0x1c000000u | (m->trame ^= 0x80000000u)) >> (p & 3) * 8;
+    if (mot == 0x1f8010f4) {
+        /* Son dernier bit résume les autres */
+        const uint32_t d = mot_circuit(m, mot);
+        v = (d | (d & 0x8000 || (d & 0x800000 && d & 0x7f000000) ? 0x80000000u : 0)) >> (p & 3) * 8;
+    } else if (mot == 0x1f801814) v = (0x1c000000u | (m->trame ^= 0x80000000u)) >> (p & 3) * 8;
     else if (mot == 0x1f801810) v = 0;
     else if (k == MINUTEURS && (p & 15) == 0) {
-        const double s = horloge() - m->debut, par_seconde = p == 0x1f801110 ? 15625 : 33868800;
+        const double s = horloge() - m->minuteurs[(p >> 4 & 3) % 3], par_seconde = p == 0x1f801110 ? 15625 : 33868800;
         v = (uint32_t)(uint64_t)(s * par_seconde) & 0xffff;
-    } else if (p == 0x1f801800) v = (v & 3) | 0x18;
-    else if (k == DISQUE) v = 0;
+    } else if (k == DISQUE) v = lecteur_lire(&m->lecteur, p);
     else if (p == 0x1f801dae) v = m->circuits[0xdaa] & 0x3f;
-    else if (p == 0x1f801040) v = 0xff;
-    else if (p == 0x1f801044) v = 5;
+    else if (p == 0x1f801040) {
+        /* Une prise vide : l'octet envoyé revient en ff, et personne ne l'accuse */
+        v = 0xff;
+        m->recu = false;
+    } else if (p == 0x1f801044) v = m->recu ? 7 : 5;
     if (n < 4) v &= (1u << n * 8) - 1;
-    if (demander(c, LECTURE, k, p, k != MEMOIRES && k != INTERRUPTIONS)) noter(m, "lit %08x, %s : %x, après %08x, dans f_%08x", a, CIRCUITS[k], v, c->r[ra] - 8, dans(c, c->r[ra] - 8));
+    if (demander(c, LECTURE, k, p, k >= IMAGE || k == PORTS)) noter(m, "lit %08x, %s : %x, après %08x, dans f_%08x", a, CIRCUITS[k], v, c->r[ra] - 8, dans(c, c->r[ra] - 8));
     return v;
 }
 
@@ -292,14 +424,42 @@ static void ecrire_circuit(Console *c, uint32_t a, uint32_t v, int n) {
     Machine *m = c->hote;
     const uint32_t p = a & 0x1fffffff, k = circuit(p);
     uint8_t *g = registre(m, p, n);
-    if (g) {
+    if (k == DISQUE) {
+        const uint8_t commande = lecteur_ecrire(&m->lecteur, p, (uint8_t)v);
+        if (commande) {
+            Lecteur *l = &m->lecteur;
+            const bool lit = commande == 0x06 || commande == 0x1b;
+            const uint32_t ou = l->a_chercher ? l->cible : l->ici;
+            if (demander(c, COMMANDE, commande, lit ? ou : (uint32_t)commande << 24 | l->parametres[0], commande == 0x03 || commande == 0x0b || commande == 0x0c)) {
+                char t[40] = "";
+                for (int i = 0, o = 0; i < l->parametres_n && i < 8; i++) o += snprintf(t + o, sizeof t - (size_t)o, " %02x", l->parametres[i]);
+                noter(m, "disque : %s%s%s%s", commande < 0x20 && COMMANDES[commande] ? COMMANDES[commande] : "commande inconnue", t, lit ? ", " : "", lit ? fichier_en(ou) : "");
+            }
+            commander(l, commande, horloge());
+        }
+    } else if (p == 0x1f8010f4) {
+        /* Écrire 1 dans les témoins de fin les efface */
+        const uint32_t d = mot_circuit(m, p);
+        uint32_t w = d;
+        memcpy(&w, &v, (size_t)n);
+        poser_circuit(m, p, (w & 0xffffff) | (d & ~w & 0x7f000000));
+    } else if (g) {
         uint32_t avant = 0;
         memcpy(&avant, g, (size_t)n);
         /* Écrire dans les demandes d'interruption efface celles dont le bit est à 0 */
         const uint32_t w = (p & ~3u) == 0x1f801070 ? avant & v : v;
         memcpy(g, &w, (size_t)n);
+        if (k == INTERRUPTIONS) c->tours = 0;
+        if (p == 0x1f801040) m->recu = true;
+        if (k == MINUTEURS && (p & 15) < 8) m->minuteurs[(p >> 4 & 3) % 3] = horloge();
+        /* L'image est à 50 ou à 60 par seconde */
+        if (p == 0x1f801814 && v >> 24 == 8) m->image_duree = v & 8 ? 1 / 50.0 : 1 / 60.0;
+        if (k == TRANSFERTS && (p & 15) == 8 && p < 0x1f8010f0 && v & 0x01000000) {
+            transferer(c, (p >> 4 & 15) - 8);
+            return;
+        }
     }
-    if (demander(c, ECRITURE, k, p, k != MEMOIRES && k != INTERRUPTIONS)) noter(m, "écrit %08x, %s : %x, après %08x, dans f_%08x", a, CIRCUITS[k], v, c->r[ra] - 8, dans(c, c->r[ra] - 8));
+    if (demander(c, ECRITURE, k, p, k >= IMAGE || k == PORTS)) noter(m, "écrit %08x, %s : %x, après %08x, dans f_%08x", a, CIRCUITS[k], v, c->r[ra] - 8, dans(c, c->r[ra] - 8));
 }
 
 static const char *calcul_nom(uint32_t n) {
@@ -317,6 +477,69 @@ static void gte(Console *c, uint32_t mot) {
 static void perdu(Console *c, uint32_t de, uint32_t vers) { FINIR("De %08x, il va à %08x : ce chemin n'est pas traduit.", de, vers); }
 static void rupture(Console *c, uint32_t ou, uint32_t code) { FINIR("Il s'est arrêté lui-même en %08x, code %u.", ou, code >> 10 ? code >> 10 : code); }
 
+/* ---- Les interruptions ---- */
+/* Le programme a noté où reprendre au milieu d'une fonction, juste après un appel qui a l'air de
+ * revenir une deuxième fois, avec 1. On suit ses quelques instructions : des tests, puis un appel. */
+static void reprendre(Console *c, uint32_t a) {
+    for (int n = 0; n < 16; n++) {
+        const uint32_t mot = lire32(c, a), op = mot >> 26, s = c->r[mot >> 21 & 31], t = c->r[mot >> 16 & 31];
+        if (!mot) {
+            a += 4;
+            continue;
+        }
+        if (lire32(c, a + 4)) break;
+        if (op == 4 || op == 5) a = (op == 4) == (s == t) ? a + 4 + (uint32_t)(int32_t)(int16_t)mot * 4 : a + 8;
+        else if (op == 3) {
+            c->r[ra] = a + 8;
+            appeler(c, (a & 0xf0000000) | (mot & 0x3ffffff) << 2);
+            a += 8;
+        } else break;
+    }
+    FINIR("Ses interruptions reprennent en %08x, d'une façon inconnue.", a);
+}
+
+static void interruption(Console *c) {
+    Machine *m = c->hote;
+    const uint32_t la = mot_circuit(m, 0x1f801070) & mot_circuit(m, 0x1f801074) & 0x7ff;
+    if (m->dedans || !la || (c->cop0[12] & 0x401) != 0x401) return;
+    uint32_t garde[32];
+    memcpy(garde, c->r, sizeof garde);
+    const uint32_t hi = c->hi, lo = c->lo, etat = c->cop0[12];
+    m->dedans = true;
+    c->cop0[12] = (etat & ~0x3fu) | (etat << 2 & 0x3f);
+    c->cop0[13] = 0x400;
+    if (!setjmp(m->retour)) {
+        /* La pile du système */
+        c->r[sp] = 0x80009000;
+        for (int i = 0; i < 4; i++) for (uint32_t k = m->chaines[i], n = 0; k && n < 64; k = lire32(c, k), n++) {
+            const uint32_t test = lire32(c, k + 8), suite = lire32(c, k + 4);
+            c->r[v0] = 0;
+            if (test) appeler(c, test);
+            if (c->r[v0] && suite) {
+                c->r[a0] = c->r[v0];
+                appeler(c, suite);
+            }
+        }
+        if (la & S_IMAGE) {
+            livrer(c, 0xf2000003, 2);
+            if (m->efface[3]) m->circuits[0x70] &= (uint8_t)~S_IMAGE;
+        }
+        if (m->reprise) {
+            static const uint8_t REGISTRES[] = { ra, sp, fp, s0, s1, s2, s3, s4, s5, s6, s7, gp };
+            for (uint32_t i = 0; i < 12; i++) c->r[REGISTRES[i]] = lire32(c, m->reprise + 4 * i);
+            c->r[v0] = 1;
+            reprendre(c, c->r[ra]);
+        }
+        /* Personne ne s'en occupe : sans cela, elle reviendrait sans fin */
+        poser_circuit(m, 0x1f801070, mot_circuit(m, 0x1f801070) & ~la);
+    }
+    m->dedans = false;
+    memcpy(c->r, garde, sizeof garde);
+    c->hi = hi;
+    c->lo = lo;
+    c->cop0[12] = etat;
+}
+
 /* Appelée de temps en temps par les boucles du programme */
 static void pause_(Console *c) {
     Machine *m = c->hote;
@@ -325,6 +548,18 @@ static void pause_(Console *c) {
     if (atomic_load_explicit(&m->arret, memory_order_relaxed)) FINIR("Arrêté.");
     if (ici - m->neuf > PATIENCE) FINIR("Il tourne en rond : rien de neuf depuis %d secondes. Il en était après %08x, dans f_%08x.", (int)PATIENCE, c->r[ra] - 8, dans(c, c->r[ra] - 8));
     if (ici - m->debut > DUREE) FINIR("Arrêté après %d secondes. Il en était après %08x, dans f_%08x.", (int)DUREE, c->r[ra] - 8, dans(c, c->r[ra] - 8));
+    /* Deux regards de suite sans que rien n'ait bougé, sauf ce qui compte les tours : il attend un
+     * signal. Il dort donc jusque-là, au lieu de compter bien plus vite que la console. */
+    if (!m->dedans) {
+        const bool pareil = !memcmp(m->attente + a0, c->r + a0, 4 * sizeof(uint32_t)) && !memcmp(m->attente + s0, c->r + s0, 8 * sizeof(uint32_t)) && m->attente[sp] == c->r[sp] && m->attente[ra] == c->r[ra];
+        memcpy(m->attente, c->r, sizeof m->attente);
+        if (pareil) {
+            const double reste = fmin(m->image_suivante - ici, 0.002);
+            if (reste > 0) nanosleep(&(struct timespec){ .tv_nsec = (long)(reste * 1e9) }, NULL);
+        }
+    }
+    avancer(m);
+    interruption(c);
 }
 
 /* Le nom d'une demande, pour le compte */
@@ -339,6 +574,9 @@ static const char *demande_nom(const Demande *d, char *t, size_t n) {
     case SERVICE: snprintf(t, n, d->quoi == 1 ? "Interdire les interruptions" : d->quoi == 2 ? "Permettre les interruptions" : "Service %u", d->quoi); break;
     case LECTURE: snprintf(t, n, "Lire %s", CIRCUITS[d->quoi]); break;
     case ECRITURE: snprintf(t, n, "Régler %s", CIRCUITS[d->quoi]); break;
+    case COMMANDE: snprintf(t, n, "Disque : %s", d->quoi < 0x20 && COMMANDES[d->quoi] ? COMMANDES[d->quoi] : "commande inconnue"); break;
+    case TRANSFERT: snprintf(t, n, "Transfert %s", VOIES[d->quoi]); break;
+    case MORCEAU: snprintf(t, n, "Charger %s", MORCEAUX[d->quoi].nom); break;
     default: snprintf(t, n, "Calcul 3D : %s", calcul_nom(d->quoi)); break;
     }
     return t;
@@ -375,9 +613,15 @@ static void *tourner(void *x) {
     if (entree) {
         m->journal = fopen(DOSSIER "/donnees/journal.txt", "w");
         m->debut = m->neuf = horloge();
+        m->image_duree = 1 / 50.0;
+        m->image_suivante = m->debut + m->image_duree;
+        for (int i = 0; i < 3; i++) m->minuteurs[i] = m->debut;
+        lecteur_neuf(&m->lecteur);
+        if (IMAGE_DISQUE[0] && m->lecteur.image < 0) m->lecteur.image = open(IMAGE_DISQUE, O_RDONLY | O_CLOEXEC);
         char t[200];
         snprintf(t, sizeof t, "%s, lancé en %08x", TITRE, entree);
         ecrire_ligne(m, t);
+        if (IMAGE_DISQUE[0] && m->lecteur.image < 0) ecrire_ligne(m, "L'image du disque ne s'ouvre pas.");
         if (!setjmp(m->sortie)) {
             appeler(c, entree);
             m->fini = true;
@@ -391,6 +635,7 @@ static void *tourner(void *x) {
                 const Demande *d = &m->demandes[i];
                 fprintf(m->journal, "%10llu  %s%s\n", (unsigned long long)d->fois, demande_nom(d, t, sizeof t), d->sans_effet ? " ; sans effet" : "");
             }
+            fprintf(m->journal, "%10llu  secteurs lus, dont %llu de son\n", (unsigned long long)m->lecteur.secteurs, (unsigned long long)m->lecteur.sons);
             fclose(m->journal);
             m->journal = NULL;
         }
@@ -426,6 +671,10 @@ static void machine_lancer(Machine *m) {
     m->fini = false;
     m->dit[0] = 0;
     m->reveil = m->ms = 0;
+    m->dedans = false;
+    m->reprise = 0;
+    memset(m->chaines, 0, sizeof m->chaines);
+    for (int i = 0; i < 4; i++) m->efface[i] = 1;
     for (int i = 0; PIECES[i]; i++) {
         const Code *p = m->noyau->piece(m->noyau, reflow_texte(PIECES[i]));
         for (uint32_t k = 0; p && k < p->combien; k++) f[(p->fonctions[k].adresse & 0x1fffff) >> 2] = p->fonctions[k].f;
@@ -446,6 +695,7 @@ static void machine_lancer(Machine *m) {
 
 static void machine_rendre(Machine *m) {
     machine_arreter(m);
+    if (m->lecteur.image >= 0) close(m->lecteur.image);
     if (m->c) {
         free(m->c->memoire);
         free(m->c->fonctions);
@@ -459,6 +709,7 @@ static Machine *machine_neuve(const ReflowNoyau *noyau) {
     Machine *m = calloc(1, sizeof *m);
     if (!m) return NULL;
     m->noyau = noyau;
+    m->lecteur.image = -1;
     pthread_mutex_init(&m->verrou, NULL);
     m->c = calloc(1, sizeof *m->c);
     if (m->c) {
