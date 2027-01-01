@@ -1,0 +1,10 @@
+{
+  "titre": "Analyseur PS1",
+  "version": "1",
+  "description": "Regarder dans un disque de PlayStation : ses fichiers, ses morceaux de code et leurs fonctions.",
+  "categorie": "Outils",
+  "auteur": "",
+  "licence": "",
+  "reflow": "2.7",
+  "ouvre": ["cue", "bin", "iso", "img", "exe", "psexe"]
+}
