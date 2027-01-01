@@ -8,9 +8,10 @@
 /* Où l'essai range ses résultats : leur nombre, puis les nombres */
 #define RESULTATS 0x100000
 #define CAS 64
-/* Ce que la fenêtre retient : combien de fois plus fine est l'image, et si la vue est élargie */
+/* Ce que la fenêtre retient : combien de fois plus fine est l'image, et si la vue est élargie, et porte plus loin */
 #define DEFINITION "definition = "
 #define LARGE ", 16/9"
+#define LOIN ", loin"
 
 struct ReflowExemplaire {
     const ReflowNoyau *noyau;
@@ -21,6 +22,9 @@ struct ReflowExemplaire {
     size_t definition;
     /* 0 : 4/3 ; 1 : 16/9 */
     size_t format;
+    /* 0 : celle du jeu ; 1 : plus loin */
+    size_t distance;
+    char retenu[40];
     /* L'écran de la console : un carré, et l'image qu'on y pose */
     uint32_t carre;
     size_t onglet;
@@ -39,12 +43,16 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     if (etat.taille > d.taille && !memcmp(etat.debut, d.debut, d.taille)) {
         const int n = etat.debut[d.taille] - '1';
         if (n >= 0 && n < FOIS) e->definition = (size_t)n;
-        const ReflowTexte l = T(LARGE);
-        e->format = etat.taille == d.taille + 1 + l.taille && !memcmp(etat.debut + d.taille + 1, l.debut, l.taille);
+        char reste[40] = "";
+        const size_t r = etat.taille - d.taille - 1;
+        if (r && r < sizeof reste) memcpy(reste, etat.debut + d.taille + 1, r);
+        e->format = strstr(reste, LARGE) != NULL;
+        e->distance = strstr(reste, LOIN) != NULL;
     }
     if (e->m) {
         atomic_store(&e->m->definition, (int)e->definition + 1);
         atomic_store(&e->m->large, e->format == 1);
+        atomic_store(&e->m->loin, e->distance == 1);
     }
     if (JEU) {
         ReflowPoint p[4];
@@ -59,12 +67,9 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     return e;
 }
 
-static ReflowTexte retenu(const ReflowExemplaire *e) {
-    static const char *const R[2][FOIS] = {
-        { DEFINITION "1", DEFINITION "2", DEFINITION "3", DEFINITION "4" },
-        { DEFINITION "1" LARGE, DEFINITION "2" LARGE, DEFINITION "3" LARGE, DEFINITION "4" LARGE },
-    };
-    return T(R[e->format][e->definition]);
+static ReflowTexte retenu(ReflowExemplaire *e) {
+    snprintf(e->retenu, sizeof e->retenu, DEFINITION "%d%s%s", (int)e->definition + 1, e->format ? LARGE : "", e->distance ? LOIN : "");
+    return T(e->retenu);
 }
 
 static void sauver(ReflowExemplaire *e, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie) {
@@ -176,6 +181,16 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
         if (ui->onglets(s, formats, 2, &e->format)) {
             atomic_store(&m->large, e->format == 1);
             e->noyau->retenir(e->noyau, retenu(e));
+        }
+        if (distance_connue()) {
+            const ReflowTexte distances[2] = { REFLOW_T("Origine"), REFLOW_T("Loin") };
+            ui->rangee(s, PARTS, 3);
+            ui->paragraphe(s, T("Distance"));
+            if (ui->onglets(s, distances, 2, &e->distance)) {
+                atomic_store(&m->loin, e->distance == 1);
+                e->noyau->retenir(e->noyau, retenu(e));
+            }
+            ui->paragraphe(s, T(""));
         }
     }
     if (atomic_load(&m->tourne)) {

@@ -78,6 +78,9 @@ typedef struct {
     atomic_int definition;
     /* Élargir la vue en 16/9 */
     atomic_bool large;
+    /* Voir plus loin que le jeu d'origine ; les distances voulues par le jeu, et celles mises à leur place */
+    atomic_bool loin;
+    struct { uint32_t origine[2], mise[2]; } distance;
     int montree;
     Grand *grand;
     Carte carte;
@@ -455,7 +458,10 @@ static void photographier(Machine *m) {
     else poser_photo(m, &i->ecran, i->points, 1);
 }
 
+#include "distance.c"
+
 static void avancer(Machine *m) {
+    if (JEU && distance_connue()) distance_suivre(m);
     const double ici = horloge();
     if (ici >= m->image_suivante) {
         photographier(m);
