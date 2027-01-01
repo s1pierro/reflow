@@ -607,7 +607,7 @@ impl Analyse {
 }
 
 /// Le nom d'une fonction du système de la console.
-fn bios_nom(table: u32, n: u32) -> String {
+pub fn bios_nom(table: u32, n: u32) -> String {
     const A: [&str; 0x4b] = [
         "open", "lseek", "read", "write", "close", "ioctl", "exit", "isatty", "getc", "putc", "todigit", "atof", "strtoul", "strtol", "abs", "labs",
         "atoi", "atol", "atob", "setjmp", "longjmp", "strcat", "strncat", "strcmp", "strncmp", "strcpy", "strncpy", "strlen", "index", "rindex", "strchr", "strrchr",
@@ -629,6 +629,7 @@ fn bios_nom(table: u32, n: u32) -> String {
             0x70 => Some("_bu_init"),
             0x71 => Some("_96_init"),
             0x72 => Some("_96_remove"),
+            0x9f => Some("SetMem"),
             0xab => Some("_card_info"),
             0xac => Some("_card_load"),
             _ => None,

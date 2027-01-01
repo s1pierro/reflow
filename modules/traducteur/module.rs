@@ -1,8 +1,9 @@
 //! Traduire en C le code d'un disque de PlayStation, et le faire compiler par Reflow.
 //!
 //! Le résultat est un autre module, `ps1-…`, écrit à côté de celui-ci : ses pièces sont le code
-//! traduit, `modele.h` dit ce que fait chaque instruction, et `modele.c` le fait tourner. L'essai
-//! traduit un petit programme, `essai.c`, dont la tablette connaît les résultats.
+//! traduit, `modele.h` dit ce que fait chaque instruction, `console.c` lui répond et note ce qu'il
+//! demande, `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la
+//! tablette connaît les résultats.
 //!
 //! L'analyse vient du module `analyseur`, dont il reprend les fichiers. Après un changement
 //! là-bas, changez quelque chose ici : Reflow ne recompile que ce dont le dossier a changé.
@@ -85,8 +86,11 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
             // « Jeu (Europe) (Fr) » : le reste n'intéresse que les collections
             let titre = p.file_stem().unwrap_or_default().to_string_lossy().split(" (").next().unwrap_or_default().to_string();
             let nom = simple(a.disque.as_ref().map_or(titre.as_str(), |d| d.volume.as_str()));
-            let seul = a.disque.is_none().then(|| fs::read(p)).transpose().map_err(|e| e.to_string())?;
-            (a, format!("ps1-{nom}"), titre, seul)
+            let programme = match &a.disque {
+                Some(d) => d.contenu(d.trouver(&a.morceaux[0].nom).ok_or("le programme du disque ne se retrouve pas")?)?,
+                None => fs::read(p).map_err(|e| e.to_string())?,
+            };
+            (a, format!("ps1-{nom}"), titre, Some(programme))
         }
     };
     let d = Path::new(MODULES).join(&nom);
@@ -127,15 +131,26 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
     // départ, il n'y a que l'exécutable.
     let premieres: String = pieces.iter().filter(|p| p.nom.starts_with("tronc_")).map(|p| format!("\"{}\", ", p.nom)).collect();
     let texte = |s: &str| s.replace(['\\', '"'], "'");
+    // Les noms des fonctions du système, pour le journal
+    let mut noms = String::new();
+    for (i, t) in [0xa0, 0xb0, 0xc0].into_iter().enumerate() {
+        for n in 0..256 {
+            let s = analyse::bios_nom(t, n);
+            if !s.starts_with("BIOS ") {
+                noms.push_str(&format!("    [{i}][0x{n:02x}] = \"{s}\",\n"));
+            }
+        }
+    }
     let h = format!(
-        "{MARQUE} */\n#define TITRE \"{}\"\n#define DOSSIER \"{}\"\n#define FONCTIONS {}\n/* Un jeu a besoin d'une image et de bien d'autres choses, qui ne sont pas encore là */\n#define SE_LANCE {}\nstatic const char *const PIECES[] = {{ {premieres}NULL }};\n",
+        "{MARQUE} */\n#define TITRE \"{}\"\n#define DOSSIER \"{}\"\n#define FONCTIONS {}\n/* L'essai compare ses résultats ; un jeu montre ce qu'il demande */\n#define JEU {}\nstatic const char *const PIECES[] = {{ {premieres}NULL }};\nstatic const char *const SYSTEME[3][256] = {{\n{noms}}};\n",
         texte(&titre),
         d.display(),
         bilan.fonctions,
-        analyse.disque.is_none() as u32,
+        !essai as u32,
     );
     poser(&d.join("programme.h"), h.as_bytes())?;
     poser(&d.join("commun.h"), include_bytes!("modele.h"))?;
+    poser(&d.join("console.c"), include_bytes!("console.c"))?;
     poser(&d.join("module.c"), include_bytes!("modele.c"))?;
     let json = format!("{{\n  \"titre\": \"{}\",\n  \"version\": \"1\",\n  \"description\": \"Écrit par le Traducteur PS1.\",\n  \"categorie\": \"Jeux\",\n  \"reflow\": \"2.7\",\n  \"unique\": true\n}}\n", texte(&titre));
     poser(&d.join("module.json"), json.as_bytes())?;
