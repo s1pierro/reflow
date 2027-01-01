@@ -19,9 +19,7 @@ struct ReflowExemplaire {
     /* La définition choisie : 0 pour l'origine, puis 2, 3 et 4 fois */
     size_t definition;
     /* L'écran de la console : un carré, et l'image qu'on y pose */
-    uint32_t carre, ecran;
-    float rapport;
-    bool allume;
+    uint32_t carre;
     size_t onglet;
     double ms_attendu;
     uint32_t attendus[CAS];
@@ -120,24 +118,23 @@ static void montrer_ecran(ReflowExemplaire *e, const ReflowSurface *s) {
     const ReflowGraphique *g = reflow_graphique(e->noyau);
     static const float NOIR[4] = { 0, 0, 0, 1 };
     Machine *m = e->m;
-    float vue[16], ou[16];
+    float vue[16], ou[16], rapport = 0;
+    uint32_t ecran = 0;
     if (m) {
         pthread_mutex_lock(&m->vitre);
-        if (m->photo_neuve) {
-            m->photo_neuve = false;
-            e->allume = m->photo_l > 0;
-            e->rapport = m->photo_rapport;
-            if (e->allume) e->ecran = g->image(e->noyau, e->ecran, m->photo_l, m->photo_h, m->photo, REFLOW_BORD);
-        }
+        m->photo_donnee = false;
+        if (m->photo_attend) donner_photo(m, m->photo);
+        if (m->photo_l) rapport = m->photo_rapport;
+        ecran = m->photo_ecran;
         pthread_mutex_unlock(&m->vitre);
     }
     reflow_camera_plate(vue, s->largeur, s->hauteur);
-    if (!g->commencer(s, vue, NOIR, 1) || !e->allume || !e->ecran || !(e->rapport > 0)) return;
-    const float l = fminf(s->largeur, s->hauteur * e->rapport), h = l / e->rapport;
+    if (!g->commencer(s, vue, NOIR, 1) || !ecran || !(rapport > 0)) return;
+    const float l = fminf(s->largeur, s->hauteur * rapport), h = l / rapport;
     reflow_origine(ou);
     reflow_deplacer(ou, (s->largeur - l) / 2, (s->hauteur - h) / 2, 0);
     reflow_agrandir(ou, l, h, 1);
-    g->dessiner(s, e->carre, REFLOW_NUANCEUR_TEXTURE, ou, NULL, e->ecran, NULL);
+    g->dessiner(s, e->carre, REFLOW_NUANCEUR_TEXTURE, ou, NULL, ecran, NULL);
 }
 
 static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {

@@ -62,13 +62,17 @@ typedef struct {
     Image image;
     Video video;
     Son son;
-    /* La dernière photo de l'écran, pour la fenêtre : sous le verrou `vitre` */
+    /* La dernière photo de l'écran : sous le verrou `vitre`. Celui qui la prend la donne lui-même à
+     * Reflow, qui redessine alors la fenêtre : la donner pendant un dessin en demanderait un autre.
+     * Mais si la précédente n'a pas encore été montrée, celle-ci attend : fenêtre cachée, elles
+     * s'empileraient. */
     pthread_mutex_t vitre;
     uint8_t *photo, *brouillon;
     size_t photo_place, brouillon_place;
     uint32_t photo_l, photo_h;
     float photo_rapport;
-    bool photo_neuve;
+    bool photo_attend, photo_donnee;
+    uint32_t photo_ecran;
     uint64_t photos;
     /* La définition voulue par la fenêtre, de 1 (l'origine) à FOIS, et ce qui la trace */
     atomic_int definition;
@@ -378,6 +382,17 @@ static void signaler(Machine *m, uint32_t s) {
     m->circuits[0x71] |= (uint8_t)(s >> 8);
 }
 
+/* La photo part dans la fenêtre ; sous le verrou `vitre` */
+static void donner_photo(Machine *m, const uint8_t *pixels) {
+    m->photo_attend = false;
+    if (!m->photo_l) {
+        m->noyau->reveiller();
+        return;
+    }
+    m->photo_donnee = true;
+    m->photo_ecran = reflow_graphique(m->noyau)->image(m->noyau, m->photo_ecran, m->photo_l, m->photo_h, pixels, REFLOW_BORD);
+}
+
 /* Met une photo de l'écran à la vitre. Le fil du programme s'en sert, ou un ouvrier de la haute
  * définition : jamais les deux à la fois. */
 static void poser_photo(void *hote, const Ecran *e, const uint16_t *points, uint32_t fois) {
@@ -392,26 +407,37 @@ static void poser_photo(void *hote, const Ecran *e, const uint16_t *points, uint
     }
     if (!m->brouillon || !image_photo(e, points, fois, m->brouillon, &l, &h, &rapport)) l = 0;
     pthread_mutex_lock(&m->vitre);
-    uint8_t *p = m->photo;
-    m->photo = m->brouillon;
-    m->brouillon = p;
-    const size_t n = m->photo_place;
-    m->photo_place = m->brouillon_place;
-    m->brouillon_place = n;
     m->photo_l = l;
     m->photo_h = h;
     m->photo_rapport = rapport;
-    m->photo_neuve = true;
     m->photos++;
+    if (!m->photo_donnee) donner_photo(m, m->brouillon);
+    else {
+        uint8_t *p = m->photo;
+        m->photo = m->brouillon;
+        m->brouillon = p;
+        const size_t n = m->photo_place;
+        m->photo_place = m->brouillon_place;
+        m->brouillon_place = n;
+        m->photo_attend = true;
+    }
     pthread_mutex_unlock(&m->vitre);
-    m->noyau->reveiller();
 }
+
+/* La plus grande hauteur utile, en points : celle d'une tablette */
+#define HAUTEUR 1080
 
 /* L'écran a fini une image : la fenêtre la montrera, si elle a changé */
 static void photographier(Machine *m) {
     Image *i = &m->image;
     Grand *g = i->grand;
-    const int fois = atomic_load_explicit(&m->definition, memory_order_relaxed);
+    int fois = atomic_load_explicit(&m->definition, memory_order_relaxed);
+    /* Les menus ont souvent deux fois plus de lignes : inutile d'en tracer plus que la tablette n'en a */
+    uint32_t l, h;
+    if (fois > 1) {
+        if (!image_taille(&i->ecran, &l, &h)) fois = m->montree > 1 ? m->montree : fois;
+        else if (h * (uint32_t)fois > HAUTEUR) fois = (int)(HAUTEUR / h);
+    }
     if (g && fois != m->montree) {
         i->change = true;
         m->montree = fois;
