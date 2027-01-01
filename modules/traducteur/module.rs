@@ -2,7 +2,7 @@
 //!
 //! Le résultat est un autre module, `ps1-…`, écrit à côté de celui-ci : ses pièces sont le code
 //! traduit, `modele.h` dit ce que fait chaque instruction, `console.c` lui répond et note ce qu'il
-//! demande, avec `lecteur.c` pour le disque ; `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la
+//! demande, avec `lecteur.c` pour le disque, `image.c` et `video.c` pour l'écran ; `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la
 //! tablette connaît les résultats.
 //!
 //! L'analyse vient du module `analyseur`, dont il reprend les fichiers. Après un changement
@@ -180,6 +180,8 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
     poser(&d.join("programme.h"), h.as_bytes())?;
     poser(&d.join("commun.h"), include_bytes!("modele.h"))?;
     poser(&d.join("lecteur.c"), include_bytes!("lecteur.c"))?;
+    poser(&d.join("image.c"), include_bytes!("image.c"))?;
+    poser(&d.join("video.c"), include_bytes!("video.c"))?;
     poser(&d.join("console.c"), include_bytes!("console.c"))?;
     poser(&d.join("module.c"), include_bytes!("modele.c"))?;
     let json = format!("{{\n  \"titre\": \"{}\",\n  \"version\": \"1\",\n  \"description\": \"Écrit par le Traducteur PS1.\",\n  \"categorie\": \"Jeux\",\n  \"reflow\": \"2.7\",\n  \"unique\": true\n}}\n", texte(&titre));

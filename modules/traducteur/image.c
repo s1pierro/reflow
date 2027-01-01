@@ -1,0 +1,213 @@
+/* Le circuit d'image de la console : sa mémoire, ses copies, et ce que montre l'écran. Écrit par le
+ * Traducteur PS1. Comme sur la console, tout se passe point par point, dans 1024 × 512 points de
+ * 16 bits. Les formes (triangles, traits, rectangles) sont comprises, mais pas encore tracées. */
+
+#define IL 1024
+#define IH 512
+#define ECRAN_L 720
+#define ECRAN_H 512
+
+typedef struct { uint32_t x, y, l, h, n; } Zone;
+
+typedef struct {
+    uint16_t points[IL * IH];
+    /* La commande qui arrive, mot par mot */
+    uint32_t mots[16], recus, besoin;
+    /* Une ligne brisée finit par un mot convenu */
+    bool brisee;
+    /* Une image qui entre, une autre qui sort */
+    Zone entre, sort;
+    /* Les réglages du dessin (e1 à e6), et ceux de l'écran */
+    uint32_t reglages[8], depart, colonnes, lignes, mode, sens, info;
+    bool eteint;
+    /* Quelque chose a changé depuis la dernière photo de l'écran */
+    bool change;
+} Image;
+
+enum { D_RIEN, D_REMPLIR, D_COPIER, D_RECEVOIR, D_RENDRE, D_TRIANGLES, D_TRAITS, D_RECTANGLES, D_INCONNU };
+static const char *const DESSINS[] = { "rien", "remplir une zone", "copier une zone", "recevoir une image", "rendre une image", "tracer des triangles", "tracer des traits", "tracer des rectangles", "commande inconnue" };
+
+static void image_neuve(Image *i) {
+    memset(i, 0, sizeof *i);
+    i->eteint = i->change = true;
+    i->colonnes = 0xc60260;
+    i->lignes = 0x49c28;
+}
+
+/* Combien de mots a cette commande, le premier compris */
+static uint32_t image_besoin(uint32_t op) {
+    const uint32_t lisse = op >> 4 & 1, texture = op >> 2 & 1;
+    switch (op >> 5) {
+    case 0: return op == 2 ? 3 : 1;
+    case 1: {
+        const uint32_t coins = op & 8 ? 4 : 3;
+        return 1 + coins + (texture ? coins : 0) + (lisse ? coins - 1 : 0);
+    }
+    case 2: return lisse ? 4 : 3;
+    case 3: return 2 + texture + !(op >> 3 & 3);
+    case 4: return 4;
+    case 5: case 6: return 3;
+    default: return 1;
+    }
+}
+
+/* Un point reçu ou copié : les points protégés restent, si le programme l'a demandé */
+static void image_poser(Image *i, uint32_t x, uint32_t y, uint16_t v) {
+    uint16_t *p = &i->points[(y & (IH - 1)) * IL + (x & (IL - 1))];
+    if (!(i->reglages[6] & 2 && *p & 0x8000)) *p = (uint16_t)(v | (i->reglages[6] & 1) << 15);
+}
+
+static Zone image_zone(uint32_t ou, uint32_t taille) {
+    return (Zone){ ou & 1023, ou >> 16 & 511, ((taille & 0xffff) - 1 & 1023) + 1, ((taille >> 16) - 1 & 511) + 1, 0 };
+}
+
+static int image_faire(Image *i) {
+    const uint32_t *const t = i->mots, op = t[0] >> 24;
+    switch (op >> 5) {
+    case 0:
+        if (op != 2) return D_RIEN;
+        {
+            const uint32_t x = t[1] & 0x3f0, y = t[1] >> 16 & 511, l = ((t[2] & 1023) + 15) & ~15u, h = t[2] >> 16 & 511;
+            const uint16_t v = (uint16_t)((t[0] >> 3 & 31) | (t[0] >> 11 & 31) << 5 | (t[0] >> 19 & 31) << 10);
+            for (uint32_t b = 0; b < h; b++) for (uint32_t a = 0; a < l; a++) i->points[((y + b) & (IH - 1)) * IL + ((x + a) & (IL - 1))] = v;
+            i->change = true;
+        }
+        return D_REMPLIR;
+    case 1: return D_TRIANGLES;
+    case 2: return D_TRAITS;
+    case 3: return D_RECTANGLES;
+    case 4: {
+        const Zone de = image_zone(t[1], t[3]), vers = image_zone(t[2], t[3]);
+        uint16_t ligne[IL];
+        for (uint32_t b = 0; b < de.h; b++) {
+            for (uint32_t a = 0; a < de.l; a++) ligne[a] = i->points[((de.y + b) & (IH - 1)) * IL + ((de.x + a) & (IL - 1))];
+            for (uint32_t a = 0; a < de.l; a++) image_poser(i, vers.x + a, vers.y + b, ligne[a]);
+        }
+        i->change = true;
+        return D_COPIER;
+    }
+    case 5:
+        i->entre = image_zone(t[1], t[2]);
+        i->entre.n = i->entre.l * i->entre.h;
+        return D_RECEVOIR;
+    case 6:
+        i->sort = image_zone(t[1], t[2]);
+        i->sort.n = i->sort.l * i->sort.h;
+        return D_RENDRE;
+    default:
+        if (op >= 0xe1 && op <= 0xe6) {
+            i->reglages[op - 0xe0] = t[0] & 0xffffff;
+            return D_RIEN;
+        }
+        return D_INCONNU;
+    }
+}
+
+/* Un mot pour le dessin. Rend ce qu'il vient de commander, ou D_RIEN. */
+static int image_dessin(Image *i, uint32_t v) {
+    if (i->entre.n) {
+        Zone *z = &i->entre;
+        for (int k = 0; k < 2 && z->n; k++, v >>= 16) {
+            const uint32_t rang = z->l * z->h - z->n--;
+            image_poser(i, z->x + rang % z->l, z->y + rang / z->l, (uint16_t)v);
+        }
+        i->change = true;
+        return D_RIEN;
+    }
+    if (i->brisee) {
+        if ((v & 0xf000f000) == 0x50005000) i->brisee = false;
+        return D_RIEN;
+    }
+    if (!i->recus) i->besoin = image_besoin(v >> 24);
+    i->mots[i->recus++] = v;
+    if (i->recus < i->besoin) return D_RIEN;
+    i->recus = 0;
+    const uint32_t op = i->mots[0] >> 24;
+    i->brisee = op >> 5 == 2 && op & 8;
+    return image_faire(i);
+}
+
+/* Un mot pour l'écran */
+static void image_ecran(Image *i, uint32_t v) {
+    const uint32_t x = v & 0xffffff;
+    switch (v >> 24 & 0x3f) {
+    case 0x00:
+        i->recus = i->entre.n = i->sort.n = i->sens = i->mode = i->depart = 0;
+        i->brisee = false;
+        memset(i->reglages, 0, sizeof i->reglages);
+        i->eteint = true;
+        i->colonnes = 0xc60260;
+        i->lignes = 0x49c28;
+        break;
+    case 0x01:
+        i->recus = i->entre.n = 0;
+        i->brisee = false;
+        break;
+    case 0x03: i->eteint = x & 1; break;
+    case 0x04: i->sens = x & 3; return;
+    case 0x05: i->depart = x; break;
+    case 0x06: i->colonnes = x; break;
+    case 0x07: i->lignes = x; break;
+    case 0x08: i->mode = x; break;
+    case 0x10:
+        /* Ce que le circuit dit de lui-même ; 7 : sa version */
+        i->info = (x & 7) == 7 ? 2 : (x & 7) >= 2 && (x & 7) <= 5 ? i->reglages[x & 7] & 0xfffff : i->info;
+        return;
+    default: return;
+    }
+    i->change = true;
+}
+
+static uint32_t image_etat(const Image *i) {
+    const uint32_t e = i->reglages[1], m = i->mode;
+    return (e & 0x7ff) | (i->reglages[6] & 3) << 11 | (m & 0x20 ? 0 : 1u << 13) | (e >> 11 & 1) << 15 | (m >> 6 & 1) << 16 | (m & 0x3f) << 17 | (uint32_t)i->eteint << 23
+         | (i->sens ? 1u << 25 : 0) | 0x1c000000u | i->sens << 29;
+}
+
+static uint32_t image_lire(Image *i) {
+    Zone *z = &i->sort;
+    if (!z->n) return i->info;
+    uint32_t v = 0;
+    for (int k = 0; k < 2 && z->n; k++) {
+        const uint32_t rang = z->l * z->h - z->n--;
+        v |= (uint32_t)i->points[((z->y + rang / z->l) & (IH - 1)) * IL + ((z->x + rang % z->l) & (IL - 1))] << 16 * k;
+    }
+    return v;
+}
+
+/* La photo de l'écran : rouge, vert, bleu, opacité. `rapport` : sa largeur sur sa hauteur, telle
+ * qu'un téléviseur la montrerait. Rend false si l'écran est éteint. */
+static bool image_photo(const Image *i, uint8_t *pixels, uint32_t *large, uint32_t *haut, float *rapport) {
+    static const uint32_t PAS_[4] = { 10, 8, 5, 4 };
+    const uint32_t x1 = i->colonnes & 0xfff, x2 = i->colonnes >> 12 & 0xfff, y1 = i->lignes & 0x3ff, y2 = i->lignes >> 10 & 0x3ff;
+    if (i->eteint || x2 <= x1 || y2 <= y1) return false;
+    const bool double_ = (i->mode & 0x24) == 0x24;
+    uint32_t l = ((x2 - x1) / (i->mode & 0x40 ? 7 : PAS_[i->mode & 3]) + 2) & ~3u, h = (y2 - y1) << double_;
+    if (l > ECRAN_L) l = ECRAN_L;
+    if (h > ECRAN_H) h = ECRAN_H;
+    if (!l) return false;
+    const uint32_t x0 = i->depart & 1023, y0 = i->depart >> 10 & 511;
+    for (uint32_t y = 0; y < h; y++) {
+        const uint16_t *s = i->points + ((y0 + y) & (IH - 1)) * IL;
+        for (uint32_t x = 0; x < l; x++, pixels += 4) {
+            if (i->mode & 0x10) {
+                /* Trois octets par point, à cheval sur ceux de 16 bits */
+                for (uint32_t k = 0; k < 3; k++) {
+                    const uint32_t o = x * 3 + k;
+                    pixels[k] = (uint8_t)(s[(x0 + (o >> 1)) & (IL - 1)] >> (o & 1) * 8);
+                }
+            } else {
+                const uint32_t v = s[(x0 + x) & (IL - 1)];
+                for (uint32_t k = 0; k < 3; k++) {
+                    const uint32_t c5 = v >> 5 * k & 31;
+                    pixels[k] = (uint8_t)(c5 << 3 | c5 >> 2);
+                }
+            }
+            pixels[3] = 255;
+        }
+    }
+    *large = l;
+    *haut = h;
+    *rapport = 4.0f / 3 * ((float)(x2 - x1) / 2560) / ((float)(y2 - y1) / (i->mode & 8 ? 256 : 240));
+    return true;
+}

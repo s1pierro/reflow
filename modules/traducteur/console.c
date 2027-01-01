@@ -1,9 +1,10 @@
 /* Ce que le code traduit demande à la console, et ce qu'on lui répond. Écrit par le Traducteur PS1,
  * qui le remplace à chaque traduction ; `module.c` l'inclut.
  *
- * Il n'y a encore ni image, ni son, ni manettes. Le programme tourne dans un fil, et chaque demande est notée : la première fois qu'elle vient d'un endroit, et trois
- * fois encore, dans `donnees/journal.txt` ; toutes, dans un compte. Une demande « sans effet »
- * a reçu une réponse plausible, mais rien n'a été fait. */
+ * L'image reçoit les vidéos, mais aucune forme ; il n'y a encore ni son, ni manettes. Le programme
+ * tourne dans un fil, et chaque demande est notée : la première fois qu'elle vient d'un endroit, et
+ * trois fois encore, dans `donnees/journal.txt` ; toutes, dans un compte. Une demande « sans
+ * effet » a reçu une réponse plausible, mais rien n'a été fait. */
 #include <pthread.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -11,20 +12,21 @@
 #include <stdio.h>
 #include <time.h>
 #include "lecteur.c"
+#include "image.c"
+#include "video.c"
 
 #define MEMOIRE 0x200000
 /* Retours en arrière entre deux regards à l'horloge : c'est là qu'arrivent les interruptions */
 #define TOURS 2000
-/* En secondes : sans rien de neuf, puis en tout */
+/* En secondes : sans rien de neuf */
 #define PATIENCE 5.0
-#define DUREE 60.0
 #define VUES 32768
 #define DEMANDES 160
 #define LIGNES 4000
 #define DERNIERES 60
 #define EVENEMENTS 32
 
-enum { SYSTEME_ = 1, SERVICE, LECTURE, ECRITURE, CALCUL, COMMANDE, TRANSFERT, MORCEAU };
+enum { SYSTEME_ = 1, SERVICE, LECTURE, ECRITURE, CALCUL, COMMANDE, TRANSFERT, MORCEAU, DESSIN };
 
 /* Les signaux d'interruption, par leur bit */
 enum { S_IMAGE = 1, S_DISQUE = 4, S_TRANSFERT = 8 };
@@ -51,6 +53,19 @@ typedef struct {
     /* Les registres des circuits, tels qu'écrits */
     uint8_t circuits[0x2000];
     uint32_t trame, attente[32];
+    Image image;
+    Video video;
+    /* La dernière photo de l'écran, pour la fenêtre : sous le verrou `vitre` */
+    pthread_mutex_t vitre;
+    uint8_t photo[ECRAN_L * ECRAN_H * 4];
+    uint32_t photo_l, photo_h;
+    float photo_rapport;
+    bool photo_neuve;
+    uint64_t photos;
+    /* Le programme a demandé une carte mémoire : à qui répondre qu'il n'y en a pas */
+    uint32_t sans_carte;
+    /* La dernière interruption dont le programme s'est occupé */
+    double servie;
     bool recu;
     double image_suivante, image_duree, minuteurs[3];
     Lecteur lecteur;
@@ -263,6 +278,9 @@ static void du_systeme(Console *c, uint32_t table, uint32_t n) {
         m->efface[x & 3] = y;
         break;
     case 0xb05b: break;
+    /* Une carte mémoire : la réponse arrive plus tard, et c'est qu'il n'y en a pas */
+    case 0xa0ab: case 0xa0ac: m->sans_carte = 0xf4000001; v = 1; break;
+    case 0xb04e: case 0xb04f: m->sans_carte = 0xf0000011; v = 1; break;
     default: fait = false;
     }
     if (table == 0xb0 && n >= 0x07 && n <= 0x0d) v = evenement(m, x, n, c);
@@ -338,9 +356,22 @@ static uint8_t *registre(Machine *m, uint32_t p, int n) {
 /* Un signal : il attend dans le registre des interruptions que le programme soit prêt */
 static void signaler(Machine *m, uint32_t s) { m->circuits[0x70] |= (uint8_t)s; }
 
+/* L'écran a fini une image : la fenêtre la montrera, si elle a changé */
+static void photographier(Machine *m) {
+    if (!m->image.change) return;
+    m->image.change = false;
+    pthread_mutex_lock(&m->vitre);
+    if (!image_photo(&m->image, m->photo, &m->photo_l, &m->photo_h, &m->photo_rapport)) m->photo_l = 0;
+    m->photo_neuve = true;
+    m->photos++;
+    pthread_mutex_unlock(&m->vitre);
+    m->noyau->reveiller();
+}
+
 static void avancer(Machine *m) {
     const double ici = horloge();
     if (ici >= m->image_suivante) {
+        photographier(m);
         signaler(m, S_IMAGE);
         m->image_suivante += m->image_duree;
         if (m->image_suivante < ici) m->image_suivante = ici + m->image_duree;
@@ -356,6 +387,41 @@ static void poser_circuit(Machine *m, uint32_t p, uint32_t v) { memcpy(m->circui
 /* Un transfert direct entre la mémoire et un circuit, fait d'un coup */
 static const char *const VOIES[] = { "vers le décodeur de vidéo", "depuis le décodeur de vidéo", "de l'image", "du disque", "du son", "libre", "qui vide une liste d'affichage" };
 
+/* Un mot pour le dessin, noté s'il commande quelque chose */
+static void dessin(Console *c, uint32_t v) {
+    Machine *m = c->hote;
+    const int quoi = image_dessin(&m->image, v);
+    if (!quoi) return;
+    const uint32_t *t = m->image.mots;
+    const bool rien = quoi >= D_TRIANGLES;
+    if (demander(c, DESSIN, (uint32_t)quoi, t[0] >> 24, rien)) noter(m, "image : %s (%08x %08x %08x)%s", DESSINS[quoi], t[0], t[1], t[2], rien ? " ; sans effet" : "");
+}
+
+/* Un transfert est fini : il le dit, et demande une interruption si le programme en veut une */
+static void transfert_fini(Machine *m, uint32_t voie) {
+    const uint32_t r8 = 0x1f801088 + voie * 16, d = mot_circuit(m, 0x1f8010f4);
+    poser_circuit(m, r8, mot_circuit(m, r8) & ~0x11000000u);
+    if (d >> (16 + voie) & 1) {
+        const bool signal = d >> 23 & 1 && !(d & 0x7f000000);
+        poser_circuit(m, 0x1f8010f4, d | 0x1000000u << voie);
+        if (signal) signaler(m, S_TRANSFERT);
+    }
+}
+
+/* Ce que le décodeur a fini va en mémoire, si le programme l'a demandé ; sinon, cela attend */
+static void sortir_video(Console *c) {
+    Machine *m = c->hote;
+    const uint32_t taille = mot_circuit(m, 0x1f801094), a = mot_circuit(m, 0x1f801090) & 0x1ffffc;
+    if (!(mot_circuit(m, 0x1f801098) & 0x01000000)) return;
+    const uint32_t n = (taille & 0xffff ? taille & 0xffff : 0x10000) * (taille >> 16 ? taille >> 16 : 1);
+    if (video_reste(&m->video) < n) return;
+    for (uint32_t k = 0; k < n; k++) {
+        const uint32_t v = video_lire(&m->video);
+        memcpy(c->memoire + ((a + 4 * k) & 0x1ffffc), &v, 4);
+    }
+    transfert_fini(m, 1);
+}
+
 static void transferer(Console *c, uint32_t voie) {
     Machine *m = c->hote;
     const uint32_t r0 = 0x1f801080 + voie * 16, commande = mot_circuit(m, r0 + 8), taille = mot_circuit(m, r0 + 4), genre = commande >> 9 & 3;
@@ -364,7 +430,8 @@ static void transferer(Console *c, uint32_t voie) {
     if (genre == 1) n *= taille >> 16 ? taille >> 16 : 1;
     if (genre == 2) n = 0;
     if (n > MEMOIRE / 4) n = MEMOIRE / 4;
-    const bool fait = voie == 3 || voie == 6;
+    const bool fait = voie <= 3 || voie == 6;
+    const uint32_t depart = a;
     if (voie == 3) {
         /* Ce qu'un morceau de code avait mis là n'y est plus */
         const uint32_t d = RECOUVERT & 0x1fffff;
@@ -375,20 +442,34 @@ static void transferer(Console *c, uint32_t voie) {
             memcpy(c->memoire + ou, &v, 4);
             if (d && ou >= d) c->fonctions[ou >> 2] = NULL;
         }
+    } else if (voie == 0) {
+        for (uint32_t k = 0; k < n; k++) video_ecrire(&m->video, lire32(c, (a + 4 * k) & 0x1ffffc));
+    } else if (voie == 2 && genre == 2) {
+        /* Une liste d'affichage : chaque maillon dit sa taille et le suivant */
+        for (uint32_t k = 0; k < 0x40000; k++) {
+            const uint32_t tete = lire32(c, a);
+            for (uint32_t j = 1; j <= tete >> 24; j++, n++) dessin(c, lire32(c, (a + 4 * j) & 0x1ffffc));
+            if (tete & 0x800000) break;
+            a = tete & 0x1ffffc;
+        }
+    } else if (voie == 2) {
+        for (uint32_t k = 0; k < n; k++) {
+            const uint32_t ou = (a + 4 * k) & 0x1ffffc;
+            if (commande & 1) dessin(c, lire32(c, ou));
+            else {
+                const uint32_t v = image_lire(&m->image);
+                memcpy(c->memoire + ou, &v, 4);
+            }
+        }
     } else if (voie == 6) {
         for (uint32_t k = 0; k < n; k++, a = (a - 4) & 0x1ffffc) {
             const uint32_t v = k + 1 == n ? 0xffffff : (a - 4) & 0x1ffffc;
             memcpy(c->memoire + a, &v, 4);
         }
-    } else if (!(commande & 1)) for (uint32_t k = 0; k < n; k++) memset(c->memoire + ((a + 4 * k) & 0x1ffffc), 0, 4);
-    if (demander(c, TRANSFERT, voie, voie, !fait)) noter(m, "transfert %s : %u mots en %08x, après %08x, dans f_%08x%s", VOIES[voie], n, mot_circuit(m, r0), c->r[ra] - 8, dans(c, c->r[ra] - 8), fait ? "" : " ; sans effet");
-    poser_circuit(m, r0 + 8, commande & ~0x11000000u);
-    const uint32_t d = mot_circuit(m, 0x1f8010f4);
-    if (d >> (16 + voie) & 1) {
-        const bool signal = d >> 23 & 1 && !(d & 0x7f000000);
-        poser_circuit(m, 0x1f8010f4, d | 0x1000000u << voie);
-        if (signal) signaler(m, S_TRANSFERT);
-    }
+    } else if (voie != 1 && !(commande & 1)) for (uint32_t k = 0; k < n; k++) memset(c->memoire + ((a + 4 * k) & 0x1ffffc), 0, 4);
+    if (demander(c, TRANSFERT, voie, voie, !fait)) noter(m, "transfert %s : %u mots en %08x, après %08x, dans f_%08x%s", VOIES[voie], n, depart | 0x80000000u, c->r[ra] - 8, dans(c, c->r[ra] - 8), fait ? "" : " ; sans effet");
+    if (voie != 1) transfert_fini(m, voie);
+    if (voie <= 1) sortir_video(c);
 }
 
 static uint32_t lire_circuit(Console *c, uint32_t a, int n) {
@@ -403,8 +484,10 @@ static uint32_t lire_circuit(Console *c, uint32_t a, int n) {
         /* Son dernier bit résume les autres */
         const uint32_t d = mot_circuit(m, mot);
         v = (d | (d & 0x8000 || (d & 0x800000 && d & 0x7f000000) ? 0x80000000u : 0)) >> (p & 3) * 8;
-    } else if (mot == 0x1f801814) v = (0x1c000000u | (m->trame ^= 0x80000000u)) >> (p & 3) * 8;
-    else if (mot == 0x1f801810) v = 0;
+    } else if (mot == 0x1f801814) v = (image_etat(&m->image) | (m->trame ^= 0x80000000u)) >> (p & 3) * 8;
+    else if (mot == 0x1f801810) v = image_lire(&m->image);
+    else if (mot == 0x1f801820) v = video_lire(&m->video);
+    else if (mot == 0x1f801824) v = video_etat(&m->video) >> (p & 3) * 8;
     else if (k == MINUTEURS && (p & 15) == 0) {
         const double s = horloge() - m->minuteurs[(p >> 4 & 3) % 3], par_seconde = p == 0x1f801110 ? 15625 : 33868800;
         v = (uint32_t)(uint64_t)(s * par_seconde) & 0xffff;
@@ -416,7 +499,7 @@ static uint32_t lire_circuit(Console *c, uint32_t a, int n) {
         m->recu = false;
     } else if (p == 0x1f801044) v = m->recu ? 7 : 5;
     if (n < 4) v &= (1u << n * 8) - 1;
-    if (demander(c, LECTURE, k, p, k >= IMAGE || k == PORTS)) noter(m, "lit %08x, %s : %x, après %08x, dans f_%08x", a, CIRCUITS[k], v, c->r[ra] - 8, dans(c, c->r[ra] - 8));
+    if (demander(c, LECTURE, k, p, k >= SON || k == PORTS)) noter(m, "lit %08x, %s : %x, après %08x, dans f_%08x", a, CIRCUITS[k], v, c->r[ra] - 8, dans(c, c->r[ra] - 8));
     return v;
 }
 
@@ -454,12 +537,19 @@ static void ecrire_circuit(Console *c, uint32_t a, uint32_t v, int n) {
         if (k == MINUTEURS && (p & 15) < 8) m->minuteurs[(p >> 4 & 3) % 3] = horloge();
         /* L'image est à 50 ou à 60 par seconde */
         if (p == 0x1f801814 && v >> 24 == 8) m->image_duree = v & 8 ? 1 / 50.0 : 1 / 60.0;
+        if (p == 0x1f801814) image_ecran(&m->image, v);
+        if (p == 0x1f801810) dessin(c, v);
+        if (p == 0x1f801824) video_regler(&m->video, v);
+        if (p == 0x1f801820) {
+            video_ecrire(&m->video, v);
+            sortir_video(c);
+        }
         if (k == TRANSFERTS && (p & 15) == 8 && p < 0x1f8010f0 && v & 0x01000000) {
             transferer(c, (p >> 4 & 15) - 8);
             return;
         }
     }
-    if (demander(c, ECRITURE, k, p, k >= IMAGE || k == PORTS)) noter(m, "écrit %08x, %s : %x, après %08x, dans f_%08x", a, CIRCUITS[k], v, c->r[ra] - 8, dans(c, c->r[ra] - 8));
+    if (demander(c, ECRITURE, k, p, k >= SON || k == PORTS)) noter(m, "écrit %08x, %s : %x, après %08x, dans f_%08x", a, CIRCUITS[k], v, c->r[ra] - 8, dans(c, c->r[ra] - 8));
 }
 
 static const char *calcul_nom(uint32_t n) {
@@ -506,6 +596,7 @@ static void interruption(Console *c) {
     memcpy(garde, c->r, sizeof garde);
     const uint32_t hi = c->hi, lo = c->lo, etat = c->cop0[12];
     m->dedans = true;
+    m->servie = horloge();
     c->cop0[12] = (etat & ~0x3fu) | (etat << 2 & 0x3f);
     c->cop0[13] = 0x400;
     if (!setjmp(m->retour)) {
@@ -522,6 +613,11 @@ static void interruption(Console *c) {
         }
         if (la & S_IMAGE) {
             livrer(c, 0xf2000003, 2);
+            if (m->sans_carte) {
+                const uint32_t classe = m->sans_carte;
+                m->sans_carte = 0;
+                livrer(c, classe, 0x100);
+            }
             if (m->efface[3]) m->circuits[0x70] &= (uint8_t)~S_IMAGE;
         }
         if (m->reprise) {
@@ -546,8 +642,12 @@ static void pause_(Console *c) {
     const double ici = horloge();
     c->tours = TOURS;
     if (atomic_load_explicit(&m->arret, memory_order_relaxed)) FINIR("Arrêté.");
-    if (ici - m->neuf > PATIENCE) FINIR("Il tourne en rond : rien de neuf depuis %d secondes. Il en était après %08x, dans f_%08x.", (int)PATIENCE, c->r[ra] - 8, dans(c, c->r[ra] - 8));
-    if (ici - m->debut > DUREE) FINIR("Arrêté après %d secondes. Il en était après %08x, dans f_%08x.", (int)DUREE, c->r[ra] - 8, dans(c, c->r[ra] - 8));
+    if (ici - m->neuf > PATIENCE) {
+        /* Tant qu'il reçoit ses interruptions, il attend peut-être quelqu'un : on le note seulement */
+        if (ici - m->servie > PATIENCE) FINIR("Il tourne en rond : rien de neuf depuis %d secondes. Il en était après %08x, dans f_%08x.", (int)PATIENCE, c->r[ra] - 8, dans(c, c->r[ra] - 8));
+        m->neuf = ici;
+        noter(m, "rien de neuf depuis %d secondes ; il en est après %08x, dans f_%08x", (int)PATIENCE, c->r[ra] - 8, dans(c, c->r[ra] - 8));
+    }
     /* Deux regards de suite sans que rien n'ait bougé, sauf ce qui compte les tours : il attend un
      * signal. Il dort donc jusque-là, au lieu de compter bien plus vite que la console. */
     if (!m->dedans) {
@@ -577,6 +677,7 @@ static const char *demande_nom(const Demande *d, char *t, size_t n) {
     case COMMANDE: snprintf(t, n, "Disque : %s", d->quoi < 0x20 && COMMANDES[d->quoi] ? COMMANDES[d->quoi] : "commande inconnue"); break;
     case TRANSFERT: snprintf(t, n, "Transfert %s", VOIES[d->quoi]); break;
     case MORCEAU: snprintf(t, n, "Charger %s", MORCEAUX[d->quoi].nom); break;
+    case DESSIN: snprintf(t, n, "Image : %s", DESSINS[d->quoi]); break;
     default: snprintf(t, n, "Calcul 3D : %s", calcul_nom(d->quoi)); break;
     }
     return t;
@@ -612,7 +713,7 @@ static void *tourner(void *x) {
     const uint32_t entree = charger(m);
     if (entree) {
         m->journal = fopen(DOSSIER "/donnees/journal.txt", "w");
-        m->debut = m->neuf = horloge();
+        m->debut = m->neuf = m->servie = horloge();
         m->image_duree = 1 / 50.0;
         m->image_suivante = m->debut + m->image_duree;
         for (int i = 0; i < 3; i++) m->minuteurs[i] = m->debut;
@@ -636,6 +737,7 @@ static void *tourner(void *x) {
                 fprintf(m->journal, "%10llu  %s%s\n", (unsigned long long)d->fois, demande_nom(d, t, sizeof t), d->sans_effet ? " ; sans effet" : "");
             }
             fprintf(m->journal, "%10llu  secteurs lus, dont %llu de son\n", (unsigned long long)m->lecteur.secteurs, (unsigned long long)m->lecteur.sons);
+            fprintf(m->journal, "%10llu  carrés de vidéo décodés\n%10llu  images montrées\n", (unsigned long long)m->video.carres, (unsigned long long)m->photos);
             fclose(m->journal);
             m->journal = NULL;
         }
@@ -664,6 +766,9 @@ static void machine_lancer(Machine *m) {
         .lire_circuit = lire_circuit, .ecrire_circuit = ecrire_circuit, .gte = gte, .hote = m };
     c->cop0[12] = 0x40000401;
     memset(m->circuits, 0, sizeof m->circuits);
+    image_neuve(&m->image);
+    memset(&m->video, 0, sizeof m->video);
+    m->photos = 0;
     memset(m->evenements, 0, sizeof m->evenements);
     memset(m->vues, 0, sizeof m->vues);
     memset(m->vues_fois, 0, sizeof m->vues_fois);
@@ -672,7 +777,7 @@ static void machine_lancer(Machine *m) {
     m->dit[0] = 0;
     m->reveil = m->ms = 0;
     m->dedans = false;
-    m->reprise = 0;
+    m->reprise = m->sans_carte = 0;
     memset(m->chaines, 0, sizeof m->chaines);
     for (int i = 0; i < 4; i++) m->efface[i] = 1;
     for (int i = 0; PIECES[i]; i++) {
@@ -702,6 +807,7 @@ static void machine_rendre(Machine *m) {
     }
     free(m->c);
     pthread_mutex_destroy(&m->verrou);
+    pthread_mutex_destroy(&m->vitre);
     free(m);
 }
 
@@ -711,6 +817,7 @@ static Machine *machine_neuve(const ReflowNoyau *noyau) {
     m->noyau = noyau;
     m->lecteur.image = -1;
     pthread_mutex_init(&m->verrou, NULL);
+    pthread_mutex_init(&m->vitre, NULL);
     m->c = calloc(1, sizeof *m->c);
     if (m->c) {
         m->c->memoire = malloc(MEMOIRE + 8);

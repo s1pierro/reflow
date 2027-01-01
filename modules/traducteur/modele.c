@@ -14,6 +14,10 @@ struct ReflowExemplaire {
     Machine *m;
     /* L'essai se lance tout seul ; un jeu, quand on le demande */
     bool demande, compare;
+    /* L'écran de la console : un carré, et l'image qu'on y pose */
+    uint32_t carre, ecran;
+    float rapport;
+    bool allume;
     size_t onglet;
     double ms_attendu;
     uint32_t attendus[CAS];
@@ -26,7 +30,16 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     e->noyau = noyau;
     e->m = machine_neuve(noyau);
     e->demande = !JEU;
-    reflow_surfaces(noyau)->decouper(noyau, T("page interface"));
+    if (JEU) {
+        ReflowPoint p[4];
+        for (int k = 0; k < 4; k++) {
+            const float u = (float)(k & 1), v = (float)(k >> 1);
+            p[k] = (ReflowPoint){ u, v, 0, 0, 0, 0, u, v, 255, 255, 255, 255 };
+        }
+        static const uint32_t N[6] = { 0, 1, 2, 2, 1, 3 };
+        e->carre = reflow_graphique(noyau)->maillage(noyau, 0, p, 4, N, 6);
+    }
+    reflow_surfaces(noyau)->decouper(noyau, T(JEU ? "lignes(ecran graphique 3, page interface 2)" : "page interface"));
     return e;
 }
 
@@ -88,7 +101,36 @@ static void montrer(ReflowExemplaire *e, const ReflowSurface *s, const ReflowInt
     pthread_mutex_unlock(&m->verrou);
 }
 
+/* L'écran de la console, aussi grand que possible sans le déformer */
+static void montrer_ecran(ReflowExemplaire *e, const ReflowSurface *s) {
+    const ReflowGraphique *g = reflow_graphique(e->noyau);
+    static const float NOIR[4] = { 0, 0, 0, 1 };
+    Machine *m = e->m;
+    float vue[16], ou[16];
+    if (m) {
+        pthread_mutex_lock(&m->vitre);
+        if (m->photo_neuve) {
+            m->photo_neuve = false;
+            e->allume = m->photo_l > 0;
+            e->rapport = m->photo_rapport;
+            if (e->allume) e->ecran = g->image(e->noyau, e->ecran, m->photo_l, m->photo_h, m->photo, REFLOW_BORD);
+        }
+        pthread_mutex_unlock(&m->vitre);
+    }
+    reflow_camera_plate(vue, s->largeur, s->hauteur);
+    if (!g->commencer(s, vue, NOIR, 1) || !e->allume || !e->ecran || !(e->rapport > 0)) return;
+    const float l = fminf(s->largeur, s->hauteur * e->rapport), h = l / e->rapport;
+    reflow_origine(ou);
+    reflow_deplacer(ou, (s->largeur - l) / 2, (s->hauteur - h) / 2, 0);
+    reflow_agrandir(ou, l, h, 1);
+    g->dessiner(s, e->carre, REFLOW_NUANCEUR_TEXTURE, ou, NULL, e->ecran, NULL);
+}
+
 static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
+    if (reflow_est(s, "ecran")) {
+        montrer_ecran(e, s);
+        return;
+    }
     const ReflowInterface *ui = reflow_interface(e->noyau);
     Machine *m = e->m;
     if (!m) {
@@ -108,7 +150,7 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
     const Attendu *a = e->noyau->piece(e->noyau, T("attendu"));
     if (!m->dit[0]) {
         char t[400];
-        snprintf(t, sizeof t, "%d fonctions traduites. L'image, le son et les manettes ne sont pas encore là : le lancer montre seulement ce qu'il demande à la console.", FONCTIONS);
+        snprintf(t, sizeof t, "%d fonctions traduites. Ses vidéos se voient ; ses dessins, le son et les manettes ne sont pas encore là.", FONCTIONS);
         ui->paragraphe(s, T(t));
     } else if (!a || !m->fini) ui->paragraphe(s, T(m->dit));
     if (a && m->fini) comparer(e, s, ui, a);
