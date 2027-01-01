@@ -8,12 +8,14 @@
 /* Où l'essai range ses résultats : leur nombre, puis les nombres */
 #define RESULTATS 0x100000
 #define CAS 64
+/* Ce que la fenêtre retient : la haute définition est éteinte */
+#define SANS_HAUTE "haute = non"
 
 struct ReflowExemplaire {
     const ReflowNoyau *noyau;
     Machine *m;
     /* L'essai se lance tout seul ; un jeu, quand on le demande */
-    bool demande, compare;
+    bool demande, compare, haute;
     /* L'écran de la console : un carré, et l'image qu'on y pose */
     uint32_t carre, ecran;
     float rapport;
@@ -24,12 +26,15 @@ struct ReflowExemplaire {
 };
 
 static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
-    (void)etat;
     ReflowExemplaire *e = calloc(1, sizeof *e);
     if (!e) return NULL;
     e->noyau = noyau;
     e->m = machine_neuve(noyau);
     e->demande = !JEU;
+    /* La haute définition, sauf si on l'a éteinte */
+    const ReflowTexte sans = T(SANS_HAUTE);
+    e->haute = !(etat.taille >= sans.taille && !memcmp(etat.debut, sans.debut, sans.taille));
+    if (e->m) atomic_store(&e->m->haute, e->haute);
     if (JEU) {
         ReflowPoint p[4];
         for (int k = 0; k < 4; k++) {
@@ -44,8 +49,7 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
 }
 
 static void sauver(ReflowExemplaire *e, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie) {
-    (void)e;
-    ecrire(sortie, T(""));
+    ecrire(sortie, T(e->haute ? "haute = oui" : SANS_HAUTE));
 }
 
 static void detruire(ReflowExemplaire *e) {
@@ -140,6 +144,10 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
     if (e->demande) {
         e->demande = false;
         machine_lancer(m);
+    }
+    if (JEU && ui->interrupteur(s, T("Haute définition"), &e->haute)) {
+        atomic_store(&m->haute, e->haute);
+        e->noyau->retenir(e->noyau, T(e->haute ? "haute = oui" : SANS_HAUTE));
     }
     if (atomic_load(&m->tourne)) {
         ui->paragraphe(s, T("Il tourne…"));

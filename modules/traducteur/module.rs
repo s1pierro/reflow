@@ -2,7 +2,7 @@
 //!
 //! Le résultat est un autre module, `ps1-…`, écrit à côté de celui-ci : ses pièces sont le code
 //! traduit, `modele.h` dit ce que fait chaque instruction, `console.c` lui répond et note ce qu'il
-//! demande, avec `lecteur.c` pour le disque, `image.c`, `tracer.c` et `video.c` pour l'écran,
+//! demande, avec `lecteur.c` pour le disque, `image.c`, `tracer.c`, `grand.c` et `video.c` pour l'écran,
 //! `son.c` pour le son, `calcul.c` pour la 3D, `manettes.c` et `cartes.c` (les cartes mémoire) ;
 //! `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la tablette
 //! connaît les résultats.
@@ -192,6 +192,7 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
     poser(&d.join("image.c"), include_bytes!("image.c"))?;
     poser(&d.join("video.c"), include_bytes!("video.c"))?;
     poser(&d.join("tracer.c"), include_bytes!("tracer.c"))?;
+    poser(&d.join("grand.c"), include_bytes!("grand.c"))?;
     poser(&d.join("calcul.c"), include_bytes!("calcul.c"))?;
     poser(&d.join("manettes.c"), include_bytes!("manettes.c"))?;
     poser(&d.join("cartes.c"), include_bytes!("cartes.c"))?;

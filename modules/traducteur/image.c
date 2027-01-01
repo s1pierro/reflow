@@ -8,6 +8,8 @@
 #define ECRAN_H 512
 
 typedef struct { uint32_t x, y, l, h, n; } Zone;
+/* Ce que montre l'écran : où, et comment */
+typedef struct { uint32_t depart, colonnes, lignes, mode; bool eteint; } Ecran;
 
 typedef struct {
     uint16_t points[IL * IH];
@@ -20,10 +22,12 @@ typedef struct {
     /* Une image qui entre, une autre qui sort */
     Zone entre, sort;
     /* Les réglages du dessin (e1 à e6), et ceux de l'écran */
-    uint32_t reglages[8], depart, colonnes, lignes, mode, sens, info;
-    bool eteint;
+    uint32_t reglages[8], sens, info;
+    Ecran ecran;
     /* Quelque chose a changé depuis la dernière photo de l'écran */
     bool change;
+    /* La haute définition, si elle est là (`grand.c`) */
+    struct Grand *grand;
 } Image;
 
 enum { D_RIEN, D_REMPLIR, D_COPIER, D_RECEVOIR, D_RENDRE, D_TRIANGLES, D_TRAITS, D_RECTANGLES, D_INCONNU };
@@ -31,9 +35,8 @@ static const char *const DESSINS[] = { "rien", "remplir une zone", "copier une z
 
 static void image_neuve(Image *i) {
     memset(i, 0, sizeof *i);
-    i->eteint = i->change = true;
-    i->colonnes = 0xc60260;
-    i->lignes = 0x49c28;
+    i->ecran = (Ecran){ .colonnes = 0xc60260, .lignes = 0x49c28, .eteint = true };
+    i->change = true;
 }
 
 /* Combien de mots a cette commande, le premier compris */
@@ -64,15 +67,23 @@ static Zone image_zone(uint32_t ou, uint32_t taille) {
 }
 
 #include "tracer.c"
+#include "grand.c"
+
+static Toile image_toile(Image *i) { return (Toile){ i->points, i->points, i->reglages, 0, 1, false }; }
+/* La haute définition, si elle est en marche */
+static Grand *image_grand(const Image *i) { return i->grand && i->grand->actif ? i->grand : NULL; }
 
 /* Un trait, de son dernier point à celui-ci */
 static void image_trait(Image *i, uint32_t op, uint32_t teinte, uint32_t place_) {
     Coin a = { 0 }, b = { 0 };
+    const Toile o = image_toile(i);
+    Grand *g = image_grand(i);
     t_teinte(&a, i->dernier.teinte);
-    t_place(i, &a, i->dernier.place);
+    t_place(&o, &a, i->dernier.place);
     t_teinte(&b, teinte);
-    t_place(i, &b, place_);
-    tracer_trait(i, op, a, b);
+    t_place(&o, &b, place_);
+    tracer_trait(&o, op, a, b);
+    if (g) grand_trait(g, i->reglages, op, i->dernier.teinte, i->dernier.place, teinte, place_);
     i->dernier.teinte = teinte;
     i->dernier.place = place_;
     i->change = true;
@@ -80,6 +91,8 @@ static void image_trait(Image *i, uint32_t op, uint32_t teinte, uint32_t place_)
 
 static int image_faire(Image *i) {
     const uint32_t *const t = i->mots, op = t[0] >> 24;
+    const Toile o = image_toile(i);
+    Grand *g = image_grand(i);
     switch (op >> 5) {
     case 0:
         if (op != 2) return D_RIEN;
@@ -87,11 +100,13 @@ static int image_faire(Image *i) {
             const uint32_t x = t[1] & 0x3f0, y = t[1] >> 16 & 511, l = ((t[2] & 1023) + 15) & ~15u, h = t[2] >> 16 & 511;
             const uint16_t v = (uint16_t)((t[0] >> 3 & 31) | (t[0] >> 11 & 31) << 5 | (t[0] >> 19 & 31) << 10);
             for (uint32_t b = 0; b < h; b++) for (uint32_t a = 0; a < l; a++) i->points[((y + b) & (IH - 1)) * IL + ((x + a) & (IL - 1))] = v;
+            if (g) grand_remplir(g, x, y, l, h, v);
             i->change = true;
         }
         return D_REMPLIR;
     case 1:
-        tracer_polygone(i, t);
+        if (g) grand_polygone(g, i->reglages, t, i->besoin);
+        tracer_polygone(&o, t);
         i->change = true;
         return D_TRIANGLES;
     case 2:
@@ -100,7 +115,8 @@ static int image_faire(Image *i) {
         image_trait(i, op, op & 16 ? t[2] : t[0], t[op & 16 ? 3 : 2]);
         return D_TRAITS;
     case 3:
-        tracer_rectangle(i, t);
+        if (g) grand_rectangle(g, i->reglages, t, i->besoin);
+        tracer_rectangle(&o, t);
         i->change = true;
         return D_RECTANGLES;
     case 4: {
@@ -110,6 +126,7 @@ static int image_faire(Image *i) {
             for (uint32_t a = 0; a < de.l; a++) ligne[a] = i->points[((de.y + b) & (IH - 1)) * IL + ((de.x + a) & (IL - 1))];
             for (uint32_t a = 0; a < de.l; a++) image_poser(i, vers.x + a, vers.y + b, ligne[a]);
         }
+        if (g) grand_mots(g, G_COPIER, t + 1, 3);
         i->change = true;
         return D_COPIER;
     }
@@ -124,6 +141,7 @@ static int image_faire(Image *i) {
     default:
         if (op >= 0xe1 && op <= 0xe6) {
             i->reglages[op - 0xe0] = t[0] & 0xffffff;
+            if (g) grand_mots(g, G_REGLAGE, (const uint32_t[]){ op - 0xe0, t[0] & 0xffffff }, 2);
             return D_RIEN;
         }
         return D_INCONNU;
@@ -138,6 +156,7 @@ static int image_dessin(Image *i, uint32_t v) {
             const uint32_t rang = z->l * z->h - z->n--;
             image_poser(i, z->x + rang % z->l, z->y + rang / z->l, (uint16_t)v);
         }
+        if (!z->n && image_grand(i)) grand_recu(i->grand, i->points, z);
         i->change = true;
         return D_RIEN;
     }
@@ -169,23 +188,22 @@ static void image_ecran(Image *i, uint32_t v) {
     const uint32_t x = v & 0xffffff;
     switch (v >> 24 & 0x3f) {
     case 0x00:
-        i->recus = i->entre.n = i->sort.n = i->sens = i->mode = i->depart = 0;
+        i->recus = i->entre.n = i->sort.n = i->sens = 0;
         i->brisee = false;
         memset(i->reglages, 0, sizeof i->reglages);
-        i->eteint = true;
-        i->colonnes = 0xc60260;
-        i->lignes = 0x49c28;
+        for (uint32_t k = 0; k < 8 && image_grand(i); k++) grand_mots(i->grand, G_REGLAGE, (const uint32_t[]){ k, 0 }, 2);
+        i->ecran = (Ecran){ .colonnes = 0xc60260, .lignes = 0x49c28, .eteint = true };
         break;
     case 0x01:
         i->recus = i->entre.n = 0;
         i->brisee = false;
         break;
-    case 0x03: i->eteint = x & 1; break;
+    case 0x03: i->ecran.eteint = x & 1; break;
     case 0x04: i->sens = x & 3; return;
-    case 0x05: i->depart = x; break;
-    case 0x06: i->colonnes = x; break;
-    case 0x07: i->lignes = x; break;
-    case 0x08: i->mode = x; break;
+    case 0x05: i->ecran.depart = x; break;
+    case 0x06: i->ecran.colonnes = x; break;
+    case 0x07: i->ecran.lignes = x; break;
+    case 0x08: i->ecran.mode = x; break;
     case 0x10:
         /* Ce que le circuit dit de lui-même ; 7 : sa version */
         i->info = (x & 7) == 7 ? 2 : (x & 7) >= 2 && (x & 7) <= 5 ? i->reglages[x & 7] & 0xfffff : i->info;
@@ -196,8 +214,8 @@ static void image_ecran(Image *i, uint32_t v) {
 }
 
 static uint32_t image_etat(const Image *i) {
-    const uint32_t e = i->reglages[1], m = i->mode;
-    return (e & 0x7ff) | (i->reglages[6] & 3) << 11 | (m & 0x20 ? 0 : 1u << 13) | (e >> 11 & 1) << 15 | (m >> 6 & 1) << 16 | (m & 0x3f) << 17 | (uint32_t)i->eteint << 23
+    const uint32_t e = i->reglages[1], m = i->ecran.mode;
+    return (e & 0x7ff) | (i->reglages[6] & 3) << 11 | (m & 0x20 ? 0 : 1u << 13) | (e >> 11 & 1) << 15 | (m >> 6 & 1) << 16 | (m & 0x3f) << 17 | (uint32_t)i->ecran.eteint << 23
          | (i->sens ? 1u << 25 : 0) | 0x1c000000u | i->sens << 29;
 }
 
@@ -213,28 +231,31 @@ static uint32_t image_lire(Image *i) {
 }
 
 /* La photo de l'écran : rouge, vert, bleu, opacité. `rapport` : sa largeur sur sa hauteur, telle
- * qu'un téléviseur la montrerait. Rend false si l'écran est éteint. */
-static bool image_photo(const Image *i, uint8_t *pixels, uint32_t *large, uint32_t *haut, float *rapport) {
+ * qu'un téléviseur la montrerait. Rend false si l'écran est éteint. `double_` : ces points sont ceux
+ * de la haute définition. */
+static bool image_photo(const Ecran *i, const uint16_t *points, bool double_, uint8_t *pixels, uint32_t *large, uint32_t *haut, float *rapport) {
     static const uint32_t PAS_[4] = { 10, 8, 5, 4 };
     const uint32_t x1 = i->colonnes & 0xfff, x2 = i->colonnes >> 12 & 0xfff, y1 = i->lignes & 0x3ff, y2 = i->lignes >> 10 & 0x3ff;
     if (i->eteint || x2 <= x1 || y2 <= y1) return false;
-    const bool double_ = (i->mode & 0x24) == 0x24;
-    uint32_t l = ((x2 - x1) / (i->mode & 0x40 ? 7 : PAS_[i->mode & 3]) + 2) & ~3u, h = (y2 - y1) << double_;
+    const bool entrelace = (i->mode & 0x24) == 0x24;
+    uint32_t l = ((x2 - x1) / (i->mode & 0x40 ? 7 : PAS_[i->mode & 3]) + 2) & ~3u, h = (y2 - y1) << entrelace;
     if (l > ECRAN_L) l = ECRAN_L;
     if (h > ECRAN_H) h = ECRAN_H;
     if (!l) return false;
-    const uint32_t x0 = i->depart & 1023, y0 = i->depart >> 10 & 511;
+    const uint32_t il = IL << double_, ih = IH << double_, x0 = (i->depart & 1023) << double_, y0 = (i->depart >> 10 & 511) << double_;
+    l <<= double_;
+    h <<= double_;
     for (uint32_t y = 0; y < h; y++) {
-        const uint16_t *s = i->points + ((y0 + y) & (IH - 1)) * IL;
+        const uint16_t *s = points + ((y0 + y) & (ih - 1)) * il;
         for (uint32_t x = 0; x < l; x++, pixels += 4) {
             if (i->mode & 0x10) {
                 /* Trois octets par point, à cheval sur ceux de 16 bits */
                 for (uint32_t k = 0; k < 3; k++) {
                     const uint32_t o = x * 3 + k;
-                    pixels[k] = (uint8_t)(s[(x0 + (o >> 1)) & (IL - 1)] >> (o & 1) * 8);
+                    pixels[k] = (uint8_t)(s[(x0 + (o >> 1)) & (il - 1)] >> (o & 1) * 8);
                 }
             } else {
-                const uint32_t v = s[(x0 + x) & (IL - 1)];
+                const uint32_t v = s[(x0 + x) & (il - 1)];
                 for (uint32_t k = 0; k < 3; k++) {
                     const uint32_t c5 = v >> 5 * k & 31;
                     pixels[k] = (uint8_t)(c5 << 3 | c5 >> 2);
