@@ -3,7 +3,8 @@
  * `console.c` l'inclut.
  *
  * Il répond en deux temps : « compris », puis « fait ». Chaque réponse attend que le programme ait
- * pris la précédente. La musique du disque et le son mêlé aux données ne se jouent pas encore. */
+ * pris la précédente. Le son mêlé aux données va au circuit du son ; les pistes de musique, que lit
+ * la commande Play, ne se jouent pas encore. */
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -18,6 +19,7 @@ typedef struct {
 
 typedef struct {
     int image;
+    Son *son;
     uint8_t choix, permis, drapeau;
     uint8_t parametres[16], reponse[8];
     int parametres_n, reponse_n, reponse_i;
@@ -113,6 +115,7 @@ static void commander(Lecteur *l, uint8_t commande, double ici) {
         break;
     case 0x08: case 0x09:
         etat_dans(l, bientot, COMPRIS);
+        disque_vider(l->son);
         l->lit = l->joue = false;
         etat_dans(l, ici + 0.01, FAIT);
         break;
@@ -120,6 +123,8 @@ static void commander(Lecteur *l, uint8_t commande, double ici) {
         l->lit = l->joue = l->a_chercher = false;
         l->mode = 0x20;
         l->attentes_n = 0;
+        l->son->muet = false;
+        disque_vider(l->son);
         etat_dans(l, bientot, COMPRIS);
         etat_dans(l, ici + 0.02, FAIT);
         break;
@@ -132,7 +137,11 @@ static void commander(Lecteur *l, uint8_t commande, double ici) {
         l->mode = p[0];
         etat_dans(l, bientot, COMPRIS);
         break;
-    case 0x01: case 0x0b: case 0x0c: etat_dans(l, bientot, COMPRIS); break;
+    case 0x0b: case 0x0c:
+        l->son->muet = commande == 0x0b;
+        etat_dans(l, bientot, COMPRIS);
+        break;
+    case 0x01: etat_dans(l, bientot, COMPRIS); break;
     case 0x0f:
         d[1] = l->mode;
         d[3] = l->filtre_fichier;
@@ -193,7 +202,7 @@ static void commander(Lecteur *l, uint8_t commande, double ici) {
 
 /* Lit le secteur où il en est, toujours sous sa forme entière */
 static bool lire_secteur(Lecteur *l) {
-    if (l->ici >= PISTES[1] && PISTES[1]) return false;
+    if (PISTES[1] > 0 && l->ici >= PISTES[1]) return false;
     if (PAS == SECTEUR) return pread(l->image, l->brut, SECTEUR, (off_t)l->ici * PAS) == SECTEUR;
     memset(l->brut, 0, SECTEUR);
     en_temps(l->ici + 150, l->brut + 12);
@@ -230,11 +239,13 @@ static bool lecteur_avancer(Lecteur *l, double ici) {
     l->ici++;
     l->secteurs++;
     l->prochain += l->mode & 0x80 ? 1.0 / 150 : 1.0 / 75;
-    if (l->prochain < ici) l->prochain = ici;
+    /* Un peu de retard se rattrape : le son du disque n'attend pas */
+    if (l->prochain < ici - 0.1) l->prochain = ici - 0.1;
     /* Le son mêlé aux données va au circuit du son, sans passer par le programme */
     const bool son = (l->brut[18] & 0x44) == 0x44, voulu = l->brut[16] == l->filtre_fichier && l->brut[17] == l->filtre_canal;
     if (l->brut[15] == 2 && son && (l->mode & 0x48) && ((l->mode & 0x40) || !voulu)) {
         l->sons++;
+        if (l->mode & 0x40 && (voulu || !(l->mode & 0x08))) son_secteur(l->son, l->brut);
         return false;
     }
     prevenir(l, DONNEES_, 1, &e);
@@ -264,6 +275,15 @@ static uint8_t lecteur_ecrire(Lecteur *l, uint32_t p, uint8_t v) {
         if (l->parametres_n < 16) l->parametres[l->parametres_n++] = v;
         break;
     case 0x21: l->permis = v & 31; break;
+    /* Le volume du son du disque : de gauche à gauche, à droite, puis de droite à droite, à gauche */
+    case 0x22: l->son->melange_voulu[0] = v; break;
+    case 0x32: l->son->melange_voulu[1] = v; break;
+    case 0x13: l->son->melange_voulu[2] = v; break;
+    case 0x23: l->son->melange_voulu[3] = v; break;
+    case 0x33:
+        l->son->muet = v & 1;
+        if (v & 0x20) memcpy(l->son->melange, l->son->melange_voulu, 4);
+        break;
     case 0x30:
         if (v & 0x80) {
             /* Le programme veut le dernier secteur : ses données, ou presque tout */
@@ -285,8 +305,10 @@ static uint8_t lecteur_ecrire(Lecteur *l, uint32_t p, uint8_t v) {
 
 static void lecteur_neuf(Lecteur *l) {
     const int image = l->image;
+    Son *son = l->son;
     memset(l, 0, sizeof *l);
     l->image = image;
+    l->son = son;
     l->permis = 0x1f;
     l->mode = 0x20;
 }

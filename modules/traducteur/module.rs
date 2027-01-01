@@ -185,6 +185,7 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
     );
     poser(&d.join("programme.h"), h.as_bytes())?;
     poser(&d.join("commun.h"), include_bytes!("modele.h"))?;
+    poser(&d.join("son.c"), include_bytes!("son.c"))?;
     poser(&d.join("lecteur.c"), include_bytes!("lecteur.c"))?;
     poser(&d.join("image.c"), include_bytes!("image.c"))?;
     poser(&d.join("video.c"), include_bytes!("video.c"))?;
