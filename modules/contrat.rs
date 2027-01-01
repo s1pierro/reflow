@@ -228,12 +228,26 @@ pub struct TableInterface {
     pub texte_long: extern "C" fn(*const TableSurface, Texte, Texte, u32, u32, Option<Ecrire>, *mut c_void) -> bool,
     pub texte_aller: extern "C" fn(*const TableSurface, usize, usize),
     pub ligne_icone: extern "C" fn(*const TableSurface, Texte, Texte, Texte, bool) -> bool,
+    pub menu_icones: extern "C" fn(*const TableSurface, Texte, *const Texte, *const Texte, usize, *mut usize) -> bool,
+    pub texte_endroit: extern "C" fn(*const TableSurface, *mut Endroit) -> bool,
 }
 
 /// Les options d'un texte long, à additionner : numéroter les lignes ; des lettres toutes de
 /// même largeur, pour du code. Entrée garde alors les espaces du début de la ligne.
 pub const NUMEROS: u32 = 1;
 pub const CHASSE_FIXE: u32 = 2;
+
+/// Où l'on en est dans un texte long, en octets.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Endroit {
+    /// Ce qui est choisi ; égaux, il n'y a que le curseur.
+    pub debut: usize,
+    pub fin: usize,
+    /// Le début de la première ligne à l'écran, et la fin de la dernière.
+    pub haut: usize,
+    pub bas: usize,
+}
 
 /// De quel côté se range un grand texte.
 #[repr(u32)]
@@ -1033,6 +1047,11 @@ impl Interface<'_> {
     pub fn texte_aller(&self, debut: usize, fin: usize) {
         (self.table().texte_aller)(self.s, debut, fin)
     }
+    /// Où l'on en est dans le dernier `texte_long` de la surface. À demander juste après lui.
+    pub fn texte_endroit(&self) -> Option<Endroit> {
+        let mut e = Endroit::default();
+        (self.table().texte_endroit)(self.s, &mut e).then_some(e)
+    }
     /// Un choix dans une liste qui se déplie ; la ligne montre celui en cours.
     pub fn menu(&self, libelle: &str, noms: &[&str], choisi: &mut usize) -> bool {
         let t: Vec<Texte> = noms.iter().map(|n| Texte::de(n)).collect();
@@ -1042,6 +1061,13 @@ impl Interface<'_> {
     pub fn menu_actions(&self, libelle: &str, noms: &[&str]) -> Option<usize> {
         let mut i = usize::MAX;
         self.menu(libelle, noms, &mut i).then_some(i)
+    }
+    /// Le même, avec une icône devant chaque nom ; vide, sa place reste. L'icône, puis le nom :
+    /// `&[("copier", "Copier"), ("", "Renommer")]`.
+    pub fn menu_icones(&self, libelle: &str, lignes: &[(&str, &str)]) -> Option<usize> {
+        let (i, n): (Vec<Texte>, Vec<Texte>) = lignes.iter().map(|l| (Texte::de(l.0), Texte::de(l.1))).unzip();
+        let mut choisi = usize::MAX;
+        (self.table().menu_icones)(self.s, Texte::de(libelle), i.as_ptr(), n.as_ptr(), n.len(), &mut choisi).then_some(choisi)
     }
     /// Une valeur positive réglée chiffre par chiffre, comme un cadenas à code. Chaque chiffre
     /// tourne de 9 à 0 sans toucher aux autres. Neuf chiffres au plus.

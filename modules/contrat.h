@@ -139,6 +139,12 @@ enum { REFLOW_GAUCHE = 0, REFLOW_CENTRE, REFLOW_DROITE };
 /* Ce que rend un champ de texte : rien, le texte vient de changer, la touche Entrée */
 enum { REFLOW_RIEN = 0, REFLOW_CHANGE, REFLOW_VALIDE };
 
+/* Où l'on en est dans un texte long, en octets : ce qui est choisi, ou le curseur s'ils sont
+ * égaux ; puis le début de la première ligne à l'écran et la fin de la dernière */
+typedef struct {
+    size_t debut, fin, haut, bas;
+} ReflowEndroit;
+
 /* `reflow.interface` : les éléments s'empilent de haut en bas, la surface défile s'ils
  * dépassent. Chacun répond sur place : true s'il vient d'être touché, ou si sa valeur vient
  * de changer. Il se reconnaît à son libellé, d'une image à l'autre. */
@@ -194,6 +200,12 @@ typedef struct {
     /* Une `ligne` avec une icône devant et un détail à droite ; vides, rien. Trop long, le libellé
      * finit par « … ». */
     bool (*ligne_icone)(const ReflowSurface *s, ReflowTexte icone, ReflowTexte libelle, ReflowTexte detail, bool choisie);
+    /* Un `menu` avec une icône devant chaque nom ; vide, sa place reste. Autant d'icônes que de
+     * noms. */
+    bool (*menu_icones)(const ReflowSurface *s, ReflowTexte libelle, const ReflowTexte *icones, const ReflowTexte *noms, size_t nombre, size_t *choisi);
+    /* Où l'on en est dans le dernier `texte_long` de la surface. À demander juste après lui ;
+     * false s'il n'y en a pas. */
+    bool (*texte_endroit)(const ReflowSurface *s, ReflowEndroit *endroit);
 } ReflowInterface;
 
 /* Les options d'un texte long, à additionner : numéroter les lignes ; des lettres toutes de même

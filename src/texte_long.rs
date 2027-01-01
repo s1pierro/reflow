@@ -8,7 +8,7 @@
 //! Les positions sont en octets dans le texte, toujours entre deux caractères.
 
 use crate::clavier::Frappe;
-use crate::contrat::{CHASSE_FIXE, NUMEROS};
+use crate::contrat::{Endroit, CHASSE_FIXE, NUMEROS};
 use crate::draw::Rect;
 use crate::presse;
 use crate::text::Text;
@@ -341,9 +341,9 @@ pub struct Demande<'a> {
     pub aller: Option<(usize, usize)>,
 }
 
-/// Dessine un texte long, et rend le nouveau texte s'il a changé. Ajoute à `touches` les actions
+/// Dessine un texte long ; rend le nouveau texte s'il a changé, et où l'on y est. Ajoute à `touches` les actions
 /// de sa barre, pour le pilote.
-pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'static str, Rect)>) -> Option<String> {
+pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'static str, Rect)>) -> (Option<String>, Endroit) {
     let (d, col, k) = (cx.dp, cx.couleurs(), q.cle);
     let mono = q.options & CHASSE_FIXE != 0;
     let px = cx.px(if mono { 14.0 } else { 16.0 });
@@ -685,7 +685,12 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
     }
 
     let neuf = change.then(|| m.texte.clone());
+    // Les lignes entières à l'écran ; un peu de jeu, pour un défilement arrondi
+    let premiere = ((e.defil / lh - 0.1).ceil().max(0.0) as usize).min(m.lignes.len() - 1);
+    let derniere = (((e.defil + dedans.h) / lh + 0.1).floor() as usize).clamp(premiere + 1, m.lignes.len()) - 1;
+    let (debut, fin) = e.bouts();
+    let endroit = Endroit { debut, fin, haut: m.lignes[premiere].debut, bas: m.lignes[derniere].fin };
     e.mise = Some(m);
     cx.ui.longs.insert(k, e);
-    neuf
+    (neuf, endroit)
 }

@@ -6,7 +6,7 @@
 //! seule celle en train d'être dessinée, dans ce fil, donne accès à l'écran (`ACTIVE`).
 
 use crate::clavier;
-use crate::contrat::{Ecrire, TableInterface, TableSurface, Texte, CONTRAT};
+use crate::contrat::{Ecrire, Endroit, TableInterface, TableSurface, Texte, CONTRAT};
 use crate::dessus::{self, Dessus};
 use crate::draw::Rect;
 use crate::potentiometre::{self, Echelle};
@@ -38,6 +38,8 @@ struct Dessin<'a, 'b> {
     rangee: Option<Rangee>,
     /// Où le prochain texte long doit mettre son curseur.
     aller: Option<(usize, usize)>,
+    /// Où l'on en est dans le dernier texte long dessiné.
+    endroit: Option<Endroit>,
     panne: Option<String>,
 }
 
@@ -310,7 +312,7 @@ extern "C" fn ligne_icone(s: *const TableSurface, icone: Texte, libelle: Texte, 
         let (i, l, t) = unsafe { (icone.lire(), libelle.lire(), detail.lire()) };
         let (k, y) = (d.id("ligne", &l), d.corps.y);
         let i = (!i.is_empty()).then(|| Icon::demandee(&d.cx.ui.module, &i));
-        let touche = d.cx.row_icone(&mut d.corps, k, i, &l, &t, choisie);
+        let touche = d.cx.row_icone(&mut d.corps, k, i, false, &l, &t, choisie);
         d.noter("ligne", &l, y);
         touche
     })
@@ -383,7 +385,8 @@ extern "C" fn texte_long(s: *const TableSurface, libelle: Texte, texte: Texte, l
         let aller = d.aller.take();
         // Seul sur sa ligne, il peut prendre la place des marges
         let bords = lignes == 0 && d.rangee.is_none() && !d.calque;
-        let r = crate::texte_long::dessiner(d.cx, &mut d.corps, crate::texte_long::Demande { cle: k, vide: &l, texte: &t, lignes, options, bords, aller }, &mut touches);
+        let (r, endroit) = crate::texte_long::dessiner(d.cx, &mut d.corps, crate::texte_long::Demande { cle: k, vide: &l, texte: &t, lignes, options, bords, aller }, &mut touches);
+        d.endroit = Some(endroit);
         d.noter("texte", &l, y);
         d.elements.extend(touches.into_iter().map(|(nom, rect)| Element { surface: String::new(), sorte: "bouton", libelle: nom.into(), rect }));
         r
@@ -400,7 +403,21 @@ extern "C" fn texte_aller(s: *const TableSurface, debut: usize, fin: usize) {
     prise(s, (), |d| d.aller = Some((debut, fin)));
 }
 
+extern "C" fn texte_endroit(s: *const TableSurface, endroit: *mut Endroit) -> bool {
+    match prise(s, None, |d| d.endroit) {
+        Some(e) if !endroit.is_null() => {
+            unsafe { *endroit = e };
+            true
+        }
+        _ => false,
+    }
+}
+
 extern "C" fn menu(s: *const TableSurface, libelle: Texte, noms: *const Texte, nombre: usize, choisi: *mut usize) -> bool {
+    menu_icones(s, libelle, std::ptr::null(), noms, nombre, choisi)
+}
+
+extern "C" fn menu_icones(s: *const TableSurface, libelle: Texte, icones: *const Texte, noms: *const Texte, nombre: usize, choisi: *mut usize) -> bool {
     if noms.is_null() || choisi.is_null() || nombre == 0 {
         return false;
     }
@@ -408,7 +425,9 @@ extern "C" fn menu(s: *const TableSurface, libelle: Texte, noms: *const Texte, n
         let v: Vec<String> = unsafe { std::slice::from_raw_parts(noms, nombre) }.iter().map(|t| unsafe { t.lire() }).collect();
         let l = unsafe { libelle.lire() };
         let (k, y) = (d.id("menu", &l), d.corps.y);
-        let choix = dessus::menu(d.cx, &mut d.corps, k, &l, v, unsafe { *choisi });
+        let icones = if icones.is_null() { &[] as &[Texte] } else { unsafe { std::slice::from_raw_parts(icones, nombre) } };
+        let icones = icones.iter().map(|t| unsafe { t.lire() }).map(|i| (!i.is_empty()).then(|| Icon::demandee(&d.cx.ui.module, &i))).collect();
+        let choix = dessus::menu(d.cx, &mut d.corps, k, &l, v, icones, unsafe { *choisi });
         d.noter("menu", &l, y);
         // La liste a pu raccourcir entre-temps
         match choix.filter(|i| *i < nombre) {
@@ -500,6 +519,8 @@ pub static TABLE: TableInterface = TableInterface {
     texte_long,
     texte_aller,
     ligne_icone,
+    menu_icones,
+    texte_endroit,
 };
 
 /// Dessine la surface `nom` dans `r` : `appel` la prête au module, qui la remplit. Rend ses
@@ -522,7 +543,7 @@ pub fn calque(cx: &mut Cx, r: Rect, base: Id, s: &TableSurface, appel: impl FnOn
 }
 
 fn preter(cx: &mut Cx, corps: Body, base: Id, calque: bool, s: &TableSurface, appel: impl FnOnce()) -> (Body, Result<Vec<Element>, String>) {
-    let mut d = Dessin { cx, corps, base, calque, vus: Vec::new(), elements: Vec::new(), rangee: None, aller: None, panne: None };
+    let mut d = Dessin { cx, corps, base, calque, vus: Vec::new(), elements: Vec::new(), rangee: None, aller: None, endroit: None, panne: None };
     let p = &raw mut d;
     let avant = ACTIVE.replace((s, p.cast()));
     appel();

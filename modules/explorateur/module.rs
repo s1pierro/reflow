@@ -52,7 +52,7 @@ const PLUS: [&str; 9] = [
     "Renommer ce dossier",
     "Supprimer ce dossier",
 ];
-const ACTIONS: [&str; 4] = ["Copier", "Déplacer", "Renommer", "Supprimer"];
+const ACTIONS: [(&str, &str); 4] = [("copier", "Copier"), ("deplacer", "Déplacer"), ("", "Renommer"), ("supprimer", "Supprimer")];
 
 struct Entree {
     nom: OsString,
@@ -755,7 +755,7 @@ impl Explorateur {
             [(_, titre)] => ui.bouton(&format!("Ouvrir : {titre}")).then_some(0),
             l => ui.menu_actions("Ouvrir avec", &l.iter().map(|o| o.1.as_str()).collect::<Vec<_>>()),
         };
-        let (action, fermer) = (ui.menu_actions("Actions", &ACTIONS), ui.bouton_icone("fermer", ""));
+        let (action, fermer) = (ui.menu_icones("Actions", &ACTIONS), ui.bouton_icone("fermer", ""));
         if !self.apercu.is_empty() {
             ui.section("Début du fichier");
             ui.paragraphe(&self.apercu);
@@ -773,7 +773,7 @@ impl Explorateur {
 impl Module for Explorateur {
     const NOM: &'static str = "explorateur";
     const TITRE: &'static str = "Explorateur";
-    const VERSION: &'static str = "3";
+    const VERSION: &'static str = "4";
 
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Explorateur> {
         let racine = Path::new(RACINE);

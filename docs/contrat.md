@@ -336,6 +336,7 @@ la même signature : chaque exemplaire reçoit la sienne.
 - **Depuis la 1.4** : grand texte.
 - **Depuis la 1.9** : texte long.
 - **Depuis la 2.3** : ligne avec icône et détail.
+- **Depuis la 2.5** : menu avec icônes.
 
 ### Ce qui s'ajoute à la 1.0
 
@@ -827,7 +828,8 @@ celui dont il montre un fichier.
   le module à chaud.
 
 `texte_aller`, dans l'interface commune, place le curseur d'un texte long à l'endroit voulu, ou y
-choisit un morceau. Sans clavier, la ligne du curseur se voit quand même.
+choisit un morceau. Sans clavier, la ligne du curseur se voit quand même. `texte_endroit` dit, juste
+après le texte long, ce qui y est choisi et ce qu'on en voit à l'écran.
 
 ```c
 typedef struct {
@@ -860,7 +862,8 @@ Une icône est un fichier SVG de `Reflow/icones`, rangé par usage comme dans Gn
   tels qu'elle les avait posés, et ne remet pas ceux qu'on a effacés.
 
 La pièce du système `reflow.icones` donne l'icône d'un fichier ou d'un dossier, sans l'ouvrir.
-L'interface commune gagne `ligne_icone`, une ligne avec une icône devant et un détail à droite.
+L'interface commune gagne `ligne_icone`, une ligne avec une icône devant et un détail à droite, et
+`menu_icones`, un menu avec une icône devant chaque nom.
 
 ```c
 typedef struct {
@@ -898,5 +901,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.2 | 11 | compiler un module depuis un autre, et lire ses erreurs ; placer le curseur d'un texte long | écrire un module sans quitter l'éditeur |
 | 2.3 | 12 | les icônes en fichiers et leurs usages ; une ligne avec icône et détail ; une fenêtre fermée n'a plus de défilement à laisser à la suivante | changer une icône, l'explorateur |
 | 2.4 | suite du 12 | un module apporte son icône et celles de ses boutons | la radio |
+| 2.5 | suite des 11 et 12 | des icônes dans les menus ; où l'on en est dans un texte long | chercher dans l'éditeur, l'explorateur |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

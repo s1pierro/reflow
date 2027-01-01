@@ -162,6 +162,7 @@ valeur vient de changer.
 | `ligne_icone` | la même, avec une icône devant et un détail à droite |
 | `interrupteur` | oui ou non |
 | `onglets`, `menu` | un choix : tous visibles, ou dans une liste qui se déplie |
+| `menu_actions`, `menu_icones` | des actions dans une liste qui se déplie, sans ou avec icônes |
 | `curseur`, `curseur_entier` | une valeur entre deux bornes |
 | `potentiometre` | une valeur sur plusieurs ordres de grandeur |
 | `molettes` | une valeur exacte, chiffre par chiffre |
@@ -205,14 +206,15 @@ ceux qui le peuvent, et `noyau.ouvrir(&chemin, &nom)` l'ouvre, en réponse à un
 
 ## Compiler depuis un module
 
-L'éditeur compile le module dont il montre un fichier : en grande fenêtre, le bouton « Compiler » ;
-en petite, le menu « Fichier ». Il enregistre d'abord. En cas d'erreur, « Y aller » met le curseur
+L'éditeur compile le module dont il montre un fichier : en grande fenêtre, la roue dentée ; en
+petite, le menu « Fichier ». Il enregistre d'abord. En cas d'erreur, « Y aller » met le curseur
 dessus.
 
 Un autre module peut faire de même : `noyau.module_de(&chemin)` rend le module d'un fichier,
 `noyau.compiler(&module)` le compile, en réponse à une touche, et `noyau.compilation(&module)` dit
 où il en est, avec ses erreurs. `ui.texte_aller(debut, fin)`, juste avant `texte_long`, y place le
-curseur. En C, `reflow_atelier(noyau)` et `ui->texte_aller`.
+curseur. `ui.texte_endroit()`, juste après, dit ce qui est choisi et ce qu'on voit. En C,
+`reflow_atelier(noyau)`, `ui->texte_aller` et `ui->texte_endroit`.
 
 ## Les icônes
 
@@ -223,6 +225,7 @@ un usage, `enregistrer`, ou un nom, `actions/copier` :
 ui.bouton_icone("enregistrer", "Enregistrer");
 let icone = noyau.icone_de("/storage/emulated/0/Music/chant.mp3", false);
 ui.ligne_icone(&icone, "chant.mp3", "4,2 Mo", false);
+let choix = ui.menu_icones("Actions", &[("copier", "Copier"), ("", "Renommer")]);
 ```
 
 Votre module peut apporter les siennes, dans son dossier. Elles le suivent quand on le copie :

@@ -866,7 +866,9 @@ impl Cx<'_> {
     }
 
     /// Une ligne avec une icône et un détail à droite. Le libellé trop long se coupe avant lui.
-    pub fn row_icone(&mut self, b: &mut Body, id: Id, icone: Option<Icon>, label: &str, detail: &str, selected: bool) -> bool {
+    /// `aligne` : sans icône, sa place reste.
+    #[allow(clippy::too_many_arguments)]
+    pub fn row_icone(&mut self, b: &mut Body, id: Id, icone: Option<Icon>, aligne: bool, label: &str, detail: &str, selected: bool) -> bool {
         let r = b.bande((self.theme.ligne * self.dp).round());
         let c = self.couleurs();
         let clicked = self.ui.click(id, r, Some(b.id));
@@ -874,9 +876,11 @@ impl Cx<'_> {
             self.dl.rrect(r.inset(2.0 * self.dp), self.theme.rayon(r.h) * 0.45, c.puce);
         }
         let mut x = b.x;
+        let s = (22.0 * self.dp).round();
         if let Some(i) = icone {
-            let s = (22.0 * self.dp).round();
             self.icon(Rect::new(x, r.cy() - s / 2.0, s, s), i, c.accent);
+        }
+        if aligne || icone.is_some() {
             x += s + 12.0 * self.dp;
         }
         let mut droite = b.x + b.w;

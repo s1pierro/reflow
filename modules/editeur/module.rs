@@ -31,6 +31,8 @@ const POIDS: usize = 20_000_000;
 /// Des frappes plus rapprochées s'annulent ensemble.
 const ENSEMBLE: Duration = Duration::from_millis(1500);
 const RECENTS: usize = 6;
+/// Au-delà, en octets, ce qui est choisi dans le texte n'est plus un mot à chercher.
+const LONG: usize = 200;
 /// Dans le choix d'un fichier : combien de lignes à la fois, et à partir de combien on cherche.
 const PAGE: usize = 200;
 const BEAUCOUP: usize = 20;
@@ -294,8 +296,8 @@ struct Editeur {
     mot: String,
     par: String,
     trouves: Vec<(usize, usize)>,
-    /// Le début de celui que l'on montre ; il suit le texte quand on écrit avant lui.
-    vu: Option<usize>,
+    /// Ce qui est choisi dans le texte, et ce qu'on en voit.
+    endroit: Endroit,
     /// Combien viennent d'être remplacés d'un coup.
     remplaces: Option<usize>,
     // Le choix d'un fichier
@@ -345,14 +347,7 @@ impl Editeur {
         self.noyau.fichier_montre(&self.fichier.as_deref().map_or(String::new(), |p| p.display().to_string()));
         let nom = self.fichier.as_deref().map_or("Sans nom".into(), court);
         let s = |n: usize| if n > 1 { "s" } else { "" };
-        let rang = self.vu.and_then(|v| self.trouves.iter().position(|t| t.0 == v));
-        let compte = match (self.trouves.len(), rang, self.remplaces) {
-            (.., Some(n)) => format!("{n} remplacé{}", s(n)),
-            _ if self.bande == Bande::Fermee || self.mot.is_empty() => String::new(),
-            (0, ..) => "aucun trouvé".into(),
-            (n, Some(i), _) => format!("{} sur {n}", i + 1),
-            (n, ..) => format!("{n} trouvé{}", s(n)),
-        };
+        let compte = self.compte();
         let modifie = if self.modifie { " · modifié" } else { "" };
         // Le compte d'abord : une fenêtre étroite coupe la fin
         self.noyau.ligne(&if compte.is_empty() {
@@ -395,8 +390,6 @@ impl Editeur {
 
     fn suivre(&mut self) {
         if self.bande != Bande::Fermee {
-            let p = Pas::entre(&self.avant, &self.texte);
-            self.vu = self.vu.and_then(|v| if v < p.ou { Some(v) } else { Some((v + p.mis.len()).checked_sub(p.ote.len())?.max(p.ou)) });
             self.trouves = occurrences(&self.texte, &self.mot, self.bande == Bande::Remplacer);
         }
         self.remplaces = None;
@@ -409,12 +402,12 @@ impl Editeur {
         let Some(p) = (if avance { &mut self.futur } else { &mut self.passe }).pop() else { return };
         let (ote, mis) = if avance { (&p.ote, &p.mis) } else { (&p.mis, &p.ote) };
         self.texte.replace_range(p.ou..p.ou + ote.len(), mis);
-        let fin = p.ou + mis.len();
+        let (debut, fin) = (p.ou, p.ou + mis.len());
         (if avance { &mut self.passe } else { &mut self.futur }).push(p);
         self.derniere = None;
         self.suivre();
         // Ce qui était choisi n'est plus au même endroit
-        let t = self.trouves.iter().find(|t| Some(t.0) == self.vu).copied();
+        let t = self.trouves.get(self.trouves.partition_point(|t| t.1 < debut)).filter(|t| self.bande != Bande::Fermee && t.0 <= fin).copied();
         self.vise = Some(t.unwrap_or((fin, fin)));
     }
 
@@ -427,7 +420,7 @@ impl Editeur {
         (self.texte, self.fichier) = (texte, fichier);
         (self.passe, self.futur, self.derniere) = (Vec::new(), Vec::new(), None);
         self.numero += 1;
-        self.vu = None;
+        self.endroit = Endroit::default();
         self.vue = Vue::Texte;
         self.reconnaitre();
         self.suivre();
@@ -437,7 +430,14 @@ impl Editeur {
     // ---- Chercher et remplacer ----
 
     /// Ouvre cette bande, ou la ferme. Remplacer respecte les majuscules, chercher les ignore.
+    /// Un mot choisi dans le texte devient celui qu'on cherche.
     fn montrer_bande(&mut self, b: Bande) {
+        if b != Bande::Fermee && (self.bande == Bande::Fermee || self.mot.is_empty()) {
+            let choisi = self.texte.get(self.endroit.debut..self.endroit.fin).unwrap_or("");
+            if choisi.len() <= LONG && !choisi.contains(['\n', '\r']) {
+                self.mot = choisi.into();
+            }
+        }
         self.bande = b;
         if b == Bande::Fermee {
             self.mot.clear();
@@ -449,13 +449,37 @@ impl Editeur {
 
     fn chercher(&mut self) {
         self.trouves = occurrences(&self.texte, &self.mot, self.bande == Bande::Remplacer);
-        (self.vu, self.remplaces) = (None, None);
+        self.remplaces = None;
         self.etat();
+    }
+
+    /// Le rang, parmi ceux qu'on a trouvés, de celui qui est choisi dans le texte.
+    fn rang(&self) -> Option<usize> {
+        self.trouves.binary_search(&(self.endroit.debut, self.endroit.fin)).ok()
+    }
+
+    /// Où en est la recherche ; vide, il n'y en a pas.
+    fn compte(&self) -> String {
+        let s = |n: usize| if n > 1 { "s" } else { "" };
+        match (self.trouves.len(), self.rang(), self.remplaces) {
+            (.., Some(n)) => format!("{n} remplacé{}", s(n)),
+            _ if self.bande == Bande::Fermee || self.mot.is_empty() => String::new(),
+            (0, ..) => "aucun trouvé".into(),
+            (n, Some(i), _) => format!("{} sur {n}", i + 1),
+            (n, ..) => format!("{n} trouvé{}", s(n)),
+        }
+    }
+
+    /// D'où part la recherche : de ce qui est choisi, du curseur, ou, s'il n'est plus à l'écran,
+    /// de ce qu'on y voit.
+    fn depart(&self) -> usize {
+        let e = self.endroit;
+        if self.rang().is_some() || (e.haut..=e.bas).contains(&e.debut) { e.debut } else { e.haut }
     }
 
     /// Choisit celui-ci dans le texte, et l'amène à l'écran.
     fn montrer(&mut self, t: Option<(usize, usize)>) {
-        (self.vu, self.remplaces) = (t.map(|t| t.0), None);
+        self.remplaces = None;
         self.vise = t.or(self.vise);
         self.etat();
     }
@@ -466,14 +490,14 @@ impl Editeur {
     }
 
     fn precedent(&self) -> Option<(usize, usize)> {
-        let n = self.trouves.partition_point(|t| self.vu.is_some_and(|v| t.0 < v));
+        let n = self.trouves.partition_point(|t| t.0 < self.depart());
         self.trouves[..n].last().or(self.trouves.last()).copied()
     }
 
-    /// Change celui que l'on montre, puis va au suivant ; s'il n'y en a pas encore, le montre.
+    /// Change celui qui est choisi, puis va au suivant ; si aucun ne l'est, en montre un.
     fn remplacer_un(&mut self) {
-        let Some((d, f)) = self.trouves.iter().find(|t| Some(t.0) == self.vu).copied() else {
-            return self.montrer(self.a_partir(self.vu.unwrap_or(0)));
+        let Some((d, f)) = self.rang().map(|i| self.trouves[i]) else {
+            return self.montrer(self.a_partir(self.depart()));
         };
         self.texte.replace_range(d..f, &self.par);
         self.a_part();
@@ -486,20 +510,22 @@ impl Editeur {
             return;
         }
         let (mut t, mut ou) = (String::with_capacity(self.texte.len()), 0);
-        // Le curseur reste à celui que l'on montrait, sinon va au premier
-        let mut ici = None;
+        // Le curseur va à celui qui était choisi, sinon au prochain
+        let (mut ici, depart) = (None, self.depart());
+        let mut passe = false;
         for (d, f) in &self.trouves {
             t += &self.texte[ou..*d];
             t += &self.par;
             ou = *f;
-            if ici.is_none() || self.vu == Some(*d) {
+            if ici.is_none() || (*d >= depart && !passe) {
+                passe = *d >= depart;
                 ici = Some((t.len(), t.len()));
             }
         }
         t += &self.texte[ou..];
         self.texte = t;
         self.a_part();
-        (self.vu, self.remplaces, self.vise) = (None, Some(n), ici);
+        (self.remplaces, self.vise) = (Some(n), ici);
         self.etat();
     }
 
@@ -512,8 +538,14 @@ impl Editeur {
 
     fn montrer_recherche(&mut self, ui: Interface, largeur: f32) {
         let exact = self.bande == Bande::Remplacer;
-        ui.rangee(&[3.0, 1.0, 1.0, 1.0]);
+        // En plein écran, la ligne du bas de la fenêtre ne se voit pas
+        let plein = self.noyau.vue() == contrat::Vue::PleinEcran;
+        ui.rangee(if plein { &[3.0, 1.4, 1.0, 1.0, 1.0] } else { &[3.0, 1.0, 1.0, 1.0] });
         let champ = ui.champ("Chercher", &mut self.mot);
+        if plein {
+            let c = self.compte();
+            ui.paragraphe(if c.is_empty() { " " } else { &c });
+        }
         let (avant, apres, fermer) = (ui.bouton_icone("precedent", ""), ui.bouton_icone("suivant", ""), ui.bouton_icone("fermer", ""));
         let (mut un, mut tout) = (false, false);
         if exact {
@@ -527,11 +559,11 @@ impl Editeur {
         if fermer {
             self.montrer_bande(Bande::Fermee);
         } else if champ == Champ::Valide {
-            self.montrer(self.trouves.first().copied());
+            self.montrer(self.a_partir(self.depart()));
         } else if avant {
             self.montrer(self.precedent());
         } else if apres {
-            self.montrer(self.a_partir(self.vu.map_or(0, |v| v + 1)));
+            self.montrer(self.a_partir(self.depart() + self.rang().is_some() as usize));
         } else if un {
             self.remplacer_un();
         } else if tout {
@@ -841,24 +873,29 @@ impl Editeur {
         }
         // Ce qui n'a pas sa place dans la barre est dans les menus
         let (large, module) = (largeur > LARGE, self.module.is_some());
-        let mut actions = vec![("Nouveau".to_string(), Action::Neuf), ("Ouvrir".into(), Action::Ouvrir), ("Enregistrer sous".into(), Action::Sous)];
+        let ligne = |icone: &str, nom: &str, a| (icone.to_string(), nom.to_string(), a);
+        let mut actions = vec![ligne("plus", "Nouveau", Action::Neuf), ligne("dossier", "Ouvrir", Action::Ouvrir), ligne("enregistrer", "Enregistrer sous", Action::Sous)];
         if module && !large {
-            actions.push(("Compiler".into(), Action::Compiler));
+            actions.push(ligne("compiler", "Compiler", Action::Compiler));
         }
-        actions.extend(self.recents.iter().enumerate().filter(|(_, p)| self.fichier.as_ref() != Some(*p)).map(|(i, p)| (court(p), Action::Recent(i))));
-        let noms: Vec<&str> = actions.iter().map(|a| a.0.as_str()).collect();
-        let parts = [1.9, 1.9, 1.0, 1.0, 1.0, 1.0, 1.0];
+        actions.extend(self.recents.iter().enumerate().filter(|(_, p)| self.fichier.as_ref() != Some(*p)).map(|(i, p)| (self.noyau.icone_de(&p.display().to_string(), false), court(p), Action::Recent(i))));
+        let noms: Vec<(&str, &str)> = actions.iter().map(|a| (a.0.as_str(), a.1.as_str())).collect();
+        // En plein écran, c'est l'icône d'Enregistrer qui dit si le texte a changé
+        let plein = self.noyau.vue() == contrat::Vue::PleinEcran;
+        let parts = [1.9, 1.9, 1.0, 1.0, 1.0, if plein && large { 1.9 } else { 1.0 }, 1.0];
         ui.rangee(&parts[..if large { 6 + module as usize } else { 4 }]);
-        let fichier = ui.menu_actions("Fichier", &noms);
+        let fichier = ui.menu_icones("Fichier", &noms);
         let oui = |b: bool| if b { "oui" } else { "non" };
         let (n, c) = (format!("Numéros de ligne : {}", oui(self.numeros)), format!("Lettres de même largeur : {}", oui(self.code)));
-        let plus = ["Rétablir", "Chercher", "Remplacer", &n, &c];
+        let plus = [("retablir", "Rétablir"), ("chercher", "Chercher"), ("", "Remplacer"), ("", n.as_str()), ("", c.as_str())];
         let passes = if large { 2 } else { 0 };
-        let plus = ui.menu_actions("Plus", &plus[passes..]).map(|i| i + passes);
+        // Dans une grande fenêtre, il n'y reste que des lignes sans icône
+        let plus = if large { ui.menu_actions("Plus", &plus[passes..].iter().map(|p| p.1).collect::<Vec<_>>()) } else { ui.menu_icones("Plus", &plus) };
+        let plus = plus.map(|i| i + passes);
         let annuler = ui.bouton_icone("annuler", "");
         let retablir = large && ui.bouton_icone("retablir", "");
         let chercher = large && ui.bouton_icone("chercher", "");
-        let enregistrer = ui.bouton_icone("enregistrer", "");
+        let enregistrer = ui.bouton_icone("enregistrer", if plein && large && self.modifie { "modifié" } else { "" });
         let compiler = large && module && ui.bouton_icone("compiler", "");
         match plus {
             Some(0) => self.revenir(true),
@@ -884,7 +921,7 @@ impl Editeur {
             self.agir(Action::Compiler);
         }
         if let Some(i) = fichier {
-            self.agir(actions[i].1);
+            self.agir(actions[i].2);
         }
     }
 
@@ -963,7 +1000,7 @@ impl Editeur {
 impl Module for Editeur {
     const NOM: &'static str = "editeur";
     const TITRE: &'static str = "Éditeur";
-    const VERSION: &'static str = "4";
+    const VERSION: &'static str = "5";
     // Ce qui n'est pas du texte se voit en le lisant
     const OUVRE: &'static str = "*";
 
@@ -1007,7 +1044,7 @@ impl Module for Editeur {
             mot: deplier(&etat.lire("mot", String::new())),
             par: deplier(&etat.lire("par", String::new())),
             trouves: Vec::new(),
-            vu: None,
+            endroit: Endroit::default(),
             remplaces: None,
             lieux: LIEUX.iter().map(|(n, d)| (*n, if d.is_empty() { racine.to_path_buf() } else { racine.join(d) })).filter(|l| l.1.is_dir()).collect(),
             dossier: chemin("dossier").filter(|d| d.starts_with("/storage")).unwrap_or_else(|| racine.to_path_buf()),
@@ -1096,8 +1133,15 @@ impl Module for Editeur {
                 if let Some((d, f)) = self.vise.take() {
                     ui.texte_aller(d, f);
                 }
-                if ui.texte_long("Écrivez ici", &mut self.texte, 0, options) {
+                let change = ui.texte_long("Écrivez ici", &mut self.texte, 0, options);
+                let avant = self.rang();
+                self.endroit = ui.texte_endroit().unwrap_or_default();
+                if change {
                     self.noter();
+                } else if self.bande != Bande::Fermee && self.rang() != avant {
+                    self.etat();
+                    // La bande est déjà dessinée
+                    self.noyau.reveiller();
                 }
             }
             _ => self.choix(ui),
