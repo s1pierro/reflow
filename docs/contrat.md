@@ -387,7 +387,7 @@ entier à chaque frappe. Reflow n'offre pas d'annulation : un module peut garder
 
 Le bandeau du clavier porte un bouton qui écrit le presse-papiers au curseur, ou à la place de la
 sélection. Un champ d'une ligne en garde 2000 caractères, et ses retours à la ligne deviennent des
-espaces. Un module n'a rien à faire. AZERTY ou QWERTY se choisit dans le panneau Interface, onglet
+espaces. Un module n'a rien à faire. AZERTY ou QWERTY se choisit dans le panneau Préférences, onglet
 Toucher.
 
 ### Le clavier flottant
@@ -889,7 +889,7 @@ y est facultatif. Son nom n'y est pas : c'est celui du dossier.
 - **Un changement se voit en quelques secondes**, sans compiler : il ne compte pas dans ce dont
   dépend une compilation. La version, elle, est lue quand l'atelier livre le module, et gardée avec
   lui : Reflow montre celle qui tourne, et la bonne si l'on revient à la précédente.
-- **La catégorie range le module** dans le menu démarrer, que la maison de la barre déplie, et dans
+- **La catégorie range le module** dans le menu démarrer, que l'icône de Reflow déplie dans la barre, et dans
   l'Accueil. C'est un texte libre ; sans elle, le module va dans « Autres », en dernier. Une
   majuscule ou un accent de différence ne fait pas deux catégories.
 - **Un module livré avec Reflow** suit ses nouvelles versions même si l'on a retouché son
@@ -936,5 +936,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.8 | suite du 13 | la catégorie d'un module ; le menu démarrer, et l'Accueil rangé par catégorie | retrouver un module |
 | 2.9 | hors contrat | le carnet et les deux compteurs d'essai ne sont plus fournis | un menu démarrer plus court |
 | 2.10 | suite du 6 | `arreter` : le bouton « Arrêter » de la notification ; les niveaux d'un jeu ne comptent plus dans son code | couper la radio depuis une autre application |
+| 2.11 | hors contrat | les crédits dans le panneau Préférences ; l'icône de Reflow pour le menu démarrer, où se rangent aussi les panneaux Modules et Préférences | savoir de qui viennent les icônes |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

@@ -12,7 +12,7 @@ import android.content.Intent;
  *       --es jeton XXXX --es cmd "ping"
  *
  * La réponse revient dans le même échange (les données du résultat, que `am` affiche).
- * Rust (pilote.rs) vérifie que le pilotage est armé dans le panneau Interface et que le jeton
+ * Rust (pilote.rs) vérifie que le pilotage est armé dans le panneau Préférences et que le jeton
  * est le bon, puis exécute la commande sur le thread de rendu. Le récepteur répond sur
  * un thread à part (goAsync) : le thread principal ne bloque jamais.
  */

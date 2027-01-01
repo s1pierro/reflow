@@ -14,8 +14,8 @@ d'APK à télécharger : il faut [la construire](#installer).
 
 - **Les fenêtres** se partagent tout l'espace (Full flow) ou flottent chacune à sa place (Free
   flow) ; l'une d'elles peut prendre tout l'écran. Leur disposition revient au lancement suivant.
-- **La maison** de la barre déplie le menu démarrer : chercher un module, retrouver les derniers
-  ouverts, ou parcourir les catégories.
+- **L'icône de Reflow**, dans la barre, déplie le menu démarrer : chercher un module, retrouver les
+  derniers ouverts, ou parcourir les catégories. En bas du menu, les panneaux Modules et Préférences.
 - **La compilation** ne reprend que ce qui a changé. Une erreur s'affiche avec son fichier et sa
   ligne, et l'ancienne version continue de tourner.
 - **Une panne** reste celle du module : sa fenêtre dit ce qui s'est passé et propose de le relancer
@@ -75,7 +75,7 @@ bash passerelle/reflow-outils
 ```
 
 **3. Au premier lancement**, accordez à Reflow l'accès à tous les fichiers. Puis, dans le panneau
-Modules, touchez « Compiler et charger » : Reflow déplie les outils dans son dossier privé et
+Modules (en bas du menu démarrer), touchez « Compiler et charger » : Reflow déplie les outils dans son dossier privé et
 compile les modules. L'archive `outils.tar` peut alors être effacée.
 
 ## Écrire un module
@@ -119,7 +119,7 @@ stockage partagé, et le réseau. Ne compilez que du code en lequel vous avez co
 
 Un script, `passerelle/reflow-pilote`, commande aussi Reflow depuis Debian : ouvrir un module,
 toucher l'écran, faire une capture. Ce pilotage est coupé tant qu'on ne l'arme pas dans le panneau
-Interface.
+Préférences.
 
 ## Licence
 
@@ -128,4 +128,4 @@ partager, sauf à des fins commerciales. Elle est tirée de
 [Templapp](https://github.com/s1pierro/templapp), un modèle d'application du même auteur.
 
 Une partie des icônes vient de collections libres, qui gardent leur propre licence : voir les
-[crédits](CREDITS.md).
+[crédits](CREDITS.md), lisibles aussi dans le panneau Préférences.

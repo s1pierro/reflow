@@ -11,7 +11,7 @@
 //! - Une bulle montre la touche sous le doigt (réglable).
 //!
 //! - Dans son bandeau, un bouton écrit le presse-papiers au curseur. La disposition se choisit
-//!   dans le panneau Interface.
+//!   dans le panneau Préférences.
 //!
 //! Le clavier occupe le bas de l'écran quand un champ a le focus : l'application lui
 //! retire sa hauteur avant de disposer le reste. Flottant (réglage), il ne retire rien :

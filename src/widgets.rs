@@ -120,6 +120,8 @@ pub enum Icon {
     /// Un module : la même miniature, avec un motif tiré de l'empreinte de son nom.
     Module(Id),
     Maison,
+    /// Reflow elle-même : le pavage de son icône.
+    Reflow,
     /// La fenêtre Accueil : neuf points en carré.
     Accueil,
     /// Une fenêtre en deux moitiés : côte à côte, l'une sur l'autre.
@@ -139,7 +141,7 @@ pub enum Icon {
 }
 
 /// Celles que le noyau sait dessiner, et l'usage qui leur donne un autre dessin.
-const NOMS_ICONES: [(&str, Icon); 25] = [
+const NOMS_ICONES: [(&str, Icon); 26] = [
     ("liste", Icon::List),
     ("reglages", Icon::Sliders),
     ("aide", Icon::Help),
@@ -156,6 +158,7 @@ const NOMS_ICONES: [(&str, Icon); 25] = [
     ("haut", Icon::Haut),
     ("modules", Icon::Pixels),
     ("maison", Icon::Maison),
+    ("reflow", Icon::Reflow),
     ("accueil", Icon::Accueil),
     ("scinder-colonnes", Icon::ScinderColonnes),
     ("scinder-lignes", Icon::ScinderLignes),
@@ -481,6 +484,12 @@ impl Cx<'_> {
                 self.dl.line(p(-9.0, 9.0), p(9.0, 9.0), t, color);
                 self.dl.rrect(Rect::new(cx - 2.5 * u, cy + 3.0 * u, 5.0 * u, 6.0 * u), 0.8 * u, color);
             }
+            Icon::Reflow => {
+                // Les proportions de res/drawable/ic_foreground.xml
+                for (x, y, w, h) in [(-9.0, -9.0, 8.2, 18.0), (0.8, -9.0, 8.2, 6.6), (0.8, -0.8, 8.2, 9.8)] {
+                    self.dl.rrect(Rect::new(cx + x * u, cy + y * u, w * u, h * u), 1.9 * u, color);
+                }
+            }
             Icon::Accueil => {
                 for i in 0..9 {
                     let (x, y) = ((i % 3) as f32 * 7.0 - 7.0, (i / 3) as f32 * 7.0 - 7.0);
@@ -675,6 +684,23 @@ impl Cx<'_> {
             b.y += 22.0 * self.dp * k;
         }
         b.y += 8.0 * self.dp;
+    }
+
+    /// Un long texte, coupé d'avance pour `ligne_lue`.
+    pub fn couper(&mut self, s: &str, taille: f32, w: f32) -> Vec<String> {
+        let px = self.px(taille);
+        self.text.wrap(s, px, w)
+    }
+
+    /// Une ligne d'un long texte ; hors de la vue, elle garde seulement sa place.
+    pub fn ligne_lue(&mut self, b: &mut Body, s: &str, pale: bool) {
+        let c = self.couleurs();
+        let (haut, taille, teinte) = if pale { (19.0, 13.0, c.pale) } else { (22.0, 15.0, c.texte) };
+        let h = haut * self.dp * self.theme.texte;
+        if b.y + h > b.rect.y && b.y < b.rect.bottom() {
+            self.label(b.x, b.y + h / 2.0, s, taille, teinte);
+        }
+        b.y += h;
     }
 
     /// Un texte à lire de loin : aussi grand que la largeur le permet, par paliers, puis sur

@@ -1,5 +1,6 @@
-//! Le menu démarrer, que la maison de la barre déplie : chercher un module, retrouver les derniers
-//! ouverts, et tous les autres par catégorie. L'Accueil se range de la même façon (`classer`).
+//! Le menu démarrer, que l'icône de Reflow déplie dans la barre : chercher un module, retrouver les
+//! derniers ouverts, et tous les autres par catégorie ; en bas, les panneaux de Reflow
+//! elle-même. L'Accueil se range de la même façon (`classer`).
 
 use crate::draw::Rect;
 use crate::fenetres::Modele;
@@ -10,6 +11,7 @@ const DEMARRER: Id = id("demarrer");
 const CHERCHER: Id = id("demarrer/chercher");
 const LISTE: Id = id("demarrer/liste");
 const TUILE: Id = id("demarrer/tuile");
+const PIED: Id = id("demarrer/pied");
 
 /// En dp : la largeur du menu, et celle que vise une tuile, qui donne le nombre de colonnes.
 const LARGE: f32 = 420.0;
@@ -24,6 +26,8 @@ pub const AUTRES: &str = "Autres";
 /// Ce qu'on vient de toucher.
 pub enum Choix {
     Ouvrir(String),
+    /// Ce panneau, par son rang : l'ouvrir, ou le refermer.
+    Panneau(usize),
     Fermer,
 }
 
@@ -43,8 +47,9 @@ impl Demarrer {
         self.cherche.clear();
     }
 
-    /// Le menu, en bas à gauche de `r`. `recents` : du dernier ouvert au plus ancien.
-    pub fn montrer(&mut self, cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, modeles: &[Modele], recents: &[String]) -> Option<Choix> {
+    /// Le menu, en bas à gauche de `r`. `recents` : du dernier ouvert au plus ancien. `panneaux` :
+    /// leur icône, leur titre, et s'ils sont ouverts.
+    pub fn montrer(&mut self, cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, modeles: &[Modele], recents: &[String], panneaux: &[(Icon, &str, bool)]) -> Option<Choix> {
         self.places.clear();
         // Toucher à côté referme
         if cx.ui.click(sub_id(DEMARRER, 0), r, None) {
@@ -77,12 +82,13 @@ impl Demarrer {
         if cx.ui.saisie.demande == Some(CHERCHER) || (cx.ui.saisie.demande.is_none() && cx.ui.saisie.cible == Some(CHERCHER)) {
             cx.ui.saisie.aise = Some(Rect::new(m.x, y, m.w, b.y - y + VISIBLES * d * cx.theme.texte));
         }
-        let corps = Rect::new(m.x, m.y + tete, m.w, (m.h - tete - 4.0 * d).max(0.0));
+        let pied = (cx.commande() + 8.0 * d).round();
+        let corps = Rect::new(m.x, m.y + tete, m.w, (m.h - tete - pied).max(0.0));
         let mut b = cx.body(LISTE, corps, scrolls);
         let mut choisi = None;
         let quoi = plier(self.cherche.trim());
         if modeles.is_empty() {
-            cx.paragraph(&mut b, "Aucun module n'est chargé. Dans le panneau Modules, touchez « Compiler et charger ».");
+            cx.paragraph(&mut b, "Aucun module n'est chargé. Ouvrez Modules, ci-dessous, puis touchez « Compiler et charger ».");
         } else if quoi.is_empty() {
             let derniers: Vec<&Modele> = recents.iter().filter_map(|n| modeles.iter().find(|m| m.nom == *n)).take(RECENTS).collect();
             if !derniers.is_empty() {
@@ -105,12 +111,34 @@ impl Demarrer {
             }
         }
         cx.body_end(b, scrolls);
-        let haute = tete + 4.0 * d + scrolls.get(&LISTE).map_or(0.0, |s| s.1);
+        let haute = tete + pied + scrolls.get(&LISTE).map_or(0.0, |s| s.1);
         if quoi.is_empty() && (haute - self.hauteur).abs() > 0.5 {
             self.hauteur = haute;
             crate::android::reveiller();
         }
-        choisi.map(Choix::Ouvrir)
+        let panneau = self.pied(cx, Rect::new(m.x, m.bottom() - pied, m.w, pied), panneaux);
+        panneau.map(Choix::Panneau).or(choisi.map(Choix::Ouvrir))
+    }
+
+    /// Les panneaux, côte à côte sous un trait : ils restent en place quand la liste défile.
+    fn pied(&mut self, cx: &mut Cx, r: Rect, panneaux: &[(Icon, &str, bool)]) -> Option<usize> {
+        let (d, col, mut choisi) = (cx.dp, cx.couleurs(), None);
+        cx.dl.rrect(Rect::new(r.x, r.y, r.w, d.max(1.0)), 0.0, col.ligne);
+        let w = (r.w - 8.0 * d) / panneaux.len().max(1) as f32;
+        for (i, &(icone, titre, ouvert)) in panneaux.iter().enumerate() {
+            let (case, k) = (Rect::new(r.x + 4.0 * d + i as f32 * w, r.y + 4.0 * d, w, r.h - 8.0 * d), sub_id(PIED, i));
+            if cx.ui.click(k, case, None) {
+                choisi = Some(i);
+            }
+            if ouvert || cx.ui.pressed(k) {
+                cx.dl.rrect(case, cx.theme.rayon(case.h).min(8.0 * d), col.puce);
+            }
+            let ic = (case.h * 0.5).round();
+            cx.icon(Rect::new(case.x + 10.0 * d, (case.cy() - ic / 2.0).round(), ic, ic), icone, col.accent);
+            cx.text_at(case.x + 20.0 * d + ic, case.cy(), titre, 15.0, if ouvert { col.accent } else { col.texte });
+            self.places.push((titre.to_string(), case));
+        }
+        choisi
     }
 
     /// Des tuiles côte à côte : l'icône, et le titre dessous, sur deux lignes au plus.

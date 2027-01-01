@@ -1207,7 +1207,7 @@ fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], e
     let mut b = cx.body(base, p.contenu, scrolls);
     let vue = b.rect();
     if modeles.is_empty() {
-        let dit = etape.map_or("Aucun module n'est chargé. Dans le panneau Modules, touchez « Compiler et charger ».".to_string(), |e| format!("En cours : {e}…"));
+        let dit = etape.map_or("Aucun module n'est chargé. Dans le menu démarrer, ouvrez Modules, puis touchez « Compiler et charger ».".to_string(), |e| format!("En cours : {e}…"));
         cx.paragraph(&mut b, &dit);
     }
     let ecart = cx.ecart().max(8.0 * d);

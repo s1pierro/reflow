@@ -11,6 +11,7 @@
 //! - `atelier`, `archive`, `compilation` : compiler des modules sur l'appareil, et le dire à ceux
 //!   qui le demandent ;
 //! - `noyau`, `contrat` : les charger à chaud, les faire vivre et les remplacer ;
+//! - `credits` : les auteurs et les licences de ce que Reflow reprend ;
 //! - `demarrer` : le menu démarrer, et leur classement par catégorie ;
 //! - `descriptif` : leur `module.json`, titre, version et ce qu'ils ouvrent ;
 //! - `fenetres`, `surfaces`, `interface` : leurs fenêtres, leur découpage, leurs éléments ;
@@ -38,6 +39,7 @@ pub mod clavier;
 pub mod compilation;
 #[path = "../modules/contrat.rs"]
 pub mod contrat;
+pub mod credits;
 pub mod demarrer;
 pub mod descriptif;
 pub mod dessus;

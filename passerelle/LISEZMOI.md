@@ -44,7 +44,7 @@ exécutable.) L'APK est produit dans `dist/`.
 ## Piloter l'application
 
 `templapp-pilote` envoie une commande à Templapp par le bus d'Android, une fois le
-pilotage armé dans l'application (panneau Interface › Système) :
+pilotage armé dans l'application (panneau Préférences › Système) :
 
     templapp-pilote ping
     templapp-pilote capture essai

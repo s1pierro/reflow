@@ -8,7 +8,7 @@
 //! ```
 //!
 //! La réponse revient dans le même échange : sa première ligne est `ok` ou `erreur`,
-//! la suite le détail. Le pilotage s'arme dans le panneau Interface (onglet Système) ;
+//! la suite le détail. Le pilotage s'arme dans le panneau Préférences (onglet Système) ;
 //! il repart désarmé à chaque lancement, sauf si son armement est mémorisé. En
 //! l'armant, l'application tire un jeton au hasard et l'écrit dans
 //! `<dossier>/pilote/jeton` : une commande sans ce jeton est refusée.
@@ -120,7 +120,7 @@ pub fn mots(cmd: &str) -> Vec<String> {
 /// Exécute une commande venue du bus (sur le thread du récepteur) ; rend la réponse.
 pub fn commande(jeton: &str, cmd: &str) -> String {
     if !arme() {
-        return "erreur\nLe pilotage n'est pas armé (panneau Interface › Système › Pilotage).".into();
+        return "erreur\nLe pilotage n'est pas armé (panneau Préférences › Système › Pilotage).".into();
     }
     let bon = JETON.lock().map(|j| !j.is_empty() && *j == jeton.trim()).unwrap_or(false);
     if !bon {

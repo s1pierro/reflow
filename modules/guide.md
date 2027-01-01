@@ -14,7 +14,7 @@ qui marche, l'ouvre et le compile. À la main :
    des chiffres, `-` et `_`.
 2. Mettez-y un seul fichier `module.rs`, ou `module.c`, ou `module.cpp`, et son descriptif,
    `module.json`.
-3. Dans Reflow, panneau Modules, touchez « Compiler et charger ». La fenêtre s'ouvre.
+3. Dans Reflow, menu démarrer, ouvrez Modules et touchez « Compiler et charger ». La fenêtre s'ouvre.
 4. Changez le fichier, touchez encore : le module est remplacé et reprend de son état.
 
 ### Le descriptif : `bonjour/module.json`
@@ -347,7 +347,7 @@ deux lectures si le module s'arrête.
 Après un doigt sur elle, un changement de taille ou d'apparence, et quand le module appelle
 `reveiller`. Sinon, Reflow repose son dernier dessin sans appeler `dessiner`. Un module qui change
 tout seul, une horloge par exemple, appelle donc `reveiller` à chaque changement ; un jeu appelle
-plutôt `animer`, qui demande l'image suivante. Panneau Interface, onglet Système, « Mesurer les
+plutôt `animer`, qui demande l'image suivante. Panneau Préférences, onglet Système, « Mesurer les
 images » dit ce que coûte chaque fenêtre.
 
 ## Un travail long

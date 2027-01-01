@@ -1,9 +1,9 @@
 //! L'application : l'espace de travail (les fenêtres), les panneaux latéraux et, en bas
-//! de l'écran, la barre de l'application avec ses pastilles, l'heure et la batterie.
+//! de l'écran, la barre de l'application avec le menu démarrer, l'heure et la batterie.
 //!
 //! Pour ajouter un panneau : une entrée dans `Panneau` et dans `PANNEAUX` (son côté,
-//! son icône), puis son contenu dans `App::contenu_panneau`. La barre lui donne sa
-//! pastille, la coque (`shell`) l'ouvre, le referme et partage l'écran.
+//! son icône), puis son contenu dans `App::contenu_panneau`. Le menu démarrer lui donne sa
+//! place, la coque (`shell`) l'ouvre, le referme et partage l'écran.
 
 use crate::atelier::{Atelier, Lieux};
 use crate::fenetres::{Cle, Fenetres, Vue};
@@ -34,8 +34,8 @@ pub enum Panneau {
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
 pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, applet <module> [numéro], plein <module> [numéro], mesure [oui|non|tout|fenetre], son [table | <voie> <volume>|muet|sonore], retour, decharger";
 
-/// Chaque panneau : son côté, l'icône de sa pastille, son titre.
-pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
+/// Chaque panneau : son côté, son icône et son titre dans le menu démarrer.
+pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Préférences")];
 
 const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
@@ -68,11 +68,13 @@ pub struct App {
     contenus: [Option<Panneau>; 2],
     /// L'apparence de l'interface.
     pub theme: Theme,
-    /// Le clavier virtuel, et le champ d'essai du panneau Interface.
+    /// Le clavier virtuel, et le champ d'essai du panneau Préférences.
     pub clavier: Clavier,
     essai: Edition,
     pub gestes: ReglagesGestes,
     onglet_interface: usize,
+    /// Les crédits, à la place de l'onglet quand ils sont ouverts.
+    credits: crate::credits::Credits,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
     pub racine: Option<PathBuf>,
@@ -148,6 +150,7 @@ impl App {
             essai: Edition::default(),
             gestes: ReglagesGestes::default(),
             onglet_interface: 0,
+            credits: Default::default(),
             acces: false,
             racine: None,
             fichier_reglages: None,
@@ -224,7 +227,7 @@ impl App {
         PANNEAUX.iter().find(|e| e.0 == p).is_some_and(|e| self.contenus[cote(e.1)] == Some(p) && self.panel(e.1).open)
     }
 
-    /// Une pastille ouvre son panneau, ou referme son côté s'il le montre déjà.
+    /// Ouvre ce panneau, ou referme son côté s'il le montre déjà.
     pub fn basculer(&mut self, p: Panneau) {
         let Some(&(_, side, _, _)) = PANNEAUX.iter().find(|e| e.0 == p) else { return };
         let ouvert = self.ouvert(p);
@@ -261,6 +264,9 @@ impl App {
         }
         let autre = if self.dernier == Side::Start { Side::End } else { Side::Start };
         for side in [self.dernier, autre] {
+            if side == Side::End && self.shell.end.open && std::mem::take(&mut self.credits.ouvert) {
+                return;
+            }
             let panel = if side == Side::Start { &mut self.shell.start } else { &mut self.shell.end };
             if std::mem::take(&mut panel.open) {
                 return;
@@ -397,8 +403,8 @@ impl App {
         }
     }
 
-    /// La barre de l'application : une pastille aplatie par panneau à gauche, l'heure
-    /// et la batterie à droite.
+    /// La barre de l'application : le menu démarrer à gauche ; le son, la batterie et l'heure à
+    /// droite ; les fenêtres et les applets entre les deux.
     fn barre(&mut self, cx: &mut Cx, r: Rect) {
         if r.h < 1.0 {
             return;
@@ -407,16 +413,9 @@ impl App {
         cx.ui.region_add(BARRE, r, crate::ui::Sense::Sink);
         cx.dl.rrect(r, 0.0, col.surface);
         cx.dl.rrect(Rect::new(r.x, r.y, r.w, d.max(1.0)), 0.0, col.ligne);
-        for (i, &(p, _, icone, _)) in PANNEAUX.iter().enumerate() {
-            let case = Rect::new(r.x + i as f32 * r.h, r.y, r.h, r.h);
-            if cx.pastille_plate(sub_id(PASTILLES, i), case, icone, self.ouvert(p)) {
-                self.basculer(p);
-            }
-        }
-        // Puis la maison, qui déplie le menu démarrer
-        let n = PANNEAUX.len();
-        let case = Rect::new(r.x + n as f32 * r.h, r.y, r.h, r.h);
-        let touchee = cx.pastille_plate(sub_id(PASTILLES, n), case, Icon::Maison, self.demarrer.ouvert);
+        // L'icône de Reflow déplie le menu démarrer, où sont aussi les panneaux
+        let case = Rect::new(r.x, r.y, r.h, r.h);
+        let touchee = cx.pastille_plate(sub_id(PASTILLES, 0), case, Icon::Reflow, self.demarrer.ouvert);
         // Toucher le reste de la barre le referme
         let ailleurs = |(x, y): &(f32, f32)| r.contains(*x, *y) && !case.contains(*x, *y);
         if self.demarrer.ouvert && cx.ui.appuis().iter().any(ailleurs) {
@@ -449,13 +448,13 @@ impl App {
         // Le haut-parleur ouvre la table de mixage
         x -= r.h;
         let (case, icone) = (Rect::new(x, r.y, r.h, r.h), if son::muet() { Icon::Muet } else { Icon::Son });
-        if cx.pastille_plate(sub_id(PASTILLES, n + 1), case, icone, self.mixage) {
+        if cx.pastille_plate(sub_id(PASTILLES, 1), case, icone, self.mixage) {
             self.basculer_mixage();
         }
         if self.mixage {
             self.ancre = case;
         }
-        let debut = r.x + (n + 1) as f32 * r.h + cx.pad();
+        let debut = r.x + r.h + cx.pad();
         // Les applets des modules, dans la moitié droite de ce qui reste
         let limite = debut + (x - debut) / 2.0;
         self.applets.clear();
@@ -494,10 +493,13 @@ impl App {
         if !self.demarrer.ouvert {
             return;
         }
-        let choix = self.demarrer.montrer(cx, &mut self.scrolls, r, &self.noyau.modeles(), &self.noyau.recents);
+        let panneaux = PANNEAUX.map(|(p, _, icone, titre)| (icone, titre, self.ouvert(p)));
+        let choix = self.demarrer.montrer(cx, &mut self.scrolls, r, &self.noyau.modeles(), &self.noyau.recents, &panneaux);
         let Some(choix) = choix else { return };
         self.demarrer.ouvert = false;
-        if let crate::demarrer::Choix::Ouvrir(nom) = choix {
+        if let crate::demarrer::Choix::Panneau(i) = choix {
+            self.basculer(PANNEAUX[i].0);
+        } else if let crate::demarrer::Choix::Ouvrir(nom) = choix {
             match self.noyau.ouvrir(&nom) {
                 Ok(n) => {
                     let c = (nom, n);
@@ -835,12 +837,26 @@ impl App {
         }
     }
 
-    /// Le panneau Interface : l'apparence et le clavier, appliqués dès l'image suivante
+    /// Le panneau Préférences : l'apparence et le clavier, appliqués dès l'image suivante
     /// et enregistrés dans le fichier des réglages ; l'état de l'accès aux fichiers.
     fn interface(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
         cx.clip(Some(onglets));
-        self.onglet_interface = cx.tabs(id("onglets-interface"), onglets.x, onglets.y, &["Apparence", "Toucher", "Système"], self.onglet_interface);
+        // Toucher un onglet quitte les crédits
+        let choisi = if self.credits.ouvert { usize::MAX } else { self.onglet_interface };
+        let touche = cx.tabs(id("onglets-interface"), onglets.x, onglets.y, &["Apparence", "Toucher", "Système"], choisi);
         cx.clip(None);
+        if touche != usize::MAX {
+            (self.onglet_interface, self.credits.ouvert) = (touche, false);
+        }
+        if self.credits.ouvert {
+            let mut b = cx.body(crate::credits::CREDITS, corps, &self.scrolls);
+            let remonter = self.credits.montrer(cx, &mut b);
+            cx.body_end(b, &mut self.scrolls);
+            if let Some(s) = self.scrolls.get_mut(&crate::credits::CREDITS) {
+                s.0 = (s.0 - remonter).max(0.0);
+            }
+            return;
+        }
         let scroll = sub_id(id("corps-interface"), self.onglet_interface);
         let mut b = cx.body(scroll, corps, &self.scrolls);
         match self.onglet_interface {
@@ -962,6 +978,12 @@ impl App {
                 cx.toggle(&mut b, sub_id(scroll, 41), "Mémoriser l'armement", &mut self.pilote_memorise);
             }
         }
+        if cx.liens(&mut b, sub_id(scroll, 50), &["Crédits"]).is_some() {
+            self.credits.ouvrir();
+            // Depuis le début, même s'ils ont déjà été lus
+            self.scrolls.remove(&crate::credits::CREDITS);
+            crate::android::reveiller();
+        }
         cx.body_end(b, &mut self.scrolls);
     }
 
@@ -1011,7 +1033,7 @@ impl App {
         Some(match m[0].as_str() {
             "panneau" => (|| {
                 let nom = m.get(1).ok_or("panneau <nom> [oui|non]")?;
-                let &(p, ..) = PANNEAUX.iter().find(|e| e.3.eq_ignore_ascii_case(nom)).ok_or(format!("panneau inconnu : {nom}"))?;
+                let &(p, ..) = PANNEAUX.iter().find(|e| crate::demarrer::plier(e.3) == crate::demarrer::plier(nom)).ok_or(format!("panneau inconnu : {nom}"))?;
                 let voulu = match m.get(2).map(|s| s.as_str()) {
                     None => !self.ouvert(p),
                     Some("oui") => true,
@@ -1144,7 +1166,7 @@ mod tests {
     use crate::ui::Ui;
 
     #[test]
-    fn la_pastille_ouvre_et_referme_son_panneau() {
+    fn un_panneau_s_ouvre_et_se_referme() {
         let mut app = App::new(1.5);
         assert!(!app.ouvert(Panneau::Interface));
         app.basculer(Panneau::Interface);

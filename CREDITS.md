@@ -17,7 +17,7 @@ quels ; Reflow les affiche dans la couleur du thème.
 | [Lucide](https://github.com/lucide-icons/lucide) | Lucide Icons and Contributors | [ISC](licences/lucide.txt) | 1 |
 | [Material Icons](https://github.com/google/material-design-icons) | Google | [Apache 2.0](licences/apache-2.0.txt) | 1 |
 | [Carbon](https://github.com/carbon-design-system/carbon) | IBM Corp., 2015 | [Apache 2.0](licences/apache-2.0.txt) | 1 |
-| [Font Awesome Free](https://fontawesome.com) | Fonticons, Inc. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([texte](licences/font-awesome.txt)) | 6 |
+| [Font Awesome Free](https://fontawesome.com) | Fonticons, Inc. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [texte joint](licences/font-awesome.txt) | 6 |
 | [IconaMoon](https://github.com/dariushhpg1/IconaMoon) | Dariush Habibpour | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 2 |
 
 ## Chaque icône
@@ -56,11 +56,23 @@ quels ; Reflow les affiche dans la couleur du thème.
 | `icones/actions/arret.svg` | player-stop-fill | IconaMoon |
 | `icones/types/son.svg` | file-audio | IconaMoon |
 
-## Dessinées par s1pierro ou pour Reflow
+## Dessinées pour Reflow
 
-Elles suivent la licence de Reflow : `icones/actions/supprimer.svg`, `icones/actions/enregistrer.svg`, `icones/actions/deplacer.svg`, `icones/actions/annuler.svg`, `icones/actions/actualiser.svg`, `icones/actions/compiler.svg`, `icones/actions/plus.svg`, `icones/actions/moins.svg`, `icones/etats/verrouille.svg`, `icones/etats/deverrouille.svg`, `modules/editeur/icones/retablir.svg`, `icones/types/fichier.svg`, `icones/lieux/dossier.svg`, `modules/minuteur/icone.svg`, `modules/jeu/icone.svg`, `modules/calculatrice/icone.svg`.
+Dessinées par s1pierro ou pour Reflow, elles suivent sa licence : `icones/actions/supprimer.svg`, `icones/actions/enregistrer.svg`, `icones/actions/deplacer.svg`, `icones/actions/annuler.svg`, `icones/actions/actualiser.svg`, `icones/actions/compiler.svg`, `icones/actions/plus.svg`, `icones/actions/moins.svg`, `icones/etats/verrouille.svg`, `icones/etats/deverrouille.svg`, `modules/editeur/icones/retablir.svg`, `icones/types/fichier.svg`, `icones/lieux/dossier.svg`, `modules/minuteur/icone.svg`, `modules/jeu/icone.svg`, `modules/calculatrice/icone.svg`.
 
 ## Le code
 
-Le texte est dessiné par [fontdue](https://github.com/mooman219/fontdue) (MIT, Apache 2.0 ou Zlib),
-la seule dépendance directe. Les polices sont celles du système.
+Le texte est dessiné par fontdue, la seule dépendance directe ; les suivantes viennent avec elle.
+Les polices sont celles du système.
+
+| Bibliothèque | Auteurs | Licence |
+|---|---|---|
+| [fontdue](https://github.com/mooman219/fontdue) | Joe C (mooman219) | [MIT](licences/bibliotheques.txt), Apache 2.0 ou Zlib |
+| [foldhash](https://github.com/orlp/foldhash) | Orson Peters | [Zlib](licences/bibliotheques.txt) |
+| [core_maths](https://github.com/robertbastian/core_maths) | Robert Bastian | [MIT](licences/bibliotheques.txt) |
+| [libm](https://github.com/rust-lang/compiler-builtins) | les contributeurs de Rust et de musl | [MIT](licences/bibliotheques.txt) |
+| [hashbrown](https://github.com/rust-lang/hashbrown) | Amanieu d'Antras | [Apache 2.0](licences/apache-2.0.txt) ou MIT |
+| [allocator-api2](https://github.com/zakarumych/allocator-api2) | Zakarum | [Apache 2.0](licences/apache-2.0.txt) ou MIT |
+| [equivalent](https://github.com/indexmap-rs/equivalent) | les contributeurs d'indexmap | [Apache 2.0](licences/apache-2.0.txt) ou MIT |
+| [ttf-parser](https://github.com/harfbuzz/ttf-parser) | Yevhenii Reizner | [Apache 2.0](licences/apache-2.0.txt) ou MIT |
+| [Bibliothèque standard de Rust](https://github.com/rust-lang/rust) | les contributeurs de Rust | [Apache 2.0](licences/apache-2.0.txt) ou MIT |
