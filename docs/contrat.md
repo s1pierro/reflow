@@ -874,8 +874,8 @@ typedef struct {
 
 ## 13. Le descriptif d'un module
 
-`module.json`, à côté du code, présente le module : `titre`, `version`, `description`, `auteur`,
-`licence`, `reflow` (la plus ancienne version de Reflow qui lui convient), `unique`, `ouvre`. Tout
+`module.json`, à côté du code, présente le module : `titre`, `version`, `description`,
+`categorie`, `auteur`, `licence`, `reflow` (la plus ancienne version de Reflow qui lui convient), `unique`, `ouvre`. Tout
 y est facultatif. Son nom n'y est pas : c'est celui du dossier.
 
 - **Il l'emporte sur la table du module.** Une clé absente laisse parler la table, et sans elle le
@@ -884,6 +884,11 @@ y est facultatif. Son nom n'y est pas : c'est celui du dossier.
 - **Un changement se voit en quelques secondes**, sans compiler : il ne compte pas dans ce dont
   dépend une compilation. La version, elle, est lue quand l'atelier livre le module, et gardée avec
   lui : Reflow montre celle qui tourne, et la bonne si l'on revient à la précédente.
+- **La catégorie range le module** dans le menu démarrer, que la maison de la barre déplie, et dans
+  l'Accueil. C'est un texte libre ; sans elle, le module va dans « Autres », en dernier. Une
+  majuscule ou un accent de différence ne fait pas deux catégories.
+- **Un module livré avec Reflow** suit ses nouvelles versions même si l'on a retouché son
+  descriptif, qui est alors gardé ; seul son numéro de version suit le code.
 - **Mal écrit, il ne casse rien.** Le dernier qui se lisait reste en place, et le panneau Modules
   dit la ligne fautive. Une clé inconnue est ignorée.
 - **Trop récent**, le module n'est pas compilé, et dit quelle version de Reflow il demande. S'il
@@ -923,5 +928,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.5 | suite des 11 et 12 | des icônes dans les menus ; où l'on en est dans un texte long | chercher dans l'éditeur, l'explorateur |
 | 2.6 | suite du 6 | une icône par module dans la barre des tâches, un segment par fenêtre ; un texte centré à côté d'un bouton | ouvrir deux éditeurs |
 | 2.7 | 13 | le descriptif d'un module, `module.json` | changer un titre sans compiler |
+| 2.8 | suite du 13 | la catégorie d'un module ; le menu démarrer, et l'Accueil rangé par catégorie | retrouver un module |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

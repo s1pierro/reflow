@@ -103,6 +103,8 @@ pub struct App {
     /// La table de mixage est ouverte, dans un volet elle aussi ; un seul s'ouvre à la fois.
     mixage: bool,
     table: mixage::Table,
+    /// Le menu démarrer, ouvert ou non.
+    demarrer: crate::demarrer::Demarrer,
     /// L'applet dont le volet est ouvert, où il est dans la barre, et la hauteur de ce qu'il montre.
     volet: Option<Cle>,
     ancre: Rect,
@@ -164,6 +166,7 @@ impl App {
             dernier: Side::Start,
             mixage: false,
             table: mixage::Table::default(),
+            demarrer: Default::default(),
             volet: None,
             ancre: Rect::default(),
             hauteur_volet: 0.0,
@@ -250,7 +253,7 @@ impl App {
             self.clavier.fermer();
             return;
         }
-        if std::mem::take(&mut self.mixage) | self.volet.take().is_some() {
+        if std::mem::take(&mut self.mixage) | self.volet.take().is_some() | std::mem::take(&mut self.demarrer.ouvert) {
             return;
         }
         if self.fenetres.quitter_plein() {
@@ -331,7 +334,7 @@ impl App {
         self.preter_clavier(cx);
         // Taper sur le clavier flottant ne touche pas la fenêtre qui est dessous
         cx.ui.couvrir(self.clavier.zone());
-        self.fenetres.couverte = self.mixage || self.volet.is_some() || !self.dessus.is_empty();
+        self.fenetres.couverte = self.mixage || self.volet.is_some() || self.demarrer.ouvert || !self.dessus.is_empty();
         if !flottant {
             self.frappes(cx, zone_clavier, dt);
         }
@@ -345,8 +348,9 @@ impl App {
             }
             self.poignees(cx, &l, screen);
             self.montrer_volet(cx, screen);
+            self.montrer_demarrer(cx, screen);
         } else {
-            (self.volet, self.mixage) = (None, false);
+            (self.volet, self.mixage, self.demarrer.ouvert) = (None, false, false);
             self.applets.clear();
         }
         self.dessus = crate::dessus::montrer(cx, &mut self.scrolls, screen, std::mem::take(&mut self.replier));
@@ -409,15 +413,20 @@ impl App {
                 self.basculer(p);
             }
         }
-        // Puis l'Accueil : le seul chemin vers les modules quand le bureau est vide. En Free
-        // flow, la maison est aussi l'icône de sa fenêtre
+        // Puis la maison, qui déplie le menu démarrer
         let n = PANNEAUX.len();
         let case = Rect::new(r.x + n as f32 * r.h, r.y, r.h, r.h);
-        let touchee = cx.pastille_plate(sub_id(PASTILLES, n), case, Icon::Maison, false);
-        self.fenetres.trait_accueil(cx, case);
+        let touchee = cx.pastille_plate(sub_id(PASTILLES, n), case, Icon::Maison, self.demarrer.ouvert);
+        // Toucher le reste de la barre le referme
+        let ailleurs = |(x, y): &(f32, f32)| r.contains(*x, *y) && !case.contains(*x, *y);
+        if self.demarrer.ouvert && cx.ui.appuis().iter().any(ailleurs) {
+            self.demarrer.ouvert = false;
+            crate::android::reveiller();
+        }
         if touchee {
-            self.fenetres.accueil();
+            self.demarrer.basculer();
             (self.volet, self.mixage) = (None, false);
+            self.clavier.fermer();
             crate::android::reveiller();
         }
         // À droite : la batterie, puis l'heure tout au bord
@@ -479,6 +488,26 @@ impl App {
         }
         // Entre les deux, en Free flow, la barre des tâches
         self.fenetres.taches(cx, &self.noyau, Rect::new(debut, r.y, (x - debut).max(0.0), r.h));
+    }
+
+    fn montrer_demarrer(&mut self, cx: &mut Cx, r: Rect) {
+        if !self.demarrer.ouvert {
+            return;
+        }
+        let choix = self.demarrer.montrer(cx, &mut self.scrolls, r, &self.noyau.modeles(), &self.noyau.recents);
+        let Some(choix) = choix else { return };
+        self.demarrer.ouvert = false;
+        if let crate::demarrer::Choix::Ouvrir(nom) = choix {
+            match self.noyau.ouvrir(&nom) {
+                Ok(n) => {
+                    let c = (nom, n);
+                    let place = self.noyau.place(&c);
+                    self.fenetres.amener(&Vue::Module(c), place);
+                }
+                Err(e) => crate::android::log(&format!("{nom} : {e}")),
+            }
+        }
+        crate::android::reveiller();
     }
 
     fn basculer_mixage(&mut self) {
@@ -692,7 +721,7 @@ impl App {
         }
         // Ce qui ne va pas d'abord, déjà déplié
         let mut vues = self.noyau.vues();
-        vues.sort_by_key(|m| (!m.probleme(), m.titre.to_lowercase()));
+        vues.sort_by_key(|m| (!m.probleme(), crate::demarrer::plier(&m.titre)));
         self.replies.retain(|n| vues.iter().any(|m| m.nom == *n && m.probleme()));
         for m in &vues {
             let base = sub_id(id("module"), id(&m.nom) as usize);
@@ -1020,6 +1049,9 @@ impl App {
                 }
                 for (nom, q) in self.table.places.iter().filter(|_| self.mixage) {
                     r += &format!("  mixage {:.0} {:.0} {nom}\n", q.cx(), q.cy());
+                }
+                for (nom, q) in self.demarrer.places.iter().filter(|_| self.demarrer.ouvert) {
+                    r += &format!("  demarrer {:.0} {:.0} « {nom} »\n", q.cx(), q.cy());
                 }
                 for (nom, q) in &self.dessus {
                     r += &format!("  dessus {:.0} {:.0} « {nom} »\n", q.cx(), q.cy());

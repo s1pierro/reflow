@@ -1,7 +1,8 @@
 {
   "titre": "Éditeur",
-  "version": "7",
+  "version": "8",
   "description": "Écrire du texte, et des modules que l'on compile sans quitter Reflow.",
+  "categorie": "Outils",
   "auteur": "",
   "licence": "",
   "reflow": "2.7",

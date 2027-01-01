@@ -20,6 +20,7 @@
 //! un exemplaire abandonné, qu'un de ses fils pourrait encore lire.
 
 use crate::atelier::{deja_en_place, Lieux, Livraison, Unite};
+use crate::demarrer::plier;
 use crate::descriptif::{self, Descriptif};
 use crate::compilation;
 use crate::contrat::{Ecrire, TableApplet, TableAtelier, TableFenetre, TableFichiers, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
@@ -452,6 +453,10 @@ struct Exemplaire {
     montre: bool,
 }
 
+/// Combien de modules récents se retiennent : quelques-uns de plus que le menu démarrer n'en montre,
+/// car un module effacé n'y paraît plus.
+const RECENTS: usize = 8;
+
 pub const INCHANGE: &str = "Rien n'a changé.";
 
 /// L'épaisseur touchable d'une limite, et ce que garde chaque voisine, en dp.
@@ -624,6 +629,8 @@ pub struct Noyau {
     espace: Option<(PathBuf, String)>,
     /// La disposition des fenêtres, en texte : la première ligne d'`espace.txt`.
     pub disposition: String,
+    /// Les modules ouverts par l'utilisateur, le dernier d'abord ; dans `espace.txt` aussi.
+    pub recents: Vec<String>,
     /// Les éléments du volet ouvert, à la dernière image.
     elements: Vec<(Cle, Element)>,
     /// La dernière fenêtre dessinée l'a été en reposant son dessin d'avant.
@@ -664,6 +671,7 @@ impl Noyau {
         };
         let tete: Vec<(&str, &str)> = t.lines().take_while(|l| !l.starts_with('[')).filter_map(|l| l.split_once('=')).map(|(c, v)| (c.trim(), v.trim())).collect();
         self.disposition = tete.iter().find(|(c, _)| *c == "fenetres").map_or(String::new(), |(_, v)| v.to_string());
+        self.recents = tete.iter().find(|(c, _)| *c == "recents").map_or(Vec::new(), |(_, v)| v.split_whitespace().take(RECENTS).map(str::to_string).collect());
         for (nom, numero, etat) in lire_espace(&t) {
             let m = self.module(&nom);
             if numero == DEPART {
@@ -769,6 +777,9 @@ impl Noyau {
 
     fn ecrire_espace(&self) -> String {
         let mut r = if self.disposition.is_empty() { String::new() } else { format!("fenetres = {}\n", self.disposition) };
+        if !self.recents.is_empty() {
+            r += &format!("recents = {}\n", self.recents.join(" "));
+        }
         for m in &self.modules {
             for e in m.exemplaires.iter().filter(|e| !e.parts.is_empty()) {
                 let p: Vec<String> = e.parts.iter().map(|(c, v)| format!("{c} {v:.4}")).collect();
@@ -1050,6 +1061,7 @@ impl Noyau {
     pub fn ouvrir(&mut self, nom: &str) -> Result<u32, String> {
         if let Some(c) = self.unique(nom) {
             self.rouvrir(&c);
+            self.retenir_recent(nom);
             return Ok(c.1);
         }
         let m = self.modules.iter_mut().find(|m| m.nom == nom).ok_or(format!("module inconnu : {nom}"))?;
@@ -1058,7 +1070,14 @@ impl Noyau {
         let mut e = Exemplaire::neuf(numero, verrou(&m.depart).clone());
         e.lancer(c);
         m.exemplaires.push(e);
+        self.retenir_recent(nom);
         Ok(numero)
+    }
+
+    fn retenir_recent(&mut self, nom: &str) {
+        self.recents.retain(|n| n != nom);
+        self.recents.insert(0, nom.into());
+        self.recents.truncate(RECENTS);
     }
 
     /// Fait ouvrir un fichier par un module : par l'exemplaire qui le montre déjà, par le seul s'il
@@ -1240,14 +1259,15 @@ impl Noyau {
                     1 => "1 fenêtre".into(),
                     n => format!("{n} fenêtres"),
                 };
-                let legende = match (descriptif::de(&m.nom).description, m.version()) {
+                let d = descriptif::de(&m.nom);
+                let legende = match (d.description, m.version()) {
                     (d, v) if d.is_empty() && !v.is_empty() => format!("Version {v}"),
                     (d, _) => d,
                 };
-                Modele { nom: m.nom.clone(), titre: nommer(&m.nom, Some(c.table)), legende, ouvert }
+                Modele { nom: m.nom.clone(), titre: nommer(&m.nom, Some(c.table)), legende, categorie: d.categorie, ouvert }
             })
             .collect();
-        l.sort_by_key(|m| m.titre.to_lowercase());
+        l.sort_by_key(|m| plier(&m.titre));
         l
     }
 

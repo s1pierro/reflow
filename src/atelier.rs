@@ -16,6 +16,7 @@
 //! Tout se fait dans un fil à part ; l'interface lit l'avancement (`Atelier::suivi`).
 
 use crate::archive;
+use crate::descriptif::{self, FICHIER};
 use crate::versions::{signature, Registre};
 use std::ffi::{c_char, c_int, c_void, CStr, CString, OsStr};
 use std::fs::File;
@@ -99,7 +100,10 @@ const EXEMPLES: [(&str, &[(&str, &str)]); 12] = [
 
 /// Les exemples des versions passées, par leur empreinte (`empreinte_dossier`) : un dossier
 /// resté exactement tel que Reflow l'avait posé suit la nouvelle version.
-const EXEMPLES_PASSES: [(&str, u64); 39] = [("calculatrice", 0xbe39e001cab85604), ("carnet", 0xb3c198d6b95e17b9), ("minuteur", 0x853ba01913d974fd), ("compteur-rust", 0xa42edf940eeb5eee), ("compteur-c", 0xed4c1881a0a35f5f), ("editeur", 0xdeaae6db40e7ba98), ("explorateur", 0x7e73435bbb9259d7), ("gestes", 0x98cdcc3018af0ca5), ("notes", 0x74a92f46ea9a6d68), ("pannes", 0x08e14b2e23c04cc4), ("radio", 0x4eb52f5be7f223e0), ("jeu", 0x8da3df1dedd398f6), ("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+const EXEMPLES_PASSES: [(&str, u64); 40] = [("editeur", 0x73a5001bed1abb8b), ("calculatrice", 0xbe39e001cab85604), ("carnet", 0xb3c198d6b95e17b9), ("minuteur", 0x853ba01913d974fd), ("compteur-rust", 0xa42edf940eeb5eee), ("compteur-c", 0xed4c1881a0a35f5f), ("editeur", 0xdeaae6db40e7ba98), ("explorateur", 0x7e73435bbb9259d7), ("gestes", 0x98cdcc3018af0ca5), ("notes", 0x74a92f46ea9a6d68), ("pannes", 0x08e14b2e23c04cc4), ("radio", 0x4eb52f5be7f223e0), ("jeu", 0x8da3df1dedd398f6), ("editeur", 0xfa8d6c38e4d78e86), ("explorateur", 0xa9c3b05c3794c3b1), ("editeur", 0x61bcb90ee86b6191), ("calculatrice", 0x91f22af229420c41), ("gestes", 0x97a29c9545e3286c), ("notes", 0x1ad3d7d6f56a69ec), ("pannes", 0x2d6f475781c366de), ("editeur", 0xdffe6ad914fa4bc3), ("explorateur", 0xd4bb38ccf132c645), ("editeur", 0x4ba5d17f3ac04b8f), ("radio", 0x974b0516bc39fcf1), ("explorateur", 0x6fb533e357d1c535), ("explorateur", 0xf2823c160ce2744e), ("editeur", 0xb8f854758f3857fe), ("editeur", 0xb5a3be39a19a58a3), ("radio", 0xabea37eeafa974dc), ("jeu", 0xdd75602f9c8eb1ef), ("jeu", 0xac458f2216c54631), ("minuteur", 0x58842f9cc451b177), ("minuteur", 0x38175ba2791c66b7), ("minuteur", 0x7a7f0fccf9957d64), ("minuteur", 0xf9e9b945aae34208), ("notes", 0x665b5f818d1eef3c), ("compteur-rust", 0xe01734349d184cd1), ("compteur-rust", 0xfae256e040105d7b), ("compteur-c", 0xc5b86a53a1c3091b), ("gestes", 0x6a3c4ba0422090cc)];
+
+/// De même leurs descriptifs, chacun à part : on peut changer l'un sans l'autre.
+const DESCRIPTIFS_PASSES: [(&str, u64); 12] = [("calculatrice", 0x4ab616629b629d43), ("carnet", 0xe660c5eb4371b259), ("minuteur", 0x0fac6bf7223333a3), ("compteur-rust", 0x7c09cd8eebbfa954), ("compteur-c", 0xf78eab222275ec88), ("editeur", 0xe3c26b083b7b4e38), ("explorateur", 0x7bd6940554830ba3), ("gestes", 0xdba13bacf3481fdf), ("notes", 0x7eee4a7596a68e29), ("pannes", 0x0227bd1c2f1b6188), ("radio", 0x18008a9529567f0d), ("jeu", 0x5183e697373df200)];
 
 /// Les modules de la 0.3, écrits pour un contrat qui n'existe plus : ni compilés, ni touchés.
 pub const ANCIENS: [&str; 2] = ["essai-rust", "essai-c"];
@@ -341,7 +345,7 @@ fn tout_faire(etat: &Mutex<Etat>, l: &Lieux, seul: Option<&str>, montrer: fn()) 
     let registre = Registre::lire(&l.versions(), &l.modules());
     for (nom, sources) in projets.iter().filter(|p| seul.is_none_or(|s| p.0 == s)) {
         // Une erreur dans un module n'arrête pas les autres
-        let d = crate::descriptif::relire(&l.sources(), nom);
+        let d = descriptif::relire(&l.sources(), nom);
         let convient = d.exige().map_or(Ok(()), Err);
         let mut version = d.version;
         let mut livraison = match convient.and(sources.as_ref().map_err(String::clone)) {
@@ -463,7 +467,7 @@ fn morceaux(nom: &str, d: &Path, outils: &str) -> Result<Vec<Source>, String> {
     // Le module dépend de tous ses fichiers, sauf son icône et son descriptif, que Reflow lit
     // elle-même ; une pièce d'elle-même et de `commun`
     let (mut tout, mut commun, mut module) = (base(), base(), None);
-    for (n, p) in lister(d)?.into_iter().filter(|(n, p)| p.is_file() && !n.starts_with('.') && n != "icone.svg" && n != crate::descriptif::FICHIER) {
+    for (n, p) in lister(d)?.into_iter().filter(|(n, p)| p.is_file() && !n.starts_with('.') && n != "icone.svg" && n != FICHIER) {
         let c = lire(&p)?;
         tout = tout.ajouter(&n, &c);
         if n.starts_with("commun.") {
@@ -553,12 +557,15 @@ fn place_libre(p: &Path) -> Option<u64> {
     (unsafe { statvfs(c.as_ptr(), v.as_mut_ptr()) } == 0).then(|| v[4].saturating_mul(v[1]))
 }
 
-/// L'empreinte de tous les fichiers d'un dossier, dans l'ordre de leurs noms ; rien s'il ne se
+/// L'empreinte de tous les fichiers d'un module, sauf son descriptif, dans l'ordre de leurs noms ; rien s'il ne se
 /// lit pas en entier.
 fn empreinte_dossier(d: &Path) -> Option<u64> {
     fn ajouter(d: &Path, prefixe: &str, mut e: Empreinte) -> Option<Empreinte> {
         for (n, p) in lister(d).ok()? {
             let nom = format!("{prefixe}{n}");
+            if nom == FICHIER {
+                continue;
+            }
             e = if p.is_dir() { ajouter(&p, &format!("{nom}/"), e)? } else { e.ajouter(&nom, &std::fs::read(&p).ok()?) };
         }
         Some(e)
@@ -566,8 +573,17 @@ fn empreinte_dossier(d: &Path) -> Option<u64> {
     ajouter(d, "", Empreinte(0xcbf2_9ce4_8422_2325)).map(|e| e.0)
 }
 
-/// Pose les modules d'exemple dont le dossier manque, et met à jour ceux que personne n'a
-/// touchés ; un dossier modifié reste comme il est. Le contrat suit la version de Reflow.
+/// L'empreinte qu'aurait le dossier de cet exemple, sitôt posé (`empreinte_dossier`).
+fn empreinte_exemple(fichiers: &[(&str, &str)]) -> u64 {
+    let mut l: Vec<_> = fichiers.iter().filter(|f| f.0 != FICHIER).collect();
+    // Dossier par dossier, comme ils se lisent sur le disque
+    l.sort_by_key(|f| f.0.split('/').collect::<Vec<_>>());
+    l.into_iter().fold(Empreinte(0xcbf2_9ce4_8422_2325), |e, (n, t)| e.ajouter(n, t.as_bytes())).0
+}
+
+/// Pose les modules d'exemple dont le dossier manque, et met à jour ceux dont personne n'a touché
+/// le code ; un module modifié reste comme il est. Un descriptif retouché est gardé, sauf sa
+/// version, qui suit le code. Le contrat suit la version de Reflow.
 fn poser_sources(l: &Lieux) -> Result<(), String> {
     let ecrire = |p: PathBuf, t: &str| {
         dossier(p.parent().unwrap_or(Path::new("/")))?;
@@ -578,9 +594,25 @@ fn poser_sources(l: &Lieux) -> Result<(), String> {
     }
     for (nom, fichiers) in EXEMPLES {
         let d = l.sources().join(nom);
-        if !d.exists() || empreinte_dossier(&d).is_some_and(|e| EXEMPLES_PASSES.contains(&(nom, e))) {
-            for (n, t) in fichiers {
-                ecrire(d.join(n), t)?;
+        let ici = if d.exists() { empreinte_dossier(&d) } else { None };
+        let a_jour = ici == Some(empreinte_exemple(fichiers));
+        let a_poser = !d.exists() || ici.is_some_and(|e| EXEMPLES_PASSES.contains(&(nom, e)));
+        for (n, t) in fichiers {
+            let p = d.join(n);
+            if *n != FICHIER {
+                if a_poser {
+                    ecrire(p, t)?;
+                }
+                continue;
+            }
+            match std::fs::read_to_string(&p) {
+                _ if !a_poser && !a_jour => {}
+                Ok(ici) if ici == *t => {}
+                Ok(ici) if DESCRIPTIFS_PASSES.contains(&(nom, Empreinte(0xcbf2_9ce4_8422_2325).ajouter(n, ici.as_bytes()).0)) => ecrire(p, t)?,
+                Ok(ici) if a_poser => ecrire(p, &descriptif::numeroter(&ici, t))?,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => ecrire(p, t)?,
+                Err(_) => {}
             }
         }
     }

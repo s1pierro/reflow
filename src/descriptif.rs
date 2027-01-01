@@ -23,6 +23,8 @@ pub struct Descriptif {
     pub titre: String,
     pub version: String,
     pub description: String,
+    /// Où le ranger, dans l'Accueil et le menu démarrer.
+    pub categorie: String,
     pub auteur: String,
     pub licence: String,
     /// La plus ancienne version de Reflow qui lui convient : `2.7`.
@@ -159,9 +161,10 @@ impl Descriptif {
                 ("titre", Some(t), _) => d.titre = t,
                 ("version", Some(t), _) => d.version = t,
                 ("description", Some(t), _) => d.description = t,
+                ("categorie", Some(t), _) => d.categorie = t,
                 ("auteur", Some(t), _) => d.auteur = t,
                 ("licence", Some(t), _) => d.licence = t,
-                ("titre" | "version" | "description" | "auteur" | "licence", None, _) => return faux("un texte entre guillemets"),
+                ("titre" | "version" | "description" | "categorie" | "auteur" | "licence", None, _) => return faux("un texte entre guillemets"),
                 _ => {}
             }
         }
@@ -173,6 +176,20 @@ impl Descriptif {
         let ici = env!("CARGO_PKG_VERSION");
         (numero(&self.reflow)? > numero(ici)?).then(|| format!("Ce module demande Reflow {} ; c'est la {} qui est installée.", self.reflow, ici.trim_end_matches(".0")))
     }
+}
+
+/// Ce descriptif-ci, avec le numéro de version de `neuf` ; tout le reste y est laissé tel quel.
+pub fn numeroter(ici: &str, neuf: &str) -> String {
+    let version = Descriptif::lire(neuf).map(|d| d.version).unwrap_or_default();
+    let cle = "\"version\"";
+    for (i, _) in ici.match_indices(cle) {
+        let apres = i + cle.len();
+        let Some(reste) = ici[apres..].trim_start().strip_prefix(':').map(str::trim_start) else { continue };
+        let Some(fin) = reste.strip_prefix('"').and_then(|t| t.find('"')) else { continue };
+        let debut = ici.len() - reste.len() + 1;
+        return format!("{}{version}{}", &ici[..debut], &ici[debut + fin..]);
+    }
+    ici.into()
 }
 
 /// `2.7` vaut `2.7.0`.
@@ -381,6 +398,13 @@ mod tests {
         assert_eq!(d.exige(), None);
         assert!(Descriptif { reflow: "99.1".into(), ..d }.exige().unwrap().contains("demande Reflow 99.1"));
         assert_eq!(Descriptif::lire("{}").unwrap(), Descriptif::default());
+    }
+
+    #[test]
+    fn la_version_suit_le_code() {
+        let neuf = "{\"version\": \"8\"}";
+        assert_eq!(numeroter("{\n \"titre\": \"version\",\n \"version\" : \"7\",\n \"auteur\": \"é\"\n}", neuf), "{\n \"titre\": \"version\",\n \"version\" : \"8\",\n \"auteur\": \"é\"\n}");
+        assert_eq!(numeroter("{\"titre\": \"a\"}", neuf), "{\"titre\": \"a\"}");
     }
 
     #[test]

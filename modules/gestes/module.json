@@ -2,6 +2,7 @@
   "titre": "Gestes",
   "version": "2",
   "description": "Essayer les gestes : toucher, glisser, pincer, tourner.",
+  "categorie": "Essais",
   "auteur": "",
   "licence": "",
   "reflow": "2.7"

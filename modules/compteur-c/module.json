@@ -2,6 +2,7 @@
   "titre": "Compteur en C",
   "version": "2",
   "description": "Un exemple en C : un module et sa pièce en C++.",
+  "categorie": "Essais",
   "auteur": "",
   "licence": "",
   "reflow": "2.7"

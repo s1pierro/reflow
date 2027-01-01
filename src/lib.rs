@@ -11,6 +11,7 @@
 //! - `atelier`, `archive`, `compilation` : compiler des modules sur l'appareil, et le dire à ceux
 //!   qui le demandent ;
 //! - `noyau`, `contrat` : les charger à chaud, les faire vivre et les remplacer ;
+//! - `demarrer` : le menu démarrer, et leur classement par catégorie ;
 //! - `descriptif` : leur `module.json`, titre, version et ce qu'ils ouvrent ;
 //! - `fenetres`, `surfaces`, `interface` : leurs fenêtres, leur découpage, leurs éléments ;
 //! - `texte_long`, `presse` : le texte de plusieurs lignes, et le presse-papiers ;
@@ -37,6 +38,7 @@ pub mod clavier;
 pub mod compilation;
 #[path = "../modules/contrat.rs"]
 pub mod contrat;
+pub mod demarrer;
 pub mod descriptif;
 pub mod dessus;
 pub mod draw;

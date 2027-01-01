@@ -120,6 +120,8 @@ pub enum Icon {
     /// Un module : la même miniature, avec un motif tiré de l'empreinte de son nom.
     Module(Id),
     Maison,
+    /// La fenêtre Accueil : neuf points en carré.
+    Accueil,
     /// Une fenêtre en deux moitiés : côte à côte, l'une sur l'autre.
     ScinderColonnes,
     ScinderLignes,
@@ -137,7 +139,7 @@ pub enum Icon {
 }
 
 /// Celles que le noyau sait dessiner, et l'usage qui leur donne un autre dessin.
-const NOMS_ICONES: [(&str, Icon); 24] = [
+const NOMS_ICONES: [(&str, Icon); 25] = [
     ("liste", Icon::List),
     ("reglages", Icon::Sliders),
     ("aide", Icon::Help),
@@ -154,6 +156,7 @@ const NOMS_ICONES: [(&str, Icon); 24] = [
     ("haut", Icon::Haut),
     ("modules", Icon::Pixels),
     ("maison", Icon::Maison),
+    ("accueil", Icon::Accueil),
     ("scinder-colonnes", Icon::ScinderColonnes),
     ("scinder-lignes", Icon::ScinderLignes),
     ("plein-ecran", Icon::PleinEcran),
@@ -477,6 +480,12 @@ impl Cx<'_> {
                 }
                 self.dl.line(p(-9.0, 9.0), p(9.0, 9.0), t, color);
                 self.dl.rrect(Rect::new(cx - 2.5 * u, cy + 3.0 * u, 5.0 * u, 6.0 * u), 0.8 * u, color);
+            }
+            Icon::Accueil => {
+                for i in 0..9 {
+                    let (x, y) = ((i % 3) as f32 * 7.0 - 7.0, (i / 3) as f32 * 7.0 - 7.0);
+                    self.dl.rrect(Rect::new(cx + (x - 2.0) * u, cy + (y - 2.0) * u, 4.0 * u, 4.0 * u), 1.0 * u, color);
+                }
             }
             Icon::ScinderColonnes | Icon::ScinderLignes => {
                 let b = Rect::new(cx - 10.0 * u, cy - 8.0 * u, 20.0 * u, 16.0 * u);

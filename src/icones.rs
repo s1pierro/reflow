@@ -24,14 +24,14 @@ macro_rules! jeu {
 }
 
 /// Le jeu de départ.
-const DEPART: [(&str, &str); 37] = jeu!(
+const DEPART: [(&str, &str); 38] = jeu!(
     "usages.txt"
     "actions/actualiser.svg" "actions/annuler.svg" "actions/arret.svg" "actions/avancer.svg" "actions/capter.svg" "actions/chercher.svg"
     "actions/coller.svg" "actions/compiler.svg" "actions/copier.svg" "actions/couleurs.svg" "actions/couper.svg" "actions/deplacer.svg"
     "actions/enregistrer.svg" "actions/exporter.svg" "actions/importer.svg" "actions/lecture.svg" "actions/moins.svg" "actions/pause.svg"
     "actions/plus.svg" "actions/precedent.svg" "actions/reculer.svg" "actions/suivant.svg" "actions/supprimer.svg" "actions/voir.svg"
     "etats/deverrouille.svg" "etats/micro.svg" "etats/micro-coupe.svg" "etats/verrouille.svg"
-    "lieux/dossier.svg" "lieux/internet.svg" "lieux/arborescence.svg"
+    "lieux/accueil.svg" "lieux/dossier.svg" "lieux/internet.svg" "lieux/arborescence.svg"
     "types/code.svg" "types/fichier.svg" "types/modele-3d.svg" "types/son.svg" "types/video.svg"
 );
 

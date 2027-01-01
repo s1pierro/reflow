@@ -2,6 +2,7 @@
   "titre": "Minuteur",
   "version": "5",
   "description": "Compte à rebours jusqu'à la sonnerie, même sans fenêtre.",
+  "categorie": "Outils",
   "auteur": "",
   "licence": "",
   "reflow": "2.7",

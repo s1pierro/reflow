@@ -28,7 +28,7 @@ pub fn pour(chemin: &str) -> Vec<Ouvreur> {
 
 fn ranger(tous: &[Ouvreur], chemin: &str) -> Vec<Ouvreur> {
     let mut l: Vec<(u8, &Ouvreur)> = tous.iter().filter_map(|o| Some((rang(&o.types, chemin)?, o))).collect();
-    l.sort_by_key(|(r, o)| (*r, o.titre.to_lowercase()));
+    l.sort_by_key(|(r, o)| (*r, crate::demarrer::plier(&o.titre)));
     l.into_iter().map(|(_, o)| o.clone()).collect()
 }
 

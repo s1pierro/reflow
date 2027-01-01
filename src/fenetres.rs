@@ -9,7 +9,7 @@
 //! Chaque fenêtre a une barre, en bas : l'icône et le titre, la ligne d'état, la poignée.
 //! Toucher le titre ouvre le menu : ce que la fenêtre montre, la partager en deux, la fermer.
 //! Une fenêtre montre un exemplaire de module, ou l'Accueil, d'où l'on en ouvre un. Toutes
-//! peuvent se fermer : il reste le bureau, et la barre du bas rouvre l'Accueil (`accueil`).
+//! peuvent se fermer : il reste le bureau, et le menu démarrer de la barre du bas (`demarrer`).
 //!
 //! En **plein écran**, une seule fenêtre se montre, sans barre ; les autres attendent. Ce n'est
 //! jamais écrit : au lancement, Reflow retrouve la disposition d'avant.
@@ -106,7 +106,7 @@ impl Vue {
 
     fn icone(&self) -> Icon {
         match self {
-            Vue::Accueil => Icon::Maison,
+            Vue::Accueil => Icon::Accueil,
             Vue::Module(c) => Icon::Module(id(&c.0)),
         }
     }
@@ -154,6 +154,8 @@ pub struct Modele {
     pub titre: String,
     /// Ce qu'il fait ; à défaut, sa version.
     pub legende: String,
+    /// Vide s'il ne la dit pas.
+    pub categorie: String,
     /// `2 fenêtres` ; vide s'il n'est pas ouvert.
     pub ouvert: String,
 }
@@ -545,19 +547,6 @@ impl Fenetres {
         self.racine = Some(Noeud::Partage { colonnes: paysage, ratio, a: Box::new(a), b: Box::new(b) });
     }
 
-    /// L'Accueil que la maison de la barre représente en Free flow, le plus ancien : la barre des
-    /// tâches ne le montre pas une seconde fois. Un autre, né d'un partage, y garde son icône.
-    fn maison(&self) -> Option<&Flottante> {
-        self.libres.as_ref()?.iter().filter(|x| x.vue == Vue::Accueil).min_by_key(|x| x.id)
-    }
-
-    /// Le segment sous la maison, comme sous les autres icônes.
-    pub fn trait_accueil(&self, cx: &mut Cx, case: Rect) {
-        let Some(f) = self.maison() else { return };
-        let col = cx.couleurs();
-        souligner(cx, case, &[teinte(f, self.devant(), &col)]);
-    }
-
     /// La fenêtre de devant, en Free flow.
     fn devant(&self) -> Option<FenetreId> {
         self.libres.as_ref()?.iter().rev().find(|x| !x.reduite).map(|x| x.id)
@@ -574,19 +563,6 @@ impl Fenetres {
         }
         if !reduire {
             self.passer_devant(f);
-        }
-    }
-
-    /// Montre l'Accueil : celui qui est déjà ouvert passe devant, sinon une fenêtre s'ouvre. En
-    /// Free flow, celui qui est déjà devant se réduit.
-    pub fn accueil(&mut self) {
-        self.menu = None;
-        if let Some(f) = self.maison().map(|x| x.id) {
-            return self.basculer(f);
-        }
-        let ouvert = self.disposer(Rect::default()).iter().rev().find(|x| x.1 == Vue::Accueil).map(|x| x.0);
-        if ouvert.is_none() {
-            self.inserer(Vue::Accueil, None);
         }
     }
 
@@ -1011,9 +987,7 @@ impl Fenetres {
     /// celle de devant ; s'il y en a plusieurs, une liste demande laquelle.
     pub fn taches(&mut self, cx: &mut Cx, noyau: &Noyau, r: Rect) {
         let Some(libres) = &self.libres else { return };
-        // La maison de la barre tient déjà lieu d'icône à l'Accueil
-        let maison = self.maison().map(|x| x.id);
-        let mut l: Vec<&Flottante> = libres.iter().filter(|x| Some(x.id) != maison).collect();
+        let mut l: Vec<&Flottante> = libres.iter().collect();
         if l.is_empty() || r.w < r.h * 0.6 {
             return;
         }
@@ -1226,15 +1200,12 @@ fn souligner(cx: &mut Cx, case: Rect, teintes: &[Color]) {
     }
 }
 
-/// L'Accueil : les modules chargés, en cartes. Rend celui qu'on ouvre dans cette fenêtre.
+/// L'Accueil : les modules chargés, en cartes, par catégorie. Rend celui qu'on ouvre dans cette fenêtre.
 fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], etape: Option<&str>) -> Option<String> {
     let (d, col) = (cx.dp, cx.couleurs());
     let base = sub_id(ACCUEIL, p.id as usize);
     let mut b = cx.body(base, p.contenu, scrolls);
     let vue = b.rect();
-    let haut = (40.0 * d * cx.theme.texte).round();
-    cx.text_at(b.x, b.y + haut / 2.0, "Modules", 20.0, col.texte);
-    b.y += haut + cx.ecart();
     if modeles.is_empty() {
         let dit = etape.map_or("Aucun module n'est chargé. Dans le panneau Modules, touchez « Compiler et charger ».".to_string(), |e| format!("En cours : {e}…"));
         cx.paragraph(&mut b, &dit);
@@ -1244,42 +1215,47 @@ fn accueil(cx: &mut Cx, scrolls: &mut Scrolls, p: &Placee, modeles: &[Modele], e
     let large = (b.w - ecart * (colonnes - 1) as f32) / colonnes as f32;
     let haute = (CARTE_HAUTE * d * cx.theme.texte).round();
     let mut choisi = None;
-    for (i, m) in modeles.iter().enumerate() {
-        let c = Rect::new(b.x + (i % colonnes) as f32 * (large + ecart), b.y + (i / colonnes) as f32 * (haute + ecart), large, haute);
-        let k = sub_id(base, 10 + i);
-        if cx.ui.click(k, c, Some(b.id())) {
-            choisi = Some(m.nom.clone());
+    let mut rang = 0;
+    for (categorie, l) in crate::demarrer::classer(modeles) {
+        cx.section(&mut b, &categorie.to_uppercase());
+        for (i, m) in l.iter().enumerate() {
+            let c = Rect::new(b.x + (i % colonnes) as f32 * (large + ecart), b.y + (i / colonnes) as f32 * (haute + ecart), large, haute);
+            let k = sub_id(base, 10 + rang + i);
+            if cx.ui.click(k, c, Some(b.id())) {
+                choisi = Some(m.nom.clone());
+            }
+            let appui = cx.ui.pressed(k);
+            let rayon = cx.theme.rayon(c.h).min(16.0 * d);
+            cx.dl.rrect(c, rayon, if appui { col.accent } else { col.ligne });
+            cx.dl.rrect(c.inset(d.max(1.0)), rayon, if appui { col.puce } else { col.fond });
+            let pad = cx.pad().max(10.0 * d);
+            let ic = (c.h - 2.0 * pad).clamp(24.0 * d, 56.0 * d);
+            cx.icon(Rect::new(c.x + pad, c.cy() - ic / 2.0, ic, ic), Icon::Module(id(&m.nom)), col.accent);
+            let x = c.x + 2.0 * pad + ic;
+            let w = (c.right() - pad - x).max(0.0);
+            cx.clip(Some(Rect::new(x, c.y, w, c.h).intersect(&vue)));
+            let t = cx.theme.texte;
+            // Ce qu'il fait, sur deux lignes au plus
+            let px = cx.px(13.0);
+            let mut lignes = cx.text.wrap(&m.legende, px, w);
+            if lignes.len() > 2 {
+                let suite = lignes.split_off(1).join(" ");
+                lignes.push(cx.abreger(&suite, 13.0, w));
+            }
+            let pas = 18.0 * d * t;
+            let y = c.cy() - (if lignes.is_empty() { 0.0 } else { 5.0 * d * t } + pas * lignes.len() as f32) / 2.0;
+            let ouvert = cx.measure(&m.ouvert, 13.0);
+            let titre = cx.abreger(&m.titre, 17.0, w - ouvert - if ouvert > 0.0 { 8.0 * d } else { 0.0 });
+            cx.text_at(x, y, &titre, 17.0, col.texte);
+            cx.text_at(x + w - ouvert, y, &m.ouvert, 13.0, col.pale);
+            for (i, l) in lignes.iter().enumerate() {
+                cx.text_at(x, y + 5.0 * d * t + pas * (i + 1) as f32, l, 13.0, col.pale);
+            }
+            cx.clip(Some(vue));
         }
-        let appui = cx.ui.pressed(k);
-        let rayon = cx.theme.rayon(c.h).min(16.0 * d);
-        cx.dl.rrect(c, rayon, if appui { col.accent } else { col.ligne });
-        cx.dl.rrect(c.inset(d.max(1.0)), rayon, if appui { col.puce } else { col.fond });
-        let pad = cx.pad().max(10.0 * d);
-        let ic = (c.h - 2.0 * pad).clamp(24.0 * d, 56.0 * d);
-        cx.icon(Rect::new(c.x + pad, c.cy() - ic / 2.0, ic, ic), Icon::Module(id(&m.nom)), col.accent);
-        let x = c.x + 2.0 * pad + ic;
-        let w = (c.right() - pad - x).max(0.0);
-        cx.clip(Some(Rect::new(x, c.y, w, c.h).intersect(&vue)));
-        let t = cx.theme.texte;
-        // Ce qu'il fait, sur deux lignes au plus
-        let px = cx.px(13.0);
-        let mut lignes = cx.text.wrap(&m.legende, px, w);
-        if lignes.len() > 2 {
-            let suite = lignes.split_off(1).join(" ");
-            lignes.push(cx.abreger(&suite, 13.0, w));
-        }
-        let pas = 18.0 * d * t;
-        let y = c.cy() - (if lignes.is_empty() { 0.0 } else { 5.0 * d * t } + pas * lignes.len() as f32) / 2.0;
-        let ouvert = cx.measure(&m.ouvert, 13.0);
-        let titre = cx.abreger(&m.titre, 17.0, w - ouvert - if ouvert > 0.0 { 8.0 * d } else { 0.0 });
-        cx.text_at(x, y, &titre, 17.0, col.texte);
-        cx.text_at(x + w - ouvert, y, &m.ouvert, 13.0, col.pale);
-        for (i, l) in lignes.iter().enumerate() {
-            cx.text_at(x, y + 5.0 * d * t + pas * (i + 1) as f32, l, 13.0, col.pale);
-        }
-        cx.clip(Some(vue));
+        rang += l.len();
+        b.y += l.len().div_ceil(colonnes) as f32 * (haute + ecart);
     }
-    b.y += modeles.len().div_ceil(colonnes) as f32 * (haute + ecart);
     cx.body_end(b, scrolls);
     choisi
 }
@@ -1331,22 +1307,8 @@ mod tests {
         assert_eq!(f.ecrire(), "libre()");
         f.mettre_libre(false);
         assert_eq!(f.ecrire(), "vide");
-        f.accueil();
-        f.accueil();
+        f.inserer(Vue::Accueil, None);
         assert_eq!(f.ecrire(), "F2:accueil");
-    }
-
-    #[test]
-    fn la_maison_montre_puis_reduit_l_accueil() {
-        let mut f = deux();
-        f.mettre_libre(true);
-        f.passer_devant(2);
-        f.accueil();
-        assert_eq!(f.devant(), Some(1));
-        f.accueil();
-        assert!(f.devant() == Some(2) && f.maison().unwrap().reduite);
-        f.accueil();
-        assert_eq!(f.devant(), Some(1));
     }
 
     #[test]

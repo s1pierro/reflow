@@ -44,3 +44,4 @@ modules/calculatrice/icone.svg = entypo--dial-pad
 modules/gestes/icone.svg = carbon--touch-1
 modules/notes/icone.svg = lucide--audio-lines
 modules/pannes/icone.svg = fa7-solid--fire
+lieux/accueil.svg = oi--grid-four-up

@@ -129,6 +129,7 @@ lancer une exception. En Rust, un `panic` est déjà rattrapé.
 | `"titre"` | le nom montré partout ; sans lui, c'est celui du dossier |
 | `"version"` | sa version, à votre façon : `"3"`, `"1.2"` |
 | `"description"` | ce qu'il fait, en une phrase ; l'Accueil la montre |
+| `"categorie"` | où le ranger dans le menu démarrer et l'Accueil : `"Outils"`, `"Son"`, `"Jeux"`, ou la vôtre ; sans elle, c'est « Autres » |
 | `"auteur"`, `"licence"` | montrés dans le panneau Modules |
 | `"reflow"` | la plus ancienne version de Reflow qui lui convient ; une plus ancienne ne le compile pas, et dit pourquoi |
 | `"unique"` | `true` : un seul exemplaire à la fois |

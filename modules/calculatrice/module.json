@@ -2,6 +2,7 @@
   "titre": "Calculatrice",
   "version": "4",
   "description": "Les quatre opérations, et les calculs précédents à reprendre du doigt.",
+  "categorie": "Outils",
   "auteur": "",
   "licence": "",
   "reflow": "2.7"

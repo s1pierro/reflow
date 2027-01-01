@@ -2,6 +2,7 @@
   "titre": "Clavier de notes",
   "version": "2",
   "description": "Un clavier de musique, à plusieurs doigts, avec son timbre.",
+  "categorie": "Son",
   "auteur": "",
   "licence": "",
   "reflow": "2.7"

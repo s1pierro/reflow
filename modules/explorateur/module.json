@@ -2,6 +2,7 @@
   "titre": "Explorateur",
   "version": "4",
   "description": "Parcourir les fichiers de la tablette, les ouvrir et les ranger.",
+  "categorie": "Outils",
   "auteur": "",
   "licence": "",
   "reflow": "2.7"
