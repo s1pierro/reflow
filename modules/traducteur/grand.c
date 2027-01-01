@@ -1,5 +1,5 @@
-/* La haute définition : la même image, en deux fois plus large et deux fois plus haut. Écrit par le
- * Traducteur PS1.
+/* La haute définition : la même image, en deux, trois ou quatre fois plus large et plus haut. Écrit
+ * par le Traducteur PS1.
  *
  * Le programme trace dans la mémoire d'image d'origine, comme sur la console. Chaque commande part
  * aussi dans une file, que des fils de travail refont dans la grande image : chacun trace ses
@@ -10,7 +10,7 @@
  * La console arrondit la place de chaque coin, et les formes tremblent quand elles bougent. Le
  * calcul 3D note donc ici la place exacte à côté de l'arrondie, et le tracé la retrouve par elle :
  * deux formes qui partagent un coin retrouvent la même, et restent jointes. */
-#define OUVRIERS 3
+#define OUVRIERS 6
 /* En mots ; une puissance de deux */
 #define FILE_ (1u << 20)
 /* Combien de mots attendre avant de réveiller les ouvriers */
@@ -18,6 +18,7 @@
 /* Combien de photos la grande image peut avoir de retard */
 #define RETARD 1
 #define SALES 6
+#define FOIS 4
 /* Les places exactes : une par point de 1024 × 512, oubliées au bout de quelques photos */
 #define EXACTS (IL * IH)
 #define MEMOIRE 3
@@ -34,7 +35,10 @@ typedef struct { uint32_t place, photo; int16_t x, y; } Exact;
 typedef struct Grand Grand;
 typedef struct { Grand *g; pthread_t fil; uint32_t rang, reglages[8]; _Atomic uint32_t lu; } Ouvrier;
 struct Grand {
+    /* `fois` : en combien de fois plus grand. Un ouvrier change de toile quand la file y arrive. */
     uint16_t *points, *fond;
+    int32_t fois;
+    struct { uint16_t *_Atomic points; int32_t fois; } neuve;
     uint32_t *file;
     Exact *exacts;
     /* Ce que le programme a préparé, et ce que les ouvriers peuvent lire */
@@ -49,7 +53,7 @@ struct Grand {
     /* Ce qui est tracé en grand et pas encore dans `fond`, par zone permise */
     struct { Cadre zone, trace; } sales[SALES];
     int sales_nombre;
-    void (*montrer)(void *hote, const Ecran *e, const uint16_t *points, bool double_);
+    void (*montrer)(void *hote, const Ecran *e, const uint16_t *points, uint32_t fois);
     void *hote;
 };
 
@@ -217,13 +221,23 @@ static void grand_recu(Grand *g, const uint16_t *points, const Zone *z) {
     grand_fermer(g);
 }
 
-/* Repart de la mémoire d'origine : à la mise en marche */
-static void grand_reprendre(Grand *g, const uint16_t *points, const uint32_t *reglages) {
+/* Repart de la mémoire d'origine, en `fois` plus grand : à la mise en marche, ou pour changer de
+ * taille. Rend false s'il n'y a pas la place ; rien ne change alors. */
+static bool grand_reprendre(Grand *g, const uint16_t *points, const uint32_t *reglages, int32_t fois) {
+    while (atomic_load(&g->neuve.points)) {
+        grand_publier(g);
+        grand_dormir();
+    }
+    uint16_t *p = malloc((size_t)(fois * fois) * IL * IH * 2);
+    if (!p) return false;
+    g->neuve.fois = fois;
+    atomic_store(&g->neuve.points, p);
     grand_ouvrir(g, G_TOUT, 8 + IL * IH / 2);
     for (int k = 0; k < 8; k++) grand_mot(g, reglages[k]);
     for (uint32_t k = 0; k < IL * IH; k += 2) grand_mot(g, points[k] | (uint32_t)points[k + 1] << 16);
+    grand_fermer(g);
     g->sales_nombre = 0;
-    g->actif = true;
+    return g->actif = true;
 }
 
 /* L'écran a fini une image. Si les ouvriers ont trop de retard, le programme les attend : ses
@@ -245,6 +259,9 @@ static void grand_arreter(Grand *g) {
 }
 
 /* ---- Côté ouvriers ---- */
+/* Combien tracent, selon la taille. Les autres se contentent d'attendre avec eux. */
+static int32_t grand_equipe(const Grand *g) { return g->fois <= 2 ? 3 : g->fois == 3 ? 4 : OUVRIERS; }
+
 /* Tous s'y attendent */
 static void grand_attendre(Grand *g) {
     const uint32_t tour = atomic_load(&g->tour);
@@ -258,19 +275,21 @@ static void grand_attendre(Grand *g) {
     }
 }
 
-/* Quatre points pour un */
+/* Un carré de points pour un */
 static void grand_poser(Grand *g, uint32_t x, uint32_t y, uint16_t v) {
     x &= IL - 1;
     y &= IH - 1;
     g->fond[y * IL + x] = v;
-    uint16_t *p = g->points + y * 4 * IL + x * 2;
-    p[0] = p[1] = p[2 * IL] = p[2 * IL + 1] = v;
+    const uint32_t z = (uint32_t)g->fois;
+    uint16_t *p = g->points + (y * z * IL + x) * z;
+    for (uint32_t b = 0; b < z; b++, p += z * IL) for (uint32_t a = 0; a < z; a++) p[a] = v;
 }
 
 static void grand_reduire(Grand *g, uint32_t x, uint32_t y) {
     x &= IL - 1;
     y &= IH - 1;
-    g->fond[y * IL + x] = g->points[y * 4 * IL + x * 2];
+    const uint32_t z = (uint32_t)g->fois;
+    g->fond[y * IL + x] = g->points[(y * z * IL + x) * z];
 }
 
 /* Ce qui ne se partage pas : un seul le fait, pendant que les autres attendent */
@@ -284,6 +303,10 @@ static void grand_seul(Grand *g, const Ouvrier *o, uint32_t sorte, uint32_t ou) 
         break;
     }
     case G_TOUT:
+        free(g->points);
+        g->points = atomic_load(&g->neuve.points);
+        g->fois = g->neuve.fois;
+        atomic_store(&g->neuve.points, NULL);
         for (uint32_t k = 0; k < IL * IH; k++) grand_poser(g, k & (IL - 1), k / IL, (uint16_t)(MOT(8 + k / 2) >> (k & 1) * 16));
         break;
     case G_REGARDER:
@@ -293,13 +316,14 @@ static void grand_seul(Grand *g, const Ouvrier *o, uint32_t sorte, uint32_t ou) 
         const Zone de = image_zone(a, MOT(2)), vers = image_zone(b, MOT(2));
         const bool protege = o->reglages[6] & 2;
         const uint16_t marque = (uint16_t)((o->reglages[6] & 1) << 15);
-        uint16_t ligne[2 * IL];
-        for (uint32_t y = 0; y < 2 * de.h; y++) {
-            const uint16_t *s = g->points + ((2 * de.y + y) & (2 * IH - 1)) * 2 * IL;
-            uint16_t *d = g->points + ((2 * vers.y + y) & (2 * IH - 1)) * 2 * IL;
-            for (uint32_t x = 0; x < 2 * de.l; x++) ligne[x] = s[(2 * de.x + x) & (2 * IL - 1)];
-            for (uint32_t x = 0; x < 2 * de.l; x++) {
-                uint16_t *p = d + ((2 * vers.x + x) & (2 * IL - 1));
+        uint16_t ligne[FOIS * IL];
+        const uint32_t z = (uint32_t)g->fois, il = z * IL, ih = z * IH;
+        for (uint32_t y = 0; y < z * de.h; y++) {
+            const uint16_t *s = g->points + (z * de.y + y) % ih * il;
+            uint16_t *d = g->points + (z * vers.y + y) % ih * il;
+            for (uint32_t x = 0; x < z * de.l; x++) ligne[x] = s[(z * de.x + x) % il];
+            for (uint32_t x = 0; x < z * de.l; x++) {
+                uint16_t *p = d + (z * vers.x + x) % il;
                 if (!(protege && *p & 0x8000)) *p = ligne[x] | marque;
             }
         }
@@ -310,7 +334,7 @@ static void grand_seul(Grand *g, const Ouvrier *o, uint32_t sorte, uint32_t ou) 
         const Ecran e = { a, b, MOT(2), MOT(3), MOT(4) };
         /* Une vidéo range trois octets par point : elle se montre telle quelle */
         const bool brut = e.mode & 0x10;
-        g->montrer(g->hote, &e, brut ? g->fond : g->points, !brut);
+        g->montrer(g->hote, &e, brut ? g->fond : g->points, brut ? 1 : (uint32_t)g->fois);
         atomic_fetch_add(&g->photos, 1);
         break;
     }
@@ -319,7 +343,10 @@ static void grand_seul(Grand *g, const Ouvrier *o, uint32_t sorte, uint32_t ou) 
 }
 
 static void grand_faire(Grand *g, Ouvrier *o, uint32_t sorte, uint32_t ou, uint32_t n) {
-    const Toile t = { g->points, g->fond, o->reglages, (int32_t)o->rang, OUVRIERS, true };
+    const int32_t equipe = grand_equipe(g);
+    /* Ses réglages lui reviendront avec la prochaine toile, seul moment où l'équipe change */
+    if (sorte <= G_REMPLIR && (int32_t)o->rang >= equipe) return;
+    const Toile t = { g->points, g->fond, o->reglages, (int32_t)o->rang, equipe, g->fois };
     uint32_t m[16] = { 0 };
     for (uint32_t k = 0; k < n && k < 16; k++) m[k] = g->file[(ou + k) & (FILE_ - 1)];
     switch (sorte) {
@@ -339,11 +366,11 @@ static void grand_faire(Grand *g, Ouvrier *o, uint32_t sorte, uint32_t ou, uint3
     }
     case G_REGLAGE: o->reglages[m[0] & 7] = m[1]; break;
     case G_REMPLIR: {
-        const uint32_t x = 2 * (m[0] & 0xffff), y = 2 * (m[0] >> 16), l = 2 * (m[1] & 0xffff), h = 2 * (m[1] >> 16);
+        const uint32_t z = (uint32_t)g->fois, x = z * (m[0] & 0xffff), y = z * (m[0] >> 16), l = z * (m[1] & 0xffff), h = z * (m[1] >> 16), il = z * IL;
         for (uint32_t b = 0; b < h; b++) {
-            const uint32_t yy = (y + b) & (2 * IH - 1);
-            if ((yy >> 4) % OUVRIERS != o->rang) continue;
-            for (uint32_t a = 0; a < l; a++) g->points[yy * 2 * IL + ((x + a) & (2 * IL - 1))] = (uint16_t)m[2];
+            const uint32_t yy = (y + b) % (z * IH);
+            if ((yy >> 4) % (uint32_t)equipe != o->rang) continue;
+            for (uint32_t a = 0; a < l; a++) g->points[yy * il + (x + a) % il] = (uint16_t)m[2];
         }
         break;
     }
@@ -389,6 +416,7 @@ static void grand_rendre(Grand *g) {
     pthread_mutex_destroy(&g->verrou);
     pthread_cond_destroy(&g->reveil);
     free(g->points);
+    free(atomic_load(&g->neuve.points));
     free(g->fond);
     free(g->file);
     free(g->exacts);
@@ -396,14 +424,15 @@ static void grand_rendre(Grand *g) {
 }
 
 /* Prête, mais pas en marche. Rend NULL s'il n'y a pas la place. */
-static Grand *grand_neuf(void (*montrer)(void *hote, const Ecran *e, const uint16_t *points, bool double_), void *hote) {
+static Grand *grand_neuf(void (*montrer)(void *hote, const Ecran *e, const uint16_t *points, uint32_t fois), void *hote) {
     Grand *g = calloc(1, sizeof *g);
     if (!g) return NULL;
     pthread_mutex_init(&g->verrou, NULL);
     pthread_cond_init(&g->reveil, NULL);
     g->montrer = montrer;
     g->hote = hote;
-    g->points = calloc(4 * IL * IH, 2);
+    g->fois = 1;
+    g->points = calloc(IL * IH, 2);
     g->fond = calloc(IL * IH, 2);
     g->file = malloc(FILE_ * sizeof *g->file);
     /* Partout une photo jamais prise : rien n'y est */

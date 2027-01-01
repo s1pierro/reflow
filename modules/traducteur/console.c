@@ -64,13 +64,15 @@ typedef struct {
     Son son;
     /* La dernière photo de l'écran, pour la fenêtre : sous le verrou `vitre` */
     pthread_mutex_t vitre;
-    uint8_t photos_[2][4 * ECRAN_L * ECRAN_H * 4], *photo, *brouillon;
+    uint8_t *photo, *brouillon;
+    size_t photo_place, brouillon_place;
     uint32_t photo_l, photo_h;
     float photo_rapport;
     bool photo_neuve;
     uint64_t photos;
-    /* La haute définition : voulue par la fenêtre, et ce qui la trace */
-    atomic_bool haute;
+    /* La définition voulue par la fenêtre, de 1 (l'origine) à FOIS, et ce qui la trace */
+    atomic_int definition;
+    int montree;
     Grand *grand;
     Carte carte;
     /* La dernière interruption dont le programme s'est occupé */
@@ -378,15 +380,24 @@ static void signaler(Machine *m, uint32_t s) {
 
 /* Met une photo de l'écran à la vitre. Le fil du programme s'en sert, ou un ouvrier de la haute
  * définition : jamais les deux à la fois. */
-static void poser_photo(void *hote, const Ecran *e, const uint16_t *points, bool double_) {
+static void poser_photo(void *hote, const Ecran *e, const uint16_t *points, uint32_t fois) {
     Machine *m = hote;
     uint32_t l = 0, h = 0;
     float rapport = 0;
-    if (!image_photo(e, points, double_, m->brouillon, &l, &h, &rapport)) l = 0;
+    const size_t place_ = (size_t)(fois * fois) * ECRAN_L * ECRAN_H * 4;
+    if (m->brouillon_place < place_) {
+        free(m->brouillon);
+        m->brouillon = malloc(place_);
+        m->brouillon_place = m->brouillon ? place_ : 0;
+    }
+    if (!m->brouillon || !image_photo(e, points, fois, m->brouillon, &l, &h, &rapport)) l = 0;
     pthread_mutex_lock(&m->vitre);
     uint8_t *p = m->photo;
     m->photo = m->brouillon;
     m->brouillon = p;
+    const size_t n = m->photo_place;
+    m->photo_place = m->brouillon_place;
+    m->brouillon_place = n;
     m->photo_l = l;
     m->photo_h = h;
     m->photo_rapport = rapport;
@@ -400,15 +411,17 @@ static void poser_photo(void *hote, const Ecran *e, const uint16_t *points, bool
 static void photographier(Machine *m) {
     Image *i = &m->image;
     Grand *g = i->grand;
-    if (g && atomic_load_explicit(&m->haute, memory_order_relaxed) != g->actif) {
+    const int fois = atomic_load_explicit(&m->definition, memory_order_relaxed);
+    if (g && fois != m->montree) {
         i->change = true;
-        if (!g->actif) grand_reprendre(g, i->points, i->reglages);
-        else grand_arreter(g);
+        m->montree = fois;
+        if (fois > 1) grand_reprendre(g, i->points, i->reglages, fois);
+        else if (g->actif) grand_arreter(g);
     }
     if (!i->change) return;
     i->change = false;
     if (g && g->actif) grand_photo(g, &i->ecran);
-    else poser_photo(m, &i->ecran, i->points, false);
+    else poser_photo(m, &i->ecran, i->points, 1);
 }
 
 static void avancer(Machine *m) {
@@ -864,6 +877,7 @@ static void machine_lancer(Machine *m) {
     grand_rendre(m->grand);
     m->grand = JEU ? grand_neuf(poser_photo, m) : NULL;
     m->image.grand = m->grand;
+    m->montree = 1;
     prises_neuves(&m->prises);
     memset(&m->video, 0, sizeof m->video);
     son_neuf(&m->son);
@@ -909,6 +923,8 @@ static void machine_rendre(Machine *m) {
     free(m->c);
     pthread_mutex_destroy(&m->verrou);
     pthread_mutex_destroy(&m->vitre);
+    free(m->photo);
+    free(m->brouillon);
     free(m);
 }
 
@@ -916,8 +932,6 @@ static Machine *machine_neuve(const ReflowNoyau *noyau) {
     Machine *m = calloc(1, sizeof *m);
     if (!m) return NULL;
     m->noyau = noyau;
-    m->photo = m->photos_[0];
-    m->brouillon = m->photos_[1];
     m->lecteur.image = m->carte.fichier = -1;
     m->lecteur.son = &m->son;
     if (JEU) m->son.entree = reflow_son(noyau)->entree(noyau, reflow_texte("Console"));

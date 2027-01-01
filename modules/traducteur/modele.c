@@ -8,14 +8,16 @@
 /* Où l'essai range ses résultats : leur nombre, puis les nombres */
 #define RESULTATS 0x100000
 #define CAS 64
-/* Ce que la fenêtre retient : la haute définition est éteinte */
-#define SANS_HAUTE "haute = non"
+/* Ce que la fenêtre retient : combien de fois plus fine est l'image */
+#define DEFINITION "definition = "
 
 struct ReflowExemplaire {
     const ReflowNoyau *noyau;
     Machine *m;
     /* L'essai se lance tout seul ; un jeu, quand on le demande */
-    bool demande, compare, haute;
+    bool demande, compare;
+    /* La définition choisie : 0 pour l'origine, puis 2, 3 et 4 fois */
+    size_t definition;
     /* L'écran de la console : un carré, et l'image qu'on y pose */
     uint32_t carre, ecran;
     float rapport;
@@ -31,10 +33,13 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     e->noyau = noyau;
     e->m = machine_neuve(noyau);
     e->demande = !JEU;
-    /* La haute définition, sauf si on l'a éteinte */
-    const ReflowTexte sans = T(SANS_HAUTE);
-    e->haute = !(etat.taille >= sans.taille && !memcmp(etat.debut, sans.debut, sans.taille));
-    if (e->m) atomic_store(&e->m->haute, e->haute);
+    const ReflowTexte d = T(DEFINITION);
+    e->definition = 1;
+    if (etat.taille > d.taille && !memcmp(etat.debut, d.debut, d.taille)) {
+        const int n = etat.debut[d.taille] - '1';
+        if (n >= 0 && n < FOIS) e->definition = (size_t)n;
+    }
+    if (e->m) atomic_store(&e->m->definition, (int)e->definition + 1);
     if (JEU) {
         ReflowPoint p[4];
         for (int k = 0; k < 4; k++) {
@@ -48,8 +53,13 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
     return e;
 }
 
+static ReflowTexte retenu(const ReflowExemplaire *e) {
+    static const char *const R[FOIS] = { DEFINITION "1", DEFINITION "2", DEFINITION "3", DEFINITION "4" };
+    return T(R[e->definition]);
+}
+
 static void sauver(ReflowExemplaire *e, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie) {
-    ecrire(sortie, T(e->haute ? "haute = oui" : SANS_HAUTE));
+    ecrire(sortie, retenu(e));
 }
 
 static void detruire(ReflowExemplaire *e) {
@@ -145,9 +155,15 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
         e->demande = false;
         machine_lancer(m);
     }
-    if (JEU && ui->interrupteur(s, T("Haute définition"), &e->haute)) {
-        atomic_store(&m->haute, e->haute);
-        e->noyau->retenir(e->noyau, T(e->haute ? "haute = oui" : SANS_HAUTE));
+    if (JEU) {
+        static const float PARTS[2] = { 1, 3 };
+        const ReflowTexte noms[FOIS] = { REFLOW_T("Origine"), REFLOW_T("2×"), REFLOW_T("3×"), REFLOW_T("4×") };
+        ui->rangee(s, PARTS, 2);
+        ui->paragraphe(s, T("Définition"));
+        if (ui->onglets(s, noms, FOIS, &e->definition)) {
+            atomic_store(&m->definition, (int)e->definition + 1);
+            e->noyau->retenir(e->noyau, retenu(e));
+        }
     }
     if (atomic_load(&m->tourne)) {
         ui->paragraphe(s, T("Il tourne…"));
