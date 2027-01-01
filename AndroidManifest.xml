@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="fr.s1pierro.reflow"
-    android:versionCode="52"
-    android:versionName="2.13">
+    android:versionCode="54"
+    android:versionName="2.14.1">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="30" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
 
     <!-- Accès à tous les fichiers : les réglages de l'interface vivent dans le
          stockage partagé, et les applications tirées du modèle en ont besoin.
@@ -33,7 +34,7 @@
         <activity
             android:name="android.app.NativeActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation">
 
             <meta-data android:name="android.app.lib_name" android:value="reflow" />
 

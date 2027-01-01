@@ -56,12 +56,13 @@ const CONTRATS: [(&str, &str); 3] = [
 ];
 
 /// Les modules d'exemple, posés s'ils manquent : leur dossier, et leurs fichiers.
-const EXEMPLES: [(&str, &[(&str, &str)]); 9] = [
+const EXEMPLES: [(&str, &[(&str, &str)]); 10] = [
     ("calculatrice", &[("module.json", include_str!("../modules/calculatrice/module.json")), ("icone.svg", include_str!("../modules/calculatrice/icone.svg")), ("module.rs", include_str!("../modules/calculatrice/module.rs"))]),
     ("minuteur", &[("module.json", include_str!("../modules/minuteur/module.json")), ("icone.svg", include_str!("../modules/minuteur/icone.svg")), ("module.c", include_str!("../modules/minuteur/module.c"))]),
     ("editeur", &[("module.json", include_str!("../modules/editeur/module.json")), ("icone.svg", include_str!("../modules/editeur/icone.svg")), ("icones/retablir.svg", include_str!("../modules/editeur/icones/retablir.svg")), ("modele.json", include_str!("../modules/editeur/modele.json")), ("modele.rs", include_str!("../modules/editeur/modele.rs")), ("modele.c", include_str!("../modules/editeur/modele.c")), ("modele.cpp", include_str!("../modules/editeur/modele.cpp")), ("module.rs", include_str!("../modules/editeur/module.rs"))]),
     ("explorateur", &[("module.json", include_str!("../modules/explorateur/module.json")), ("icone.svg", include_str!("../modules/explorateur/icone.svg")), ("module.rs", include_str!("../modules/explorateur/module.rs"))]),
     ("gestes", &[("module.json", include_str!("../modules/gestes/module.json")), ("icone.svg", include_str!("../modules/gestes/icone.svg")), ("module.rs", include_str!("../modules/gestes/module.rs"))]),
+    ("manettes", &[("module.json", include_str!("../modules/manettes/module.json")), ("module.rs", include_str!("../modules/manettes/module.rs"))]),
     ("notes", &[("module.json", include_str!("../modules/notes/module.json")), ("icone.svg", include_str!("../modules/notes/icone.svg")), ("module.rs", include_str!("../modules/notes/module.rs"))]),
     ("pannes", &[("module.json", include_str!("../modules/pannes/module.json")), ("icone.svg", include_str!("../modules/pannes/icone.svg")), ("module.rs", include_str!("../modules/pannes/module.rs"))]),
     ("radio", &[("module.json", include_str!("../modules/radio/module.json")), ("icone.svg", include_str!("../modules/radio/icone.svg")), ("module.rs", include_str!("../modules/radio/module.rs"))]),

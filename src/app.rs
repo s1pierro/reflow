@@ -32,7 +32,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, applet <module> [numéro], plein <module> [numéro], mesure [oui|non|tout|fenetre], son [table | <voie> <volume>|muet|sonore], retour, decharger";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], compiler, modules, fenetres [full|free], ouvrir <module>, relancer <module> [numéro], fermer <module> [numéro], revenir <module>, applet <module> [numéro], plein <module> [numéro], mesure [oui|non|tout|fenetre], son [table | <voie> <volume>|muet|sonore], manette [essai <boutons et axes>|retirer], retour, decharger";
 
 /// Chaque panneau : son côté, son icône et son titre dans le menu démarrer.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Modules, Side::Start, Icon::Pixels, "Modules"), (Panneau::Interface, Side::End, Icon::Sliders, "Préférences")];
@@ -1151,6 +1151,12 @@ impl App {
                 }
                 Ok(format!("table de mixage {}\n{}", if self.mixage { "ouverte" } else { "fermée" }, son::etat()))
             })(),
+            "manette" => crate::entrees::piloter(&m[1..]).map(|retour| {
+                if retour {
+                    self.retour();
+                }
+                crate::entrees::texte()
+            }),
             "retour" => {
                 self.retour();
                 Ok(if self.arriere_plan { "à l'arrière-plan" } else { "refermé" }.to_string())

@@ -21,6 +21,7 @@
 //! - `icones`, `svg` : les icônes, des fichiers que l'on change sans rien compiler ;
 //! - `guet` : surveiller leurs fichiers, tant que Reflow est à l'écran ;
 //! - `tnt`, `gestes`, `potentiometre` : leurs gestes, et le bouton rond qui en vient ;
+//! - `entrees` : les manettes, et qui les reçoit ;
 //! - `graphique`, `toiles` : leurs images, ce que le module demande et ce qu'OpenGL en fait ;
 //! - `son`, `mixage` : leurs sons, additionnés dans une seule sortie, et la table de mixage ;
 //! - `reseau` : leurs connexions, tenues par Android ;
@@ -47,6 +48,7 @@ pub mod demarrer;
 pub mod descriptif;
 pub mod dessus;
 pub mod draw;
+pub mod entrees;
 pub mod fenetres;
 pub mod fichiers;
 pub mod gestes;

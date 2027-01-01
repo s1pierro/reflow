@@ -37,7 +37,8 @@ struct ReflowNoyau {
      * gardée, elle resterait celle de l'ancienne version. Les pièces du système ont un nom
      * en `reflow.` ; voir plus bas `reflow_surfaces`, `reflow_fenetre`, `reflow_applet`,
      * `reflow_interface`, `reflow_tnt`, `reflow_graphique`, `reflow_son`,
-     * `reflow_reseau`, `reflow_fichiers`, `reflow_atelier` et `reflow_archives`. */
+     * `reflow_reseau`, `reflow_fichiers`, `reflow_atelier`, `reflow_archives` et
+     * `reflow_entrees`. */
     const void *(*piece)(const ReflowNoyau *noyau, ReflowTexte nom);
     /* La ligne d'état de l'exemplaire */
     void (*ligne)(const ReflowNoyau *noyau, ReflowTexte texte);
@@ -437,6 +438,58 @@ typedef struct {
     void (*fermer)(const ReflowNoyau *noyau, uint32_t travail);
 } ReflowArchives;
 
+/* Les boutons d'une manette, par leur place : A, B, X et Y en changent selon les marques. Chacun est
+ * un bit de `boutons`. */
+enum {
+    REFLOW_CROIX_HAUT = 1,
+    REFLOW_CROIX_BAS = 1 << 1,
+    REFLOW_CROIX_GAUCHE = 1 << 2,
+    REFLOW_CROIX_DROITE = 1 << 3,
+    /* Les quatre boutons de droite : A, B, X, Y, ou croix, rond, carré, triangle */
+    REFLOW_BOUTON_BAS = 1 << 4,
+    REFLOW_BOUTON_DROITE = 1 << 5,
+    REFLOW_BOUTON_GAUCHE = 1 << 6,
+    REFLOW_BOUTON_HAUT = 1 << 7,
+    /* L1 et R1, puis L2 et R2, enfoncées à moitié au moins */
+    REFLOW_EPAULE_GAUCHE = 1 << 8,
+    REFLOW_EPAULE_DROITE = 1 << 9,
+    REFLOW_GACHETTE_GAUCHE = 1 << 10,
+    REFLOW_GACHETTE_DROITE = 1 << 11,
+    /* Les sticks s'enfoncent aussi */
+    REFLOW_STICK_GAUCHE = 1 << 12,
+    REFLOW_STICK_DROIT = 1 << 13,
+    REFLOW_SELECT = 1 << 14,
+    REFLOW_START = 1 << 15,
+    /* Android le garde souvent pour lui */
+    REFLOW_ACCUEIL = 1 << 16
+};
+
+/* Une manette, telle qu'elle est à cette image */
+typedef struct {
+    uint32_t boutons; /* tenus */
+    uint32_t appuis;  /* enfoncés depuis l'image précédente, même déjà lâchés */
+    /* Le stick gauche, puis le droit : de -1 à 1, vers la droite et vers le bas ; au repos,
+     * exactement 0 */
+    float gx, gy, dx, dy;
+    float gachette_gauche, gachette_droite; /* de 0 à 1 */
+} ReflowManette;
+
+/* `reflow.entrees` : les manettes, depuis Reflow 2.14. Sert depuis n'importe quel fil. Les joueurs
+ * se comptent à partir de 1. Seule la fenêtre active reçoit les manettes ; les autres les voient au
+ * repos. Elle se redessine quand l'une change. Dès qu'un module en lit une, son bouton droit ne fait
+ * plus « Retour ». */
+typedef struct {
+    uint32_t contrat, taille;
+    /* Le plus grand numéro de joueur dont la manette est branchée, ou 0. Une manette garde le sien
+     * quand elle revient : il peut en manquer entre deux. */
+    uint32_t (*manettes)(const ReflowNoyau *noyau);
+    /* Lit la manette de ce joueur ; false si elle n'est pas branchée. `taille` : sizeof *m. Voir
+     * `reflow_manette`. */
+    bool (*manette)(const ReflowNoyau *noyau, uint32_t numero, ReflowManette *m, size_t taille);
+    /* Le nom que se donne cette manette, ou rien. `ecrire` est appelée une fois. */
+    void (*nom)(const ReflowNoyau *noyau, uint32_t numero, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+} ReflowEntrees;
+
 enum { REFLOW_PAS_COMPILE, REFLOW_EN_COURS, REFLOW_COMPILE, REFLOW_ERREUR };
 
 /* `reflow.atelier` : compiler un module */
@@ -517,6 +570,18 @@ static inline const ReflowFichiers *reflow_fichiers(const ReflowNoyau *noyau) {
 
 static inline const ReflowArchives *reflow_archives(const ReflowNoyau *noyau) {
     return (const ReflowArchives *)noyau->piece(noyau, reflow_texte("reflow.archives"));
+}
+
+/* NULL avant Reflow 2.14 */
+static inline const ReflowEntrees *reflow_entrees(const ReflowNoyau *noyau) {
+    return (const ReflowEntrees *)noyau->piece(noyau, reflow_texte("reflow.entrees"));
+}
+
+/* La manette de ce joueur, à partir de 1 ; au repos, et false, si elle n'est pas branchée */
+static inline bool reflow_manette(const ReflowNoyau *noyau, uint32_t numero, ReflowManette *m) {
+    const ReflowEntrees *e = reflow_entrees(noyau);
+    memset(m, 0, sizeof *m);
+    return e && e->manette(noyau, numero, m, sizeof *m);
 }
 
 static inline const ReflowAtelier *reflow_atelier(const ReflowNoyau *noyau) {

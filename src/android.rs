@@ -7,6 +7,7 @@
 
 use crate::app::App;
 use crate::draw::{DrawList, Rect};
+use crate::entrees::Suite;
 use crate::gles::{load_gl, Egl};
 use crate::reglages::{Fichier, DOSSIER, NOM};
 use crate::renderer::Renderer;
@@ -63,6 +64,10 @@ pub struct ANativeActivityCallbacks {
     on_low_memory: Cb,
 }
 
+/// D'où vient un événement : les boutons d'une manette, et ses sticks.
+const SOURCE_MANETTE: i32 = 0x401;
+const SOURCE_STICKS: i32 = 0x0100_0010;
+
 const AINPUT_EVENT_TYPE_KEY: i32 = 1;
 const AINPUT_EVENT_TYPE_MOTION: i32 = 2;
 /// La touche Retour ; le geste au bord de l'écran en est une aussi.
@@ -90,10 +95,13 @@ extern "C" {
     fn AInputQueue_preDispatchEvent(q: *mut AInputQueue, e: *mut AInputEvent) -> i32;
     fn AInputQueue_finishEvent(q: *mut AInputQueue, e: *mut AInputEvent, handled: i32);
     fn AInputEvent_getType(e: *const AInputEvent) -> i32;
+    fn AInputEvent_getDeviceId(e: *const AInputEvent) -> i32;
+    fn AInputEvent_getSource(e: *const AInputEvent) -> i32;
     fn AKeyEvent_getAction(e: *const AInputEvent) -> i32;
     fn AKeyEvent_getKeyCode(e: *const AInputEvent) -> i32;
     fn AKeyEvent_getFlags(e: *const AInputEvent) -> i32;
     fn AMotionEvent_getAction(e: *const AInputEvent) -> i32;
+    fn AMotionEvent_getAxisValue(e: *const AInputEvent, axe: i32, pointer_index: usize) -> f32;
     fn AMotionEvent_getPointerCount(e: *const AInputEvent) -> usize;
     fn AMotionEvent_getPointerId(e: *const AInputEvent, pointer_index: usize) -> i32;
     fn AMotionEvent_getX(e: *const AInputEvent, pointer_index: usize) -> f32;
@@ -162,6 +170,14 @@ pub fn a_l_ecran() -> bool {
 /// Redessine dès que possible : appelé hors du thread de rendu (le pilote).
 pub fn reveiller() {
     crate::reveils::noter();
+    if let Ok(mut s) = SHARED.lock() {
+        s.redraw = true;
+    }
+    WAKE.notify_all();
+}
+
+/// Redessine dès que possible, sans rien demander de plus : une entrée vient d'arriver.
+pub fn demander_image() {
     if let Ok(mut s) = SHARED.lock() {
         s.redraw = true;
     }
@@ -429,6 +445,20 @@ unsafe extern "C" fn on_window_destroyed(_: *mut ANativeActivity, _: *mut ANativ
     let (_guard, _) = WAKE.wait_timeout_while(s, Duration::from_secs(2), |s| !s.released).unwrap();
 }
 
+fn demander_retour() {
+    let mut s = SHARED.lock().unwrap();
+    s.retours += 1;
+    s.redraw = true;
+    WAKE.notify_all();
+}
+
+/// Une autre fenêtre d'Android passe devant : elle reçoit la suite des touches.
+unsafe extern "C" fn on_focus_changed(_: *mut ANativeActivity, devant: i32) {
+    if devant == 0 {
+        crate::entrees::relacher();
+    }
+}
+
 unsafe extern "C" fn on_input(_fd: i32, _events: i32, data: *mut c_void) -> i32 {
     let queue = data as *mut AInputQueue;
     let mut event: *mut AInputEvent = null_mut();
@@ -436,8 +466,24 @@ unsafe extern "C" fn on_input(_fd: i32, _events: i32, data: *mut c_void) -> i32 
         if AInputQueue_preDispatchEvent(queue, event) != 0 {
             continue;
         }
+        let (genre, appareil, source) = (AInputEvent_getType(event), AInputEvent_getDeviceId(event), AInputEvent_getSource(event));
+        // Une manette : ses sticks ne sont pas des doigts
+        if genre == AINPUT_EVENT_TYPE_MOTION && source & SOURCE_STICKS == SOURCE_STICKS {
+            crate::entrees::axes(appareil, |axe| AMotionEvent_getAxisValue(event, axe, 0));
+            AInputQueue_finishEvent(queue, event, 1);
+            continue;
+        }
+        if genre == AINPUT_EVENT_TYPE_KEY && source & SOURCE_MANETTE == SOURCE_MANETTE {
+            let action = AKeyEvent_getAction(event);
+            let suite = if matches!(action, ACTION_DOWN | ACTION_UP) { crate::entrees::touche(appareil, AKeyEvent_getKeyCode(event), action == ACTION_DOWN) } else { Suite::Laissee };
+            if suite == Suite::Retour {
+                demander_retour();
+            }
+            AInputQueue_finishEvent(queue, event, (suite != Suite::Laissee) as i32);
+            continue;
+        }
         let mut handled = 0;
-        if AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION {
+        if genre == AINPUT_EVENT_TYPE_MOTION {
             handled = 1;
             let action = AMotionEvent_getAction(event);
             let idx = ((action & ACTION_POINTER_INDEX_MASK) >> ACTION_POINTER_INDEX_SHIFT) as usize;
@@ -458,13 +504,10 @@ unsafe extern "C" fn on_input(_fd: i32, _events: i32, data: *mut c_void) -> i32 
             }
         }
         // Retour est à Reflow : laissé à Android, il fermerait l'application
-        if AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY && AKeyEvent_getKeyCode(event) == AKEYCODE_BACK {
+        if genre == AINPUT_EVENT_TYPE_KEY && AKeyEvent_getKeyCode(event) == AKEYCODE_BACK {
             handled = 1;
             if AKeyEvent_getAction(event) == ACTION_UP && AKeyEvent_getFlags(event) & AKEY_EVENT_FLAG_CANCELED == 0 {
-                let mut s = SHARED.lock().unwrap();
-                s.retours += 1;
-                s.redraw = true;
-                WAKE.notify_all();
+                demander_retour();
             }
         }
         AInputQueue_finishEvent(queue, event, handled);
@@ -480,6 +523,9 @@ unsafe extern "C" fn on_resume(activity: *mut ANativeActivity) {
     let acces = crate::acces::accorde(a.env, a.clazz, a.sdk_version);
     if !acces && !DEMANDE.swap(true, Ordering::Relaxed) && !crate::acces::demander(a.env, a.clazz, a.sdk_version) {
         log("accès à tous les fichiers : demande impossible");
+    }
+    if !crate::acces::appeler(a.env, a.clazz, "fr.s1pierro.reflow.Manettes", "suivre", "") {
+        log("manettes : Android ne dit pas lesquelles sont branchées");
     }
     let racine = crate::acces::racine(a.env).map(PathBuf::from);
     let mut s = SHARED.lock().unwrap();
@@ -536,6 +582,7 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(activity: *mut ANativeActivity
     let cb = &mut *(*activity).callbacks;
     cb.on_resume = Some(on_resume);
     cb.on_destroy = Some(on_destroy);
+    cb.on_window_focus_changed = Some(on_focus_changed);
     cb.on_native_window_created = Some(on_window_created);
     cb.on_native_window_redraw_needed = Some(on_window_changed);
     cb.on_native_window_resized = Some(on_window_changed);

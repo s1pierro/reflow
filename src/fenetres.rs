@@ -707,6 +707,7 @@ impl Fenetres {
         let montree = if self.plein() { 2 } else { 1 };
         let cachees = self.cachees();
         noyau.dire_vues(|c| if self.placees.iter().zip(&cachees).any(|(p, cachee)| !cachee && matches!(&p.vue, Vue::Module(m) if m == c)) { montree } else { 0 });
+        noyau.dire_entrees(self.active(&cachees));
         let (mut compiler, mut demande) = (false, None);
         for p in self.placees.clone().into_iter().zip(&cachees).filter(|(_, cachee)| !**cachee).map(|(p, _)| p) {
             let debut = Instant::now();
@@ -821,6 +822,15 @@ impl Fenetres {
     fn cachees(&self) -> Vec<bool> {
         let couvre = |a: &Rect, b: &Rect| a.x <= b.x && a.y <= b.y && a.right() >= b.right() && a.bottom() >= b.bottom();
         self.placees.iter().enumerate().map(|(i, p)| self.placees[i + 1..].iter().any(|q| couvre(&q.cadre, &p.cadre))).collect()
+    }
+
+    /// Le module dont la fenêtre reçoit les manettes : en plein écran, la seule ; en Free flow, celle
+    /// de devant ; en Full flow, la dernière touchée, à défaut la dernière ouverte.
+    fn active(&self, cachees: &[bool]) -> Option<&Cle> {
+        let vues: Vec<&Placee> = self.placees.iter().zip(cachees).filter(|(_, c)| !**c).map(|(p, _)| p).collect();
+        let voulue = if self.plein() { self.plein } else if self.libre() { self.devant() } else { self.touchee };
+        let p = vues.iter().find(|p| Some(p.id) == voulue).or_else(|| vues.iter().filter(|_| !self.libre()).max_by_key(|p| p.id))?;
+        if let Vue::Module(c) = &p.vue { Some(c) } else { None }
     }
 
     /// La question posée avant de perdre un travail. Rend la demande qui attendait, si l'on

@@ -25,6 +25,7 @@ use crate::descriptif::{self, Descriptif};
 use crate::compilation;
 use crate::contrat::{Ecrire, TableApplet, TableAtelier, TableFenetre, TableFichiers, TableModule, TableNoyau, TablePiece, TableSurface, TableSurfaces, Texte, APPLET, CONTRAT, UNIQUE};
 use crate::draw::{Morceau, Rect};
+use crate::entrees;
 use crate::fenetres::{bouton_atelier, ecrire_place, id_de, lire_place, Cle, Modele, Place, Titre};
 use crate::fichiers::{self, Ouvreur};
 use crate::graphique::{self, Carnet, Nuanceurs};
@@ -102,6 +103,8 @@ struct Service {
     plein: AtomicU32,
     /// Comment elle se montre : cachée, visible, en plein écran (`contrat::Vue`).
     vue: AtomicU32,
+    /// Il lit les manettes.
+    ecoute: AtomicBool,
     /// Son applet dans la barre du bas : l'icône et le mot.
     applet: Mutex<Option<(String, String)>>,
     /// Le fichier que montre sa fenêtre ; celui qu'on lui demande d'ouvrir ; celui qu'il demande
@@ -169,6 +172,12 @@ pub unsafe fn chantier<'a>(n: *const TableNoyau) -> &'a Chantier {
     &(*(n as *const Service)).chantier
 }
 
+/// # Safety
+/// `n` est la table donnée à un exemplaire qui vit encore.
+pub unsafe fn ecoute<'a>(n: *const TableNoyau) -> &'a AtomicBool {
+    &(*(n as *const Service)).ecoute
+}
+
 fn verrou<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -182,6 +191,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
         "reflow.fichiers" => return &raw const FICHIERS as *const c_void,
         "reflow.atelier" => return &raw const ATELIER as *const c_void,
         "reflow.icones" => return &raw const crate::icones::TABLE as *const c_void,
+        "reflow.entrees" => return &raw const entrees::TABLE as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
         "reflow.graphique" => return &raw const graphique::TABLE as *const c_void,
         "reflow.archives" => return &raw const archives::TABLE as *const c_void,
@@ -357,7 +367,7 @@ impl Vivant {
             retenir,
         };
         let (table, qui) = (c.table, (c.nom.clone(), numero));
-        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), compiler: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &nommer(&c.nom, Some(table)), c.sons.clone(), place), prise: Prise::new(place), chantier: Chantier::new(place), depart: c.depart.clone() }));
+        let service = Box::into_raw(Box::new(Service { table: noyau, qui, pieces: c.pieces.clone(), ligne: Mutex::default(), panne: Mutex::default(), arbre: Mutex::default(), refus: Mutex::default(), minimum: Mutex::default(), non_enregistre: AtomicBool::new(false), arriere: AtomicU32::new(TU), plein: AtomicU32::new(0), vue: AtomicU32::new(0), ecoute: AtomicBool::new(false), applet: Mutex::default(), fichier: Mutex::default(), recu: Mutex::default(), ouvrir: Mutex::default(), compiler: Mutex::default(), carnet: Carnet::new(c.nuanceurs.clone(), place), poste: Poste::new(&c.nom, &nommer(&c.nom, Some(table)), c.sons.clone(), place), prise: Prise::new(place), chantier: Chantier::new(place), depart: c.depart.clone() }));
         let corps = pendant((c.nom.as_str(), numero), "la création de l'exemplaire", "", 0, || (table.creer)(service as *const TableNoyau, Texte::de(etat)));
         let v = Vivant { table, service, corps };
         // Un module ne commence pas en plein écran : ce serait sans qu'on l'ait touché
@@ -1280,6 +1290,18 @@ impl Noyau {
         for m in &self.modules {
             for (n, v) in m.exemplaires.iter().filter_map(|e| Some((e.numero, e.vivant?))) {
                 v.service().vue.store(vue(&(m.nom.clone(), n)), Relaxed);
+            }
+        }
+    }
+
+    /// Dit quelle fenêtre reçoit les manettes, et redessine celles pour qui cela change.
+    pub fn dire_entrees(&self, active: Option<&Cle>) {
+        let ecoute = |v: &Vivant| v.service().ecoute.load(Relaxed);
+        let v = active.and_then(|c| self.vivant(c));
+        let change = entrees::image(v.map_or(0, |v| v.service as usize), v.as_ref().is_some_and(ecoute));
+        for v in self.modules.iter().flat_map(|m| &m.exemplaires).filter_map(|e| e.vivant) {
+            if ecoute(&v) && change.concerne(v.service as usize) {
+                reveils::marquer(v.service().carnet.place);
             }
         }
     }

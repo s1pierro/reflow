@@ -928,6 +928,29 @@ La pièce du système `reflow.archives` liste, extrait et crée des archives.
 
 La compression elle-même vient d'Android, qui prête `libz.so` à toutes les applications.
 
+## 15. Les entrées
+
+La pièce du système `reflow.entrees` donne les manettes aux modules. Son nom est plus large
+exprès : un clavier physique y viendra, sans changer ce qui suit.
+
+- **La même manette pour tous** : deux sticks, deux gâchettes, une croix, des boutons nommés par
+  leur place. A, B, X et Y changent de place selon les marques.
+- **L'état, et les appuis** : `boutons` dit ce qui est tenu, `appuis` ce qui vient d'être enfoncé,
+  même lâché avant l'image. Deux lectures dans la même image disent la même chose.
+- **Un stick au repos est exactement à 0** : Reflow efface le petit écart du centre, et un stick
+  poussé à fond en biais reste sur le cercle.
+- **Seule la fenêtre active reçoit** : celle en plein écran, celle de devant en Free flow, la
+  dernière touchée en Full flow. Les autres voient la manette branchée, au repos. Changer de fenêtre
+  oublie les appuis en cours de route.
+- **Retour** : tant que le module de la fenêtre active n'a lu aucune manette, le bouton droit fait
+  « Retour ». Dès qu'il en lit une, tous les boutons sont à lui.
+- **Un numéro par joueur**, à partir de 1. Une manette qui se débranche lâche tout, et retrouve son
+  numéro en revenant ; une autre prend la première place libre. Huit au plus.
+- **La structure peut grandir** : le module dit la taille de la sienne.
+
+Plus tard, dans la même pièce : le clavier comme une manette de plus, que liront les modules écrits
+pour elles ; ses touches une par une ; les vibrations.
+
 ## L'ordre d'écriture
 
 Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
@@ -966,5 +989,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.11 | hors contrat | les crédits dans le panneau Préférences ; l'icône de Reflow pour le menu démarrer, où se rangent aussi les panneaux Modules et Préférences | savoir de qui viennent les icônes |
 | 2.12 | suite du 3 | un curseur ne se règle plus quand on fait défiler la page, et prend toute la largeur | parcourir les Préférences sans rien changer |
 | 2.13 | 14 | lister, extraire et créer des archives ; les outils arrivent compressés | compresser un dossier dans l'explorateur, et le retrouver |
+| 2.14 | 15 | les manettes, données à la fenêtre active ; en brancher une ne redémarre plus l'écran | une manette Bluetooth, avec le module « Manettes » |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

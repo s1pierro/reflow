@@ -365,6 +365,26 @@ match a.etat(self.travail) {
 dossier ou l'archive à créer ne doit pas exister. Pour continuer sans fenêtre, dites-le par
 `arriere_plan(true)`.
 
+## Lire une manette
+
+`noyau.manette(1)` ; en C, `reflow_manette(noyau, 1, &m)`. Les joueurs se comptent à partir de 1.
+
+```rust
+// Dans `dessiner`
+if let Some(m) = self.noyau.manette(1) {
+    self.x += m.gx as f64 * 4.0;
+    if m.appuye(bouton::BAS) {
+        self.sauter();
+    }
+    self.accelere = m.gachette_droite;
+}
+```
+
+`boutons` dit ce qui est tenu, `appuis` ce qui vient d'être enfoncé. Les boutons se nomment par leur
+place : `BAS` est le A d'une manette Xbox et la croix d'une PlayStation. Seule la fenêtre active
+reçoit les manettes ; elle se redessine quand l'une change. Un jeu qui avance tant qu'un stick est
+tenu appelle `animer`. Dès qu'un module lit une manette, le bouton droit n'y fait plus « Retour ».
+
 ## Quand la fenêtre se redessine
 
 Après un doigt sur elle, un changement de taille ou d'apparence, et quand le module appelle
@@ -403,6 +423,7 @@ dans `commun.rs` ou `commun.h`. Demandez la pièce au noyau à chaque usage, san
 | `radio` | réseau, décodeur d'Android, son continu, sans fenêtre, liste (Rust) |
 | `minuteur` | grand texte, molettes, menu d'actions, fil, applet, sonnerie, sans fenêtre, unique (C) |
 | `gestes` | les gestes, sur une surface graphique |
+| `manettes` | les manettes, dessinées en direct |
 | `notes` | un son continu, versé par un fil ; plusieurs doigts à la fois |
 | `jeu` | des maillages, des images, un nuanceur, le plein écran, un son préparé, plusieurs pièces, un menu, des niveaux lus dans des fichiers texte |
 | `pannes` | toutes les façons de tomber en panne |

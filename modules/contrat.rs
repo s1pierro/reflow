@@ -424,6 +424,72 @@ pub struct TableReseau {
     pub fermer: extern "C" fn(*const TableNoyau, u32),
 }
 
+/// Les boutons d'une manette, par leur place : A, B, X et Y en changent selon les marques. Chacun est
+/// un bit de `Manette::boutons`.
+pub mod bouton {
+    pub const CROIX_HAUT: u32 = 1;
+    pub const CROIX_BAS: u32 = 1 << 1;
+    pub const CROIX_GAUCHE: u32 = 1 << 2;
+    pub const CROIX_DROITE: u32 = 1 << 3;
+    /// Les quatre boutons de droite : A, B, X, Y, ou croix, rond, carré, triangle.
+    pub const BAS: u32 = 1 << 4;
+    pub const DROITE: u32 = 1 << 5;
+    pub const GAUCHE: u32 = 1 << 6;
+    pub const HAUT: u32 = 1 << 7;
+    /// L1 et R1, puis L2 et R2, enfoncées à moitié au moins.
+    pub const EPAULE_GAUCHE: u32 = 1 << 8;
+    pub const EPAULE_DROITE: u32 = 1 << 9;
+    pub const GACHETTE_GAUCHE: u32 = 1 << 10;
+    pub const GACHETTE_DROITE: u32 = 1 << 11;
+    /// Les sticks s'enfoncent aussi.
+    pub const STICK_GAUCHE: u32 = 1 << 12;
+    pub const STICK_DROIT: u32 = 1 << 13;
+    pub const SELECT: u32 = 1 << 14;
+    pub const START: u32 = 1 << 15;
+    /// Android le garde souvent pour lui.
+    pub const ACCUEIL: u32 = 1 << 16;
+}
+
+/// Une manette, telle qu'elle est à cette image.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Manette {
+    /// Les boutons tenus.
+    pub boutons: u32,
+    /// Ceux enfoncés depuis l'image précédente, même déjà lâchés.
+    pub appuis: u32,
+    /// Le stick gauche, puis le droit : de -1 à 1, vers la droite et vers le bas ; au repos,
+    /// exactement 0.
+    pub gx: f32,
+    pub gy: f32,
+    pub dx: f32,
+    pub dy: f32,
+    /// De 0 à 1.
+    pub gachette_gauche: f32,
+    pub gachette_droite: f32,
+}
+
+impl Manette {
+    /// Ce bouton est-il tenu ? `bouton::BAS | bouton::START` : l'un des deux.
+    pub fn tenu(&self, bouton: u32) -> bool {
+        self.boutons & bouton != 0
+    }
+    /// Vient-il d'être enfoncé ?
+    pub fn appuye(&self, bouton: u32) -> bool {
+        self.appuis & bouton != 0
+    }
+}
+
+/// La pièce du système `reflow.entrees`.
+#[repr(C)]
+pub struct TableEntrees {
+    pub contrat: u32,
+    pub taille: u32,
+    pub manettes: extern "C" fn(*const TableNoyau) -> u32,
+    pub manette: extern "C" fn(*const TableNoyau, u32, *mut Manette, usize) -> bool,
+    pub nom: extern "C" fn(*const TableNoyau, u32, Ecrire, *mut c_void),
+}
+
 /// La pièce du système `reflow.archives`.
 #[repr(C)]
 pub struct TableArchives {
@@ -636,6 +702,29 @@ impl Noyau {
     /// De quoi lister, extraire et créer des archives.
     pub fn archives(&self) -> Archives {
         Archives { noyau: *self, t: (self.table().piece)(self.0, Texte::de("reflow.archives")) as *const TableArchives }
+    }
+    fn entrees(&self) -> Option<&TableEntrees> {
+        unsafe { ((self.table().piece)(self.0, Texte::de("reflow.entrees")) as *const TableEntrees).as_ref() }
+    }
+    /// Le plus grand numéro de joueur dont la manette est branchée, ou 0. Une manette garde le sien
+    /// quand elle revient : il peut en manquer entre deux.
+    pub fn manettes(&self) -> u32 {
+        self.entrees().map_or(0, |e| (e.manettes)(self.0))
+    }
+    /// La manette de ce joueur, à partir de 1, si elle est branchée. Seule la fenêtre active la
+    /// reçoit ; les autres la voient au repos. La fenêtre se redessine quand elle change. Dès qu'un
+    /// module en lit une, son bouton droit ne fait plus « Retour ».
+    pub fn manette(&self, numero: u32) -> Option<Manette> {
+        let mut m = Manette::default();
+        self.entrees().is_some_and(|e| (e.manette)(self.0, numero, &mut m, std::mem::size_of::<Manette>())).then_some(m)
+    }
+    /// Le nom que se donne cette manette ; vide si elle n'est pas branchée.
+    pub fn nom_manette(&self, numero: u32) -> String {
+        let mut s = String::new();
+        if let Some(e) = self.entrees() {
+            (e.nom)(self.0, numero, ajouter_texte, &raw mut s as *mut c_void);
+        }
+        s
     }
     fn table_graphique(&self) -> *const TableGraphique {
         (self.table().piece)(self.0, Texte::de("reflow.graphique")) as *const TableGraphique

@@ -22,8 +22,8 @@ servir, il suffit de [télécharger deux fichiers](#installer).
   ligne, et l'ancienne version continue de tourner.
 - **Une panne** reste celle du module : sa fenêtre dit ce qui s'est passé et propose de le relancer
   ou de revenir à sa version précédente. Si la faute arrête Reflow, elle repart aussitôt.
-- **Le contrat** donne aux modules une interface prête à l'emploi, les gestes, OpenGL ES 3, le son
-  et sa table de mixage, les fichiers, le réseau et le travail en arrière-plan.
+- **Le contrat** donne aux modules une interface prête à l'emploi, les gestes, les manettes, OpenGL ES 3,
+  le son et sa table de mixage, les fichiers, le réseau et le travail en arrière-plan.
 
 ## Les modules fournis
 
@@ -37,6 +37,7 @@ servir, il suffit de [télécharger deux fichiers](#installer).
 | Radio | Rust | les radios d'Internet, même écran éteint |
 | L'île aux étoiles | C | un petit jeu en 3D, dont les niveaux sont des fichiers texte |
 | Gestes | Rust | essayer les gestes : toucher, glisser, pincer, tourner |
+| Manettes | Rust | voir en direct chaque bouton et chaque stick des manettes branchées |
 | Pannes | Rust | des pannes provoquées exprès, pour voir comment Reflow se relève |
 
 Ils servent aussi d'exemples. Leurs sources sont posées dans `/sdcard/Reflow/modules/` ; Reflow met

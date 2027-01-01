@@ -996,6 +996,9 @@ impl Cx<'_> {
         let c = self.couleurs();
         let clicked = self.ui.click(id, r, Some(b.id));
         self.dl.rrect(r, self.theme.rayon(r.h), if self.ui.pressed(id) { c.ligne } else { c.puce });
+        // Trop long, comme le nom de ce qui se compile, il est abrégé
+        let large = r.w - 2.0 * self.theme.padding * self.dp - if icone.is_some() { r.h * 0.5 + 8.0 * self.dp } else { 0.0 };
+        let label = &self.abreger(label, 15.0, large);
         match icone {
             None => self.centered(r, label, 15.0, c.accent),
             Some(i) => {
