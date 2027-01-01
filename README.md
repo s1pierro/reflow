@@ -47,9 +47,10 @@ Ils servent aussi d'exemples. Leurs sources sont posées dans `/sdcard/Reflow/mo
 Il faut une tablette ou un téléphone arm64, sous Android 8 ou plus récent, et 1,1 Go de libre le
 temps de l'installation. Reflow en garde ensuite un peu moins de la moitié.
 
-1. **Téléchargez** l'APK et `outils.tar` (430 Mo) depuis la
-   [dernière version publiée](https://github.com/s1pierro/reflow/releases/latest). L'archive
-   contient les compilateurs : sans elle, Reflow s'ouvre sur un bureau vide.
+1. **Téléchargez** l'APK de la
+   [dernière version publiée](https://github.com/s1pierro/reflow/releases/latest), et
+   [`outils.tar`](https://github.com/s1pierro/reflow/releases/download/v2.12.2/outils.tar) (430 Mo).
+   Cette archive contient les compilateurs : sans elle, Reflow ne peut charger aucun module.
 2. **Installez l'APK.** Android demande d'abord d'autoriser l'installation depuis votre navigateur
    ou votre gestionnaire de fichiers. Google Play Protect peut ensuite afficher « Appli non
    sécurisée bloquée », parce que Reflow vise une version plus ancienne d'Android (la 11) : pour
