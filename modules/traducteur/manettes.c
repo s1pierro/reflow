@@ -47,6 +47,13 @@ static void prises_etat(const ReflowManette *m, bool sticks, uint8_t *o) {
     o[5] = prises_stick(m->gy);
 }
 
+/* Les prises se remplissent avec les manettes branchées, dans l'ordre des joueurs : Reflow garde la
+ * place d'une manette partie, et le joueur 2 peut être seul. */
+static bool prises_manette(const ReflowNoyau *noyau, int prise, ReflowManette *m) {
+    for (uint32_t n = 1; n <= 8; n++) if (reflow_manette(noyau, n, m) && !prise--) return true;
+    return false;
+}
+
 /* Le programme envoie un octet */
 static void prises_envoyer(Prises *p, const ReflowNoyau *noyau, uint8_t v, bool choisie, int prise) {
     const uint32_t n = p->rang++;
@@ -61,7 +68,7 @@ static void prises_envoyer(Prises *p, const ReflowNoyau *noyau, uint8_t v, bool 
         /* 01 appelle la manette de cette prise ; 81, la carte mémoire, n'a personne */
         ReflowManette m;
         p->prise = prise;
-        if (v != 0x01 || !reflow_manette(noyau, (uint32_t)prise + 1, &m)) p->rang = 99;
+        if (v != 0x01 || !prises_manette(noyau, prise, &m)) p->rang = 99;
         else prises_etat(&m, p->m[prise].sticks, p->reponse);
         p->bientot = p->rang == 1;
         return;
