@@ -172,7 +172,18 @@ extern "C" fn section(s: *const TableSurface, titre: Texte) {
 
 extern "C" fn paragraphe(s: *const TableSurface, texte: Texte) {
     avec(s, (), |d| {
-        for l in unsafe { texte.lire() }.lines() {
+        let t = unsafe { texte.lire() };
+        // À côté d'un bouton, un texte court se centre sur lui
+        if d.rangee.is_some() {
+            let (dp, px) = (d.cx.dp, d.cx.px(15.0));
+            let pas = 22.0 * dp * d.cx.theme.texte;
+            let h: f32 = t.lines().map(|l| d.cx.text.wrap(l, px, d.corps.w).len() as f32 * pas + 8.0 * dp).sum::<f32>() - 8.0 * dp;
+            let bouton = d.cx.commande();
+            if h < bouton {
+                d.corps.y += (d.cx.theme.marge * 0.4 * dp).round() + (bouton - h) / 2.0;
+            }
+        }
+        for l in t.lines() {
             d.cx.paragraph(&mut d.corps, l);
         }
     })

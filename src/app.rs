@@ -479,7 +479,7 @@ impl App {
             self.applets.push((a.qui, a.mot, case));
         }
         // Entre les deux, en Free flow, la barre des tâches
-        self.fenetres.taches(cx, Rect::new(debut, r.y, (x - debut).max(0.0), r.h));
+        self.fenetres.taches(cx, &self.noyau, Rect::new(debut, r.y, (x - debut).max(0.0), r.h));
     }
 
     fn basculer_mixage(&mut self) {

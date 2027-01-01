@@ -895,7 +895,7 @@ impl Cx<'_> {
     }
 
     /// `s`, ou son début suivi de « … » s'il dépasse `w`.
-    fn abreger(&mut self, s: &str, size: f32, w: f32) -> String {
+    pub fn abreger(&mut self, s: &str, size: f32, w: f32) -> String {
         if self.measure(s, size) <= w {
             return s.to_string();
         }

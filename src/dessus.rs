@@ -11,8 +11,8 @@ use crate::widgets::{Body, Cx, Icon, Scrolls};
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dessus {
-    /// `icones` : une par nom, ou aucune.
-    Menu { id: Id, ancre: Rect, noms: Vec<String>, icones: Vec<Option<Icon>>, choisi: usize },
+    /// `icones`, `details` : un par nom, ou aucun.
+    Menu { id: Id, ancre: Rect, noms: Vec<String>, icones: Vec<Option<Icon>>, details: Vec<String>, choisi: usize },
     Question { id: Id, texte: String, oui: String },
 }
 
@@ -61,6 +61,15 @@ impl Etat {
         self.repondu
     }
 
+    /// Déplie la liste de cet élément, ou la referme si elle l'est déjà ; `None` les referme.
+    pub fn derouler(&mut self, k: Option<Id>) {
+        self.deroule = k.filter(|_| k != self.deroule);
+    }
+
+    pub fn deplie(&self, k: Id) -> bool {
+        self.deroule == Some(k)
+    }
+
     /// Cet élément a sa liste dépliée, ou une réponse à lire.
     pub fn attend(&self, k: Id) -> bool {
         self.deroule == Some(k) || self.reponse.is_some_and(|r| r.0 == k)
@@ -99,7 +108,7 @@ pub fn menu(cx: &mut Cx, b: &mut Body, k: Id, libelle: &str, noms: Vec<String>, 
     cx.dl.line([x, y + u / 2.0], [x + u, y - u / 2.0], 2.0 * d, col.pale);
     b.y += r.h + (cx.theme.marge * 1.2 * d).round();
     if ouvert {
-        cx.ui.dessus.demander(Dessus::Menu { id: k, ancre: r, noms, icones, choisi });
+        cx.ui.dessus.demander(Dessus::Menu { id: k, ancre: r, noms, icones, details: Vec::new(), choisi });
     }
     cx.ui.dessus.reponse(k)
 }
@@ -126,11 +135,11 @@ pub fn montrer(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, replier: bool) -> Ve
                 crate::android::reveiller();
             }
         }
-        Some(Dessus::Menu { id, ancre, noms, icones, choisi }) => {
+        Some(Dessus::Menu { id, ancre, noms, icones, details, choisi }) => {
             // Toucher à côté le referme
             let mut fini = replier | cx.ui.click(VOILE, r, None);
             if !fini {
-                let choix = liste(cx, scrolls, r, sub_id(id, 1), ancre, (&noms, &icones), choisi, &mut touches);
+                let choix = liste(cx, scrolls, r, sub_id(id, 1), ancre, (&noms, &icones, &details), choisi, &mut touches);
                 cx.ui.dessus.reponse = choix.map(|i| (id, i));
                 fini = choix.is_some();
             }
@@ -146,12 +155,19 @@ pub fn montrer(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, replier: bool) -> Ve
 
 /// La liste d'un menu, sous sa ligne ou au-dessus selon la place. Trop haute, elle défile.
 #[allow(clippy::too_many_arguments)]
-fn liste(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, zone: Id, ancre: Rect, (noms, icones): (&[String], &[Option<Icon>]), choisi: usize, touches: &mut Vec<(String, Rect)>) -> Option<usize> {
+fn liste(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, zone: Id, ancre: Rect, (noms, icones, details): (&[String], &[Option<Icon>], &[String]), choisi: usize, touches: &mut Vec<(String, Rect)>) -> Option<usize> {
     let (d, col) = (cx.dp, cx.couleurs());
     let lh = (cx.theme.ligne * d).round();
     // Les marges du haut et du bas sont celles d'un corps qui défile
     let contenu = noms.len() as f32 * lh + 20.0 * d;
-    let long = noms.iter().map(|n| cx.measure(n, 16.0)).fold(0.0, f32::max);
+    // Un détail trop long laisse voir le nom
+    let details: Vec<String> = details.iter().map(|t| cx.abreger(t, 13.0, r.w * 0.6)).collect();
+    let detail = |i: usize| details.get(i).map_or("", String::as_str);
+    let mut long = 0f32;
+    for (i, n) in noms.iter().enumerate() {
+        let suite = if detail(i).is_empty() { 0.0 } else { cx.measure(detail(i), 13.0) + 24.0 * d };
+        long = long.max(cx.measure(n, 16.0) + suite);
+    }
     let w = (long + if icones.is_empty() { 36.0 } else { 70.0 } * d).max(ancre.w).min(r.w - 8.0 * d);
     let (haut, bas) = (ancre.y - r.y, r.bottom() - ancre.bottom());
     let dessous = contenu + 6.0 * d <= bas || bas >= haut;
@@ -166,7 +182,8 @@ fn liste(cx: &mut Cx, scrolls: &mut Scrolls, r: Rect, zone: Id, ancre: Rect, (no
     for (i, n) in noms.iter().enumerate() {
         let y = b.y;
         let touche = match icones.get(i) {
-            Some(icone) => cx.row_icone(&mut b, sub_id(LIGNE, i), *icone, true, n, "", i == choisi),
+            Some(icone) => cx.row_icone(&mut b, sub_id(LIGNE, i), *icone, true, n, detail(i), i == choisi),
+            None if !detail(i).is_empty() => cx.row_icone(&mut b, sub_id(LIGNE, i), None, false, n, detail(i), i == choisi),
             None => cx.row(&mut b, sub_id(LIGNE, i), n, None, i == choisi),
         };
         if touche {

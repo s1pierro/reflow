@@ -551,7 +551,7 @@ sait ni où elle est, ni comment elle est rangée. Un exemplaire a une fenêtre 
 
 - **Full flow** : les fenêtres se partagent tout l'espace, sans se recouvrir.
 - **Free flow** : chacune flotte à sa place, comme sur un bureau, et peut être réduite dans la
-  barre des tâches.
+  barre des tâches. Celle-ci a une icône par module et un segment par fenêtre.
 - **Plein écran** : une seule fenêtre prend tout l'écran, sans sa barre ni celle de Reflow.
   Les autres restent ouvertes, mais ne sont plus calculées. En sortir remet tout en place.
 
@@ -902,5 +902,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.3 | 12 | les icônes en fichiers et leurs usages ; une ligne avec icône et détail ; une fenêtre fermée n'a plus de défilement à laisser à la suivante | changer une icône, l'explorateur |
 | 2.4 | suite du 12 | un module apporte son icône et celles de ses boutons | la radio |
 | 2.5 | suite des 11 et 12 | des icônes dans les menus ; où l'on en est dans un texte long | chercher dans l'éditeur, l'explorateur |
+| 2.6 | suite du 6 | une icône par module dans la barre des tâches, un segment par fenêtre ; un texte centré à côté d'un bouton | ouvrir deux éditeurs |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

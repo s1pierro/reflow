@@ -17,11 +17,12 @@
 //! La disposition s'écrit en texte, comme dans Flow : `C0.4000(F1:accueil,F2:jeu.1)`, ou
 //! `libre(F1:accueil 0.05 0.05 0.5 0.6;F2:jeu.1 …)` de l'arrière vers l'avant.
 
+use crate::dessus::Dessus;
 use crate::draw::{Color, Rect};
 use crate::mesure;
 use crate::noyau::Noyau;
 use crate::ui::{id, sub_id, Id, Sense};
-use crate::widgets::{Cx, Icon, Scrolls};
+use crate::widgets::{Couleurs, Cx, Icon, Scrolls};
 use std::time::Instant;
 
 /// L'exemplaire que montre une fenêtre : son module et son numéro.
@@ -62,6 +63,8 @@ const DEPLACER: Id = id("fenetre/deplacer");
 const MENU: Id = id("fenetre/menu");
 const LIGNE_MENU: Id = id("fenetre/ligne-menu");
 const TACHES: Id = id("fenetre/taches");
+/// Au plus, sous une icône de la barre des tâches.
+const SEGMENTS: usize = 6;
 const ACCUEIL: Id = id("fenetre/accueil");
 
 /// Ce que montre une fenêtre.
@@ -91,6 +94,13 @@ impl Vue {
         match self {
             Vue::Accueil => "Accueil".into(),
             Vue::Module(c) => noyau.titre(c).nom,
+        }
+    }
+
+    fn titre(&self, noyau: &Noyau) -> Titre {
+        match self {
+            Vue::Accueil => Titre { nom: "Accueil".into(), etat: String::new() },
+            Vue::Module(c) => noyau.titre(c),
         }
     }
 
@@ -538,11 +548,11 @@ impl Fenetres {
         self.libres.as_ref()?.iter().filter(|x| x.vue == Vue::Accueil).min_by_key(|x| x.id)
     }
 
-    /// Le trait sous la maison, comme sous les autres icônes, si sa fenêtre se montre.
+    /// Le segment sous la maison, comme sous les autres icônes.
     pub fn trait_accueil(&self, cx: &mut Cx, case: Rect) {
-        let Some(f) = self.maison().filter(|f| !f.reduite) else { return };
+        let Some(f) = self.maison() else { return };
         let col = cx.couleurs();
-        souligner(cx, case, if self.devant() == Some(f.id) { col.accent } else { col.texte });
+        souligner(cx, case, &[teinte(f, self.devant(), &col)]);
     }
 
     /// La fenêtre de devant, en Free flow.
@@ -993,10 +1003,10 @@ impl Fenetres {
         }
     }
 
-    /// La barre des tâches du Free flow : l'icône de chaque fenêtre, par ordre d'ouverture ; à
-    /// l'accent celle de devant, un trait sous celles qui se montrent. La toucher montre la
-    /// fenêtre et la passe devant, ou réduit celle de devant.
-    pub fn taches(&mut self, cx: &mut Cx, r: Rect) {
+    /// La barre des tâches du Free flow : une icône par module, dans l'ordre d'ouverture, et un
+    /// segment par fenêtre (`teinte`). La toucher montre la fenêtre et la passe devant, ou réduit
+    /// celle de devant ; s'il y en a plusieurs, une liste demande laquelle.
+    pub fn taches(&mut self, cx: &mut Cx, noyau: &Noyau, r: Rect) {
         let Some(libres) = &self.libres else { return };
         // La maison de la barre tient déjà lieu d'icône à l'Accueil
         let maison = self.maison().map(|x| x.id);
@@ -1004,28 +1014,49 @@ impl Fenetres {
         if l.is_empty() || r.w < r.h * 0.6 {
             return;
         }
-        let (d, col, devant) = (cx.dp, cx.couleurs(), self.devant());
         l.sort_by_key(|f| f.id);
-        let w = (r.w / l.len() as f32).clamp(r.h * 0.6, r.h);
+        let mut groupes: Vec<(Icon, Vec<&Flottante>)> = Vec::new();
+        for f in l {
+            let i = f.vue.icone();
+            match groupes.iter_mut().find(|g| g.0 == i) {
+                Some(g) => g.1.push(f),
+                None => groupes.push((i, vec![f])),
+            }
+        }
+        let (d, col, devant) = (cx.dp, cx.couleurs(), self.devant());
+        let w = (r.w / groupes.len() as f32).clamp(r.h * 0.6, r.h);
         let mut touchee = None;
-        for (i, f) in l.iter().enumerate() {
+        for (i, (icone, g)) in groupes.iter().enumerate() {
             let case = Rect::new(r.x + i as f32 * w, r.y, w, r.h);
             if case.right() > r.right() + 0.5 {
                 break;
             }
-            let k = sub_id(TACHES, f.id as usize);
+            let k = sub_id(TACHES, if let Icon::Module(m) = icone { *m as usize } else { 0 });
+            let choisi = g.iter().position(|f| Some(f.id) == devant).unwrap_or(usize::MAX);
             if cx.ui.click(k, case, None) {
-                touchee = Some(f.id);
+                // Une autre liste ouverte se referme
+                cx.ui.dessus.derouler(Some(k).filter(|_| g.len() > 1));
+                crate::android::reveiller();
+                if let [f] = g[..] {
+                    touchee = Some(f.id);
+                }
             }
-            if cx.ui.pressed(k) {
+            let ouvert = g.len() > 1 && cx.ui.dessus.deplie(k);
+            if ouvert {
+                let titres = g.iter().map(|f| f.vue.titre(noyau));
+                let (noms, details) = titres.map(|t| (t.nom, t.etat)).unzip();
+                cx.ui.dessus.demander(Dessus::Menu { id: k, ancre: case, noms, icones: Vec::new(), details, choisi });
+            }
+            touchee = cx.ui.dessus.reponse(k).and_then(|i| g.get(i)).map(|f| f.id).or(touchee);
+            if ouvert || cx.ui.pressed(k) {
                 cx.dl.rrect(case.inset(3.0 * d), cx.theme.rayon(case.h - 6.0 * d), col.puce);
             }
-            let teinte = if Some(f.id) == devant { col.accent } else if f.reduite { col.ligne } else { col.texte };
+            let teintes: Vec<Color> = g.iter().map(|f| teinte(f, devant, &col)).collect();
+            // L'icône prend celle de la plus visible
+            let vive = [col.accent, col.texte].into_iter().find(|c| teintes.contains(c)).unwrap_or(col.pale);
             let ic = (r.h * 0.5).min(w * 0.7);
-            cx.icon(Rect::new(case.cx() - ic / 2.0, case.cy() - ic / 2.0, ic, ic), f.vue.icone(), teinte);
-            if !f.reduite {
-                souligner(cx, case, teinte);
-            }
+            cx.icon(Rect::new(case.cx() - ic / 2.0, case.cy() - ic / 2.0, ic, ic), *icone, vive);
+            souligner(cx, case, &teintes);
         }
         if let Some(f) = touchee {
             crate::android::reveiller();
@@ -1167,10 +1198,29 @@ pub fn bouton_atelier(cx: &mut Cx, b: &mut crate::widgets::Body, k: Id, etape: O
     cx.button(b, k, &libelle) && etape.is_none()
 }
 
-/// Le trait sous l'icône d'une fenêtre qui se montre.
-fn souligner(cx: &mut Cx, case: Rect, teinte: Color) {
-    let (d, w) = (cx.dp, (case.w * 0.4).round());
-    cx.dl.rrect(Rect::new(case.cx() - w / 2.0, case.bottom() - 6.0 * d, w, 2.5 * d), 1.25 * d, teinte);
+/// La couleur d'une fenêtre dans la barre : devant, derrière, ou réduite.
+fn teinte(f: &Flottante, devant: Option<FenetreId>, col: &Couleurs) -> Color {
+    if Some(f.id) == devant {
+        col.accent
+    } else if f.reduite {
+        col.pale
+    } else {
+        col.texte
+    }
+}
+
+/// Un segment par fenêtre, sous l'icône. Au-delà de `SEGMENTS`, les autres ne se voient pas, sauf
+/// celle de devant, qui prend la dernière place.
+fn souligner(cx: &mut Cx, case: Rect, teintes: &[Color]) {
+    let (d, n, accent) = (cx.dp, teintes.len().min(SEGMENTS), cx.couleurs().accent);
+    let (ecart, seul) = (3.0 * d, (case.w * 0.4).round());
+    let w = seul.min((case.w * 0.76 - ecart * (n as f32 - 1.0)) / n.max(1) as f32).max(d);
+    let mut x = case.cx() - (w * n as f32 + ecart * (n as f32 - 1.0)) / 2.0;
+    for (i, t) in teintes[..n].iter().enumerate() {
+        let t = if i + 1 == n && teintes[n..].contains(&accent) { accent } else { *t };
+        cx.dl.rrect(Rect::new(x, case.bottom() - 6.0 * d, w, 2.5 * d), 1.25 * d, t);
+        x += w + ecart;
+    }
 }
 
 /// L'Accueil : les modules chargés, en cartes. Rend celui qu'on ouvre dans cette fenêtre.
