@@ -95,6 +95,30 @@ static inline void swr(Console *c, uint32_t a, uint32_t v) {
 /* ---- Calculer ---- */
 static inline uint32_t sra(uint32_t v, uint32_t n) { return (uint32_t)((int32_t)v >> n); }
 static inline uint32_t slt(uint32_t a, uint32_t b) { return (int32_t)a < (int32_t)b; }
+
+/* Une instruction que le programme réécrit en marche se relit à chaque passage. `mot` : ce qu'elle
+   était. Son nombre a pu changer, mais pas ce qu'elle fait. */
+static inline uint32_t nombre_relu(Console *c, uint32_t a, uint32_t mot) {
+    const uint32_t m = lire32(c, a);
+    if ((m ^ mot) >> 16) c->perdu(c, a, a);
+    return m & 0xffff;
+}
+/* Un saut garde sa destination et ce qu'il compare ; son test a pu changer */
+static inline int test_relu(Console *c, uint32_t a, uint32_t mot, uint32_t s, uint32_t t) {
+    const uint32_t m = lire32(c, a), rt = m >> 16 & 31;
+    if (!m) return 0;
+    if (!((m ^ mot) & 0x03e0ffffu)) {
+        switch (m >> 26) {
+        case 1: if (rt < 2) return rt ? (int32_t)s >= 0 : (int32_t)s < 0; break;
+        case 4: if (rt == (mot >> 16 & 31)) return s == t; break;
+        case 5: if (rt == (mot >> 16 & 31)) return s != t; break;
+        case 6: return (int32_t)s <= 0;
+        case 7: return (int32_t)s > 0;
+        }
+    }
+    c->perdu(c, a, a);
+    return 0;
+}
 static inline void mult(Console *c, uint32_t a, uint32_t b) {
     const uint64_t x = (uint64_t)((int64_t)(int32_t)a * (int32_t)b);
     c->lo = (uint32_t)x;

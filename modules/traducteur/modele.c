@@ -150,7 +150,7 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
     const Attendu *a = e->noyau->piece(e->noyau, T("attendu"));
     if (!m->dit[0]) {
         char t[400];
-        snprintf(t, sizeof t, "%d fonctions traduites. Ses vidéos se voient ; ses dessins, le son et les manettes ne sont pas encore là.", FONCTIONS);
+        snprintf(t, sizeof t, "%d fonctions traduites. Il se joue avec une manette. Le son n'est pas encore là.", FONCTIONS);
         ui->paragraphe(s, T(t));
     } else if (!a || !m->fini) ui->paragraphe(s, T(m->dit));
     if (a && m->fini) comparer(e, s, ui, a);

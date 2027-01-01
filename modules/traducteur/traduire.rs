@@ -6,6 +6,8 @@
 //!
 //! - l'instruction qui suit un saut s'exécute avant lui, après son test ;
 //! - une valeur lue en mémoire n'arrive qu'après l'instruction suivante.
+//!
+//! Une instruction que le programme réécrit en marche se relit en mémoire à chaque passage.
 use crate::analyse::{Fonction, Vue};
 use crate::mips::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -24,6 +26,9 @@ pub struct Bilan {
     pub lignes: usize,
     /// Les valeurs lues trop tôt, et rendues comme sur la console.
     pub retards: usize,
+    /// Ce que le programme réécrit et qui ne porte pas de nombre : sans doute des données prises
+    /// pour du code.
+    pub reecrites: BTreeSet<u32>,
     /// Ce qui n'a pas pu l'être : où, et quoi.
     pub manques: Vec<String>,
 }
@@ -36,7 +41,7 @@ pub struct Piece {
 
 /// Traduit tout un morceau. `nom` : le début du nom de ses pièces. À partir de `recouvert`, un autre
 /// morceau peut prendre la place de celui-ci : on n'y appelle rien directement.
-pub fn morceau(v: Vue, nom: &str, recouvert: u32, b: &mut Bilan) -> Vec<Piece> {
+pub fn morceau(v: Vue, nom: &str, recouvert: u32, reecrites: &HashSet<u32>, b: &mut Bilan) -> Vec<Piece> {
     // Du remplissage jusqu'au bout n'est pas une fonction : la place d'un morceau à venir
     let vide = |f: &Fonction| f.corps.iter().all(|a| v.lire(*a).is_some_and(|i| i.mot == NOP));
     let fonctions: Vec<&Fonction> = v.ici.fonctions.iter().filter(|f| !vide(f)).collect();
@@ -44,19 +49,19 @@ pub fn morceau(v: Vue, nom: &str, recouvert: u32, b: &mut Bilan) -> Vec<Piece> {
     let lots = fonctions.chunk_by(|f, g| numero(f) == numero(g));
     lots.map(|lot| {
         let p = format!("{nom}_{:02}", numero(lot[0]));
-        Piece { texte: piece(v, &p, recouvert, lot, b), nom: p }
+        Piece { texte: piece(v, &p, recouvert, reecrites, lot, b), nom: p }
     })
     .collect()
 }
 
-fn piece(v: Vue, nom: &str, recouvert: u32, lot: &[&Fonction], b: &mut Bilan) -> String {
+fn piece(v: Vue, nom: &str, recouvert: u32, reecrites: &HashSet<u32>, lot: &[&Fonction], b: &mut Bilan) -> String {
     let ici: HashSet<u32> = lot.iter().map(|f| f.debut).filter(|a| *a < recouvert).collect();
     let mut t = format!("{MARQUE} Vient de {} */\n#include \"../commun.h\"\n\n", v.ici.nom.replace("*/", ""));
     for f in lot {
         let _ = writeln!(t, "static void f_{:08x}(Console *c);", f.debut);
     }
     for f in lot {
-        t.push_str(&Ecriture::neuve(v, f, &ici).fonction(b));
+        t.push_str(&Ecriture::neuve(v, f, &ici, reecrites).fonction(b));
     }
     t.push_str("\nstatic const Traduite FONCTIONS[] = {\n");
     for f in lot {
@@ -73,6 +78,8 @@ struct Ecriture<'a> {
     f: &'a Fonction,
     /// Les fonctions de la même pièce : on les appelle directement.
     ici: &'a HashSet<u32>,
+    /// Les instructions que le programme réécrit en marche.
+    reecrites: &'a HashSet<u32>,
     /// Les instructions où passe le programme, sans celles qui ne sont que le créneau d'un saut.
     flux: BTreeSet<u32>,
     /// Où mène au moins un `goto`.
@@ -91,7 +98,7 @@ fn avant(a: u32) -> &'static str {
 }
 
 impl<'a> Ecriture<'a> {
-    fn neuve(v: Vue<'a>, f: &'a Fonction, ici: &'a HashSet<u32>) -> Ecriture<'a> {
+    fn neuve(v: Vue<'a>, f: &'a Fonction, ici: &'a HashSet<u32>, reecrites: &'a HashSet<u32>) -> Ecriture<'a> {
         let mut flux = BTreeSet::new();
         for a in &f.corps {
             let creneau = a.checked_sub(4).is_some_and(|p| flux.contains(&p) && v.lire(p).is_some_and(|i| i.suite(p) != Suite::Suivante));
@@ -99,7 +106,7 @@ impl<'a> Ecriture<'a> {
                 flux.insert(*a);
             }
         }
-        Ecriture { v, f, ici, flux, buts: BTreeSet::new(), lignes: BTreeMap::new(), vieux: BTreeMap::new(), coupes: BTreeSet::new() }
+        Ecriture { v, f, ici, reecrites, flux, buts: BTreeSet::new(), lignes: BTreeMap::new(), vieux: BTreeMap::new(), coupes: BTreeSet::new() }
     }
 
     fn fonction(mut self, b: &mut Bilan) -> String {
@@ -156,6 +163,13 @@ impl<'a> Ecriture<'a> {
         let vieux = self.vieux.get(&a).copied();
         let val = |r: u8| if r != 0 && Some(r) == vieux { avant(a).to_string() } else { registre(r) };
         let suite = i.suite(a);
+        let reecrites = self.reecrites;
+        let vive = |a: u32, i: Instruction| reecrites.contains(&a) && i.op != Op::Inconnue;
+        for (x, i) in [(a, Some(i)), (a + 4, self.v.lire(a + 4).filter(|_| suite != Suite::Suivante))] {
+            if let Some(i) = i.filter(|i| vive(x, *i) && !i.a_nombre() && !matches!(i.suite(x), Suite::Branche(_))) {
+                b.reecrites.insert(x);
+            }
+        }
         if suite == Suite::Suivante {
             let mut t = String::new();
             // La suivante lit-elle ce registre avant que la valeur n'y arrive ?
@@ -164,7 +178,7 @@ impl<'a> Ecriture<'a> {
                 b.retards += 1;
                 let _ = writeln!(t, "    {} = {};", avant(a + 4), registre(i.rt()));
             }
-            let c = calcul(i, a, &val);
+            let c = calcul(i, a, vive(a, i), &val);
             if !c.is_empty() {
                 let _ = writeln!(t, "    {c}");
             }
@@ -181,7 +195,7 @@ impl<'a> Ecriture<'a> {
                 if n.tardive() && matches!(suite, Suite::Branche(c) | Suite::Saut(c) if la(c)) {
                     b.manques.push(format!("{a:08x} : une valeur lue pendant un saut sert trop tôt"));
                 }
-                calcul(n, a + 4, &registre)
+                calcul(n, a + 4, vive(a + 4, n), &registre)
             }
             Some(_) => {
                 b.manques.push(format!("{a:08x} : un saut dans le créneau d'un saut"));
@@ -194,6 +208,7 @@ impl<'a> Ecriture<'a> {
             if s.is_empty() { s } else { format!("    {s}\n") }
         };
         let test = match i.op {
+            _ if vive(a, i) && matches!(suite, Suite::Branche(_)) => format!("test_relu(c, 0x{a:08x}u, 0x{:08x}u, {}, {})", i.mot, val(i.rs()), val(i.rt())),
             Op::Beq => format!("{} == {}", val(i.rs()), val(i.rt())),
             Op::Bne => format!("{} != {}", val(i.rs()), val(i.rt())),
             Op::Blez => format!("(int32_t){} <= 0", val(i.rs())),
@@ -250,14 +265,16 @@ fn registre(r: u8) -> String {
     if r == 0 { "0u".into() } else { format!("r[{}]", REGISTRES[r as usize]) }
 }
 
-/// Ce que fait une instruction qui ne saute pas. `val` donne le texte d'un registre qu'elle lit.
-fn calcul(i: Instruction, a: u32, val: &dyn Fn(u8) -> String) -> String {
+/// Ce que fait une instruction qui ne saute pas. `val` donne le texte d'un registre qu'elle lit ;
+/// `vive` : son nombre se relit en mémoire.
+fn calcul(i: Instruction, a: u32, vive: bool, val: &dyn Fn(u8) -> String) -> String {
     use Op::*;
     let (s, t) = (val(i.rs()), val(i.rt()));
-    let n = format!("0x{:x}u", i.nombre() as u32);
-    let u = format!("0x{:x}u", i.mot & 0xffff);
+    let relu = format!("nombre_relu(c, 0x{a:08x}u, 0x{:08x}u)", i.mot);
+    let n = if vive { format!("(uint32_t)(int16_t){relu}") } else { format!("0x{:x}u", i.nombre() as u32) };
+    let u = if vive { relu.clone() } else { format!("0x{:x}u", i.mot & 0xffff) };
     let d = i.decalage();
-    let ou = || if i.nombre() == 0 { s.clone() } else if i.rs() == 0 { n.clone() } else { format!("{s} + {n}") };
+    let ou = || if i.nombre() == 0 && !vive { s.clone() } else if i.rs() == 0 { n.clone() } else { format!("{s} + {n}") };
     let mettre = |v: String| i.ecrit().map_or(String::new(), |r| format!("{} = {v};", registre(r)));
     // Une lecture peut agir sur un circuit, même si son résultat est jeté
     let lire = |v: String| if i.rt() == 0 { format!("(void){v};") } else { format!("{} = {v};", registre(i.rt())) };
@@ -291,6 +308,7 @@ fn calcul(i: Instruction, a: u32, val: &dyn Fn(u8) -> String) -> String {
         Andi => mettre(format!("{s} & {u}")),
         Ori => mettre(format!("{s} | {u}")),
         Xori => mettre(format!("{s} ^ {u}")),
+        Lui if vive => mettre(format!("{relu} << 16")),
         Lui => mettre(format!("0x{:x}u", i.mot << 16)),
         Lb => lire(format!("(uint32_t)(int8_t)lire8(c, {})", ou())),
         Lh => lire(format!("(uint32_t)(int16_t)lire16(c, {})", ou())),

@@ -135,7 +135,11 @@ impl<'a> Vue<'a> {
         if self.lire(a).is_some_and(Instruction::prologue) || Some(a) == self.ici.base {
             return true;
         }
-        // Le retour, son créneau, et parfois du vide
+        self.suit_une_fin(a)
+    }
+
+    /// Juste avant, y a-t-il un retour, son créneau, et parfois du vide ?
+    fn suit_une_fin(&self, a: u32) -> bool {
         (2..6).any(|k| self.ici.mot(a.wrapping_sub(4 * k)) == Some(JR_RA) && (1..k - 1).all(|j| self.ici.mot(a - 4 * j) == Some(NOP)))
     }
 
@@ -175,6 +179,29 @@ impl<'a> Vue<'a> {
     fn adresse(&self, a: u32, i: Instruction, debut: u32) -> Option<u32> {
         let haut = self.constante(a, i.rs(), debut, 0)?;
         Some(if i.op == Op::Ori { haut | i.mot & 0xffff } else { haut.wrapping_add(i.nombre() as u32) })
+    }
+
+    /// Les adresses qu'écrit cette fonction, quand elles sont connues : par elle-même, ou par une
+    /// petite fonction à qui elle donne l'adresse.
+    fn ecritures(&self, f: &Fonction) -> Vec<u32> {
+        let range = |i: Instruction| matches!(i.op, Op::Sb | Op::Sh | Op::Sw);
+        let mut v = Vec::new();
+        for (a, i) in f.corps.iter().filter_map(|a| Some((*a, self.lire(*a)?))) {
+            if range(i) && i.rs() != 0 {
+                v.extend(self.constante(a, i.rs(), f.debut, 0).map(|b| b.wrapping_add(i.nombre() as u32)));
+            } else if let Suite::Appel(g) = i.suite(a) {
+                let Some(g) = self.fonction(g).filter(|g| g.corps.len() <= 32) else { continue };
+                let mut ecrits = HashSet::from([SP]);
+                ecrits.extend(self.lire(a + 4).and_then(|i| i.ecrit()));
+                for i in g.corps.iter().filter_map(|a| self.lire(*a)) {
+                    if range(i) && i.rs() != 0 && !ecrits.contains(&i.rs()) {
+                        v.extend(self.constante(a, i.rs(), f.debut, 0).map(|b| b.wrapping_add(i.nombre() as u32)));
+                    }
+                    ecrits.extend(i.ecrit());
+                }
+            }
+        }
+        v
     }
 
     /// Les destinations d'un saut par une table : `lw r, table(indice)`, puis `jr r`.
@@ -398,7 +425,15 @@ impl<'a> Vue<'a> {
             if !file.is_empty() {
                 continue;
             }
-            // Ce qui reste et commence comme une fonction
+            // Ce qui reste et suit la fin d'une fonction : personne ne l'appelle de façon lisible. Le
+            // premier à la fois : il peut couvrir les suivants.
+            let suivant = (0..n).filter(|k| !couvert[*k]).map(|k| base + 4 * k as u32).find(|a| self.ici.mot(*a) != Some(NOP) && self.suit_une_fin(*a) && !connues.contains(a));
+            if let Some(a) = suivant {
+                connues.insert(a);
+                file.push((a, Origine::Reste));
+                continue;
+            }
+            // Ce qui reste encore, et réserve de la pile
             for k in (0..n).filter(|k| !couvert[*k]) {
                 let a = base + 4 * k as u32;
                 if self.lire(a).is_some_and(Instruction::prologue) && connues.insert(a) {
@@ -530,6 +565,22 @@ pub struct Analyse {
 impl Analyse {
     pub fn vue(&self, m: usize) -> Vue<'_> {
         Vue { ici: &self.morceaux[m], tronc: self.morceaux.first().filter(|_| m > 0) }
+    }
+
+    /// Les instructions que le programme réécrit en marche, morceau par morceau : il y range une
+    /// couleur ou une limite, pour ne pas avoir à la lire en mémoire à chaque passage.
+    pub fn reecrites(&self) -> Vec<HashSet<u32>> {
+        let corps: Vec<HashSet<u32>> = self.morceaux.iter().map(|m| m.fonctions.iter().flat_map(|f| f.corps.iter().copied()).collect()).collect();
+        let mut v = vec![HashSet::new(); corps.len()];
+        for (i, m) in self.morceaux.iter().enumerate() {
+            for a in m.fonctions.iter().flat_map(|f| self.vue(i).ecritures(f)).map(|a| a & !3) {
+                // Un morceau écrit chez lui ou dans l'exécutable, qui écrit partout
+                for k in (0..corps.len()).filter(|k| (i == 0 || *k == 0 || *k == i) && corps[*k].contains(&a)) {
+                    v[k].insert(a);
+                }
+            }
+        }
+        v
     }
 
     pub fn bilan(&self) -> Bilan {

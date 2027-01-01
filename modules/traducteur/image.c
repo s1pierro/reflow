@@ -1,6 +1,6 @@
 /* Le circuit d'image de la console : sa mémoire, ses copies, et ce que montre l'écran. Écrit par le
  * Traducteur PS1. Comme sur la console, tout se passe point par point, dans 1024 × 512 points de
- * 16 bits. Les formes (triangles, traits, rectangles) sont comprises, mais pas encore tracées. */
+ * 16 bits ; `tracer.c` y trace les formes. */
 
 #define IL 1024
 #define IH 512
@@ -13,8 +13,10 @@ typedef struct {
     uint16_t points[IL * IH];
     /* La commande qui arrive, mot par mot */
     uint32_t mots[16], recus, besoin;
-    /* Une ligne brisée finit par un mot convenu */
-    bool brisee;
+    /* Une ligne brisée finit par un mot convenu ; son dernier point, et la couleur du suivant */
+    bool brisee, teinte_lue;
+    uint32_t brisee_op;
+    struct { uint32_t teinte, place; } dernier;
     /* Une image qui entre, une autre qui sort */
     Zone entre, sort;
     /* Les réglages du dessin (e1 à e6), et ceux de l'écran */
@@ -61,6 +63,21 @@ static Zone image_zone(uint32_t ou, uint32_t taille) {
     return (Zone){ ou & 1023, ou >> 16 & 511, ((taille & 0xffff) - 1 & 1023) + 1, ((taille >> 16) - 1 & 511) + 1, 0 };
 }
 
+#include "tracer.c"
+
+/* Un trait, de son dernier point à celui-ci */
+static void image_trait(Image *i, uint32_t op, uint32_t teinte, uint32_t place_) {
+    Coin a = { 0 }, b = { 0 };
+    t_teinte(&a, i->dernier.teinte);
+    t_place(i, &a, i->dernier.place);
+    t_teinte(&b, teinte);
+    t_place(i, &b, place_);
+    tracer_trait(i, op, a, b);
+    i->dernier.teinte = teinte;
+    i->dernier.place = place_;
+    i->change = true;
+}
+
 static int image_faire(Image *i) {
     const uint32_t *const t = i->mots, op = t[0] >> 24;
     switch (op >> 5) {
@@ -73,9 +90,19 @@ static int image_faire(Image *i) {
             i->change = true;
         }
         return D_REMPLIR;
-    case 1: return D_TRIANGLES;
-    case 2: return D_TRAITS;
-    case 3: return D_RECTANGLES;
+    case 1:
+        tracer_polygone(i, t);
+        i->change = true;
+        return D_TRIANGLES;
+    case 2:
+        i->dernier.teinte = t[0];
+        i->dernier.place = t[1];
+        image_trait(i, op, op & 16 ? t[2] : t[0], t[op & 16 ? 3 : 2]);
+        return D_TRAITS;
+    case 3:
+        tracer_rectangle(i, t);
+        i->change = true;
+        return D_RECTANGLES;
     case 4: {
         const Zone de = image_zone(t[1], t[3]), vers = image_zone(t[2], t[3]);
         uint16_t ligne[IL];
@@ -115,7 +142,15 @@ static int image_dessin(Image *i, uint32_t v) {
         return D_RIEN;
     }
     if (i->brisee) {
-        if ((v & 0xf000f000) == 0x50005000) i->brisee = false;
+        const bool lisse = i->brisee_op & 16;
+        if (!i->teinte_lue && (v & 0xf000f000) == 0x50005000) i->brisee = false;
+        else if (lisse && !i->teinte_lue) {
+            i->mots[0] = v;
+            i->teinte_lue = true;
+        } else {
+            image_trait(i, i->brisee_op, lisse ? i->mots[0] : i->dernier.teinte, v);
+            i->teinte_lue = false;
+        }
         return D_RIEN;
     }
     if (!i->recus) i->besoin = image_besoin(v >> 24);
@@ -124,6 +159,8 @@ static int image_dessin(Image *i, uint32_t v) {
     i->recus = 0;
     const uint32_t op = i->mots[0] >> 24;
     i->brisee = op >> 5 == 2 && op & 8;
+    i->brisee_op = op;
+    i->teinte_lue = false;
     return image_faire(i);
 }
 

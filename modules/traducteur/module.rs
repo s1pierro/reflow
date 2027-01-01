@@ -2,11 +2,12 @@
 //!
 //! Le résultat est un autre module, `ps1-…`, écrit à côté de celui-ci : ses pièces sont le code
 //! traduit, `modele.h` dit ce que fait chaque instruction, `console.c` lui répond et note ce qu'il
-//! demande, avec `lecteur.c` pour le disque, `image.c` et `video.c` pour l'écran ; `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la
+//! demande, avec `lecteur.c` pour le disque, `image.c`, `tracer.c` et `video.c` pour l'écran, `calcul.c` pour la 3D, `manettes.c` ; `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la
 //! tablette connaît les résultats.
 //!
 //! L'analyse vient du module `analyseur`, dont il reprend les fichiers. Après un changement
-//! là-bas, changez quelque chose ici : Reflow ne recompile que ce dont le dossier a changé.
+//! là-bas, changez quelque chose ici : Reflow ne recompile que ce dont le dossier a
+//! changé.
 #[path = "../analyseur/analyse.rs"]
 mod analyse;
 #[path = "../contrat.rs"]
@@ -106,6 +107,7 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
     }
     let (mut bilan, mut pieces) = (Bilan::default(), Vec::new());
     let recouvert = analyse.morceaux[1..].iter().filter_map(|m| m.base).min();
+    let reecrites = analyse.reecrites();
     let (mut morceaux, mut traces) = (String::new(), String::new());
     for (i, m) in analyse.morceaux.iter().enumerate() {
         if arret.load(Relaxed) {
@@ -115,7 +117,7 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
         // « CMR2/GAME.OVR » devient « game » ; deux fichiers peuvent porter le même nom
         let court = if i == 0 { "tronc".into() } else { simple(Path::new(&m.nom).file_stem().unwrap_or_default().to_str().unwrap_or("code")) };
         let court = if pieces.iter().any(|p: &Piece| p.nom.starts_with(&format!("{court}_"))) { format!("{court}{i}") } else { court };
-        let p = traduire::morceau(analyse.vue(i), &court, recouvert.filter(|_| i == 0).unwrap_or(u32::MAX), &mut bilan);
+        let p = traduire::morceau(analyse.vue(i), &court, recouvert.filter(|_| i == 0).unwrap_or(u32::MAX), &reecrites[i], &mut bilan);
         if i > 0 && !p.is_empty() {
             // À quoi le reconnaître en mémoire : quelques-unes de ses instructions
             let n = m.fonctions.len();
@@ -126,6 +128,10 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
             morceaux.push_str(&format!("    {{ \"{}\", PIECES_{i}, TRACES_{i} }},\n", texte(&m.nom)));
         }
         pieces.extend(p);
+    }
+    if !bilan.reecrites.is_empty() {
+        let ou: Vec<String> = bilan.reecrites.iter().map(|a| format!("{a:08x}")).collect();
+        bilan.manques.push(format!("Réécrit en marche, sans doute des données : {}", ou.join(", ")));
     }
     let essai = matches!(s, Source::Essai);
     dire("Écriture…");
@@ -182,6 +188,9 @@ fn traduire(s: &Source, dire: &dyn Fn(&str), arret: &AtomicBool) -> Result<Tradu
     poser(&d.join("lecteur.c"), include_bytes!("lecteur.c"))?;
     poser(&d.join("image.c"), include_bytes!("image.c"))?;
     poser(&d.join("video.c"), include_bytes!("video.c"))?;
+    poser(&d.join("tracer.c"), include_bytes!("tracer.c"))?;
+    poser(&d.join("calcul.c"), include_bytes!("calcul.c"))?;
+    poser(&d.join("manettes.c"), include_bytes!("manettes.c"))?;
     poser(&d.join("console.c"), include_bytes!("console.c"))?;
     poser(&d.join("module.c"), include_bytes!("modele.c"))?;
     let json = format!("{{\n  \"titre\": \"{}\",\n  \"version\": \"1\",\n  \"description\": \"Écrit par le Traducteur PS1.\",\n  \"categorie\": \"Jeux\",\n  \"reflow\": \"2.7\",\n  \"unique\": true\n}}\n", texte(&titre));

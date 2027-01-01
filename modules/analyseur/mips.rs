@@ -185,6 +185,12 @@ impl Instruction {
         self.rt() != 0 && matches!(self.op, Lb | Lh | Lw | Lbu | Lhu | Mfc0 | Mfc2 | Cfc2)
     }
 
+    /// Porte-t-elle un nombre : une valeur, ou un décalage d'adresse ?
+    pub fn a_nombre(self) -> bool {
+        use Op::*;
+        matches!(self.op, Addi | Addiu | Slti | Sltiu | Andi | Ori | Xori | Lui | Lb | Lh | Lw | Lbu | Lhu | Lwl | Lwr | Sb | Sh | Sw | Swl | Swr | Lwc2 | Swc2)
+    }
+
     /// Réserve-t-elle de la place sur la pile, comme au début de la plupart des fonctions ?
     pub fn prologue(self) -> bool {
         matches!(self.op, Op::Addiu | Op::Addi) && self.rs() == SP && self.rt() == SP && self.nombre() < 0
