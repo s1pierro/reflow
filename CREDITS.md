@@ -19,7 +19,6 @@ quels ; Reflow les affiche dans la couleur du thème.
 | [Carbon](https://github.com/carbon-design-system/carbon) | IBM Corp., 2015 | [Apache 2.0](licences/apache-2.0.txt) | 1 |
 | [Font Awesome Free](https://fontawesome.com) | Fonticons, Inc. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([texte](licences/font-awesome.txt)) | 6 |
 | [IconaMoon](https://github.com/dariushhpg1/IconaMoon) | Dariush Habibpour | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 2 |
-| [Entypo+](https://github.com/chancancode/entypo-plus) | Daniel Bruce | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | 1 |
 
 ## Chaque icône
 
@@ -56,11 +55,10 @@ quels ; Reflow les affiche dans la couleur du thème.
 | `modules/pannes/icone.svg` | fire | Font Awesome Free |
 | `icones/actions/arret.svg` | player-stop-fill | IconaMoon |
 | `icones/types/son.svg` | file-audio | IconaMoon |
-| `modules/calculatrice/icone.svg` | dial-pad | Entypo+ |
 
 ## Dessinées par s1pierro ou pour Reflow
 
-Elles suivent la licence de Reflow : `icones/actions/supprimer.svg`, `icones/actions/enregistrer.svg`, `icones/actions/deplacer.svg`, `icones/actions/annuler.svg`, `icones/actions/actualiser.svg`, `icones/actions/compiler.svg`, `icones/actions/plus.svg`, `icones/actions/moins.svg`, `icones/etats/verrouille.svg`, `icones/etats/deverrouille.svg`, `modules/editeur/icones/retablir.svg`, `icones/types/fichier.svg`, `icones/lieux/dossier.svg`, `modules/minuteur/icone.svg`, `modules/jeu/icone.svg`.
+Elles suivent la licence de Reflow : `icones/actions/supprimer.svg`, `icones/actions/enregistrer.svg`, `icones/actions/deplacer.svg`, `icones/actions/annuler.svg`, `icones/actions/actualiser.svg`, `icones/actions/compiler.svg`, `icones/actions/plus.svg`, `icones/actions/moins.svg`, `icones/etats/verrouille.svg`, `icones/etats/deverrouille.svg`, `modules/editeur/icones/retablir.svg`, `icones/types/fichier.svg`, `icones/lieux/dossier.svg`, `modules/minuteur/icone.svg`, `modules/jeu/icone.svg`, `modules/calculatrice/icone.svg`.
 
 ## Le code
 
