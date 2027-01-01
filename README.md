@@ -1,66 +1,131 @@
 # Reflow
 
-Application Android en Rust, tirée de [Templapp](https://github.com/s1pierro/templapp) 0.2.1
-(interface tactile, panneaux, clavier, accès aux fichiers, 3D en OpenGL ES, pilotage
-depuis Debian).
+Un environnement de bureau pour tablette Android, écrit en Rust : une barre des tâches, un menu
+démarrer, des fenêtres, et des **modules** que Reflow compile elle-même, sur la tablette. On change
+le code d'un module, on le recompile, et il est remplacé sans fermer sa fenêtre ni perdre son état.
 
-- Paquet : `fr.s1pierro.reflow`
-- Réglages : `/sdcard/Reflow/interface.txt`
-- Pilotage : `passerelle/reflow-pilote` (jeton dans `/sdcard/Reflow/pilote/jeton`)
+L'APK ne contient qu'un noyau d'environ un mégaoctet et les sources des modules. Un module s'écrit
+en Rust, en C ou en C++, dans l'Éditeur de Reflow ou avec l'outil de son choix.
 
-## Les modules
+Le projet est jeune et se construit sur une seule tablette (arm64, Android 16). Il n'y a pas encore
+d'APK à télécharger : il faut [la construire](#installer).
 
-Pour en écrire un : [modules/guide.md](modules/guide.md), que Reflow pose aussi dans
-`/sdcard/Reflow/modules/`.
+## Ce que fait le noyau
 
-Reflow compile elle-même ses modules, en Rust, en C et en C++, et les remplace à chaud, sans
-Termux : panneau Modules, « Compiler et charger ». Le panneau montre une ligne par module ; la
-toucher la déplie. Un module qui ne compile pas ou qui est en panne y passe en tête, déjà déplié.
+- **Les fenêtres** se partagent tout l'espace (Full flow) ou flottent chacune à sa place (Free
+  flow) ; l'une d'elles peut prendre tout l'écran. Leur disposition revient au lancement suivant.
+- **La maison** de la barre déplie le menu démarrer : chercher un module, retrouver les derniers
+  ouverts, ou parcourir les catégories.
+- **La compilation** ne reprend que ce qui a changé. Une erreur s'affiche avec son fichier et sa
+  ligne, et l'ancienne version continue de tourner.
+- **Une panne** reste celle du module : sa fenêtre dit ce qui s'est passé et propose de le relancer
+  ou de revenir à sa version précédente. Si la faute arrête Reflow, elle repart aussitôt.
+- **Le contrat** donne aux modules une interface prête à l'emploi, les gestes, OpenGL ES 3, le son
+  et sa table de mixage, les fichiers, le réseau et le travail en arrière-plan.
 
-1. Depuis Debian, `passerelle/reflow-outils` prépare la trousse de compilation
-   (rustc, clang, lld ; environ 430 Mo) dans `/sdcard/Reflow/outils.tar`. À la première
-   compilation, Reflow la déplie dans son dossier privé ; l'archive peut alors être
-   effacée.
-2. Un module est un dossier de `/sdcard/Reflow/modules/` : `module.rs` (ou `.c`, `.cpp`), ses
-   pièces dans `pieces/`, ce qu'elles partagent dans `commun.*`. Un minuteur, une radio, un explorateur de fichiers, un éditeur de texte, une calculatrice, un essai des gestes, un clavier de notes, un petit jeu et des pannes provoquées
-   exprès servent d'exemples ; Reflow les pose s'ils manquent, et
-   les met à jour tant qu'ils sont restés tels quels. Un dossier que vous avez modifié n'est jamais touché.
-3. Seul ce qui a changé est recompilé. Une pièce changée est échangée sans toucher aux
-   données ; un module changé reprend de son état sauvé.
-4. Un module décrit sa fenêtre par un texte, puis la remplit à chaque image :
+## Les modules fournis
 
-   ```rust
-   noyau.decouper("colonnes(page interface 2, reglages interface 1)");
-   // et dans `dessiner` :
-   let ui = s.interface();
-   ui.curseur_entier("Pas", &mut self.pas, 1, 10);
-   if ui.bouton("Avancer") { self.valeur += self.pas; }
-   ```
+| Module | Langage | Ce qu'il fait |
+|---|---|---|
+| Calculatrice | Rust | les quatre opérations, et les calculs précédents à reprendre |
+| Éditeur | Rust | écrire du texte, et des modules que l'on compile sans quitter Reflow |
+| Explorateur | Rust | parcourir les fichiers de la tablette, les ouvrir et les ranger |
+| Minuteur | C | un compte à rebours, qui sonne même sans fenêtre |
+| Clavier de notes | Rust | un clavier de musique, à plusieurs doigts |
+| Radio | Rust | les radios d'Internet, même écran éteint |
+| L'île aux étoiles | C | un petit jeu en 3D |
+| Gestes | Rust | essayer les gestes : toucher, glisser, pincer, tourner |
+| Pannes | Rust | des pannes provoquées exprès, pour voir comment Reflow se relève |
 
-   Les fenêtres se partagent tout l'espace (Full flow) ou flottent chacune à sa place (Free
-   flow) ; le mode se choisit dans le panneau Interface. Toucher le titre d'une fenêtre, dans
-   sa barre du bas, ouvre son menu : ce qu'elle montre, la partager en deux, lui donner tout
-   l'écran, la fermer. Toutes peuvent se fermer : la maison, dans la barre du bas, rouvre
-   l'Accueil et ses modules, et en Free flow le réduit ou le ramène devant. Le geste Retour sort du plein écran. Sa
-   poignée, au coin, la redimensionne.
-5. Les états et la disposition des fenêtres sont dans `/sdcard/Reflow/espace.txt`, le compte rendu de la dernière
-   compilation dans `/sdcard/Reflow/atelier.txt`. Au lancement, les modules déjà compilés
-   reviennent seuls, avec les fenêtres laissées ouvertes.
+Ils servent aussi d'exemples. Leurs sources sont posées dans `/sdcard/Reflow/modules/` ; Reflow met
+à jour ceux qui n'ont pas été modifiés, et laisse les autres.
 
-6. Les sons des modules passent par un mixeur : le haut-parleur de la barre du bas ouvre la table
-   de mixage, avec le volume de l'ensemble, de chaque module et de ses entrées.
-7. Un module en panne n'emporte pas les autres. Si sa faute arrête Reflow, elle repart aussitôt,
-   et sa fenêtre dit ce qui s'est passé : le relancer, revenir à sa version précédente, ou le
-   fermer. S'il ne rend plus la main, Android propose de relancer Reflow sans lui.
+## Installer
 
-Le contrat entre Reflow et ses modules est décrit dans [docs/contrat.md](docs/contrat.md), avec
-l'ordre dans lequel il s'écrit. Aujourd'hui : la vie d'un
-module, ses pièces, sa fenêtre, ses éléments d'interface, ses gestes, ses images, ses sons, ses
-pannes et son applet dans la barre du bas.
+Il faut une tablette ou un téléphone arm64, sous Android 8 ou plus récent, et
+[Termux](https://f-droid.org/packages/com.termux/). Termux sert à construire l'APK et à préparer les
+outils de compilation ; Reflow n'en a plus besoin ensuite.
 
-## Construire
+**1. Construire l'APK**, dans Termux :
 
-`bash build.sh` produit `dist/reflow.apk`.
+```bash
+pkg install rust aapt apksigner zip unzip curl git openjdk-21 d8
+git clone https://github.com/s1pierro/reflow
+cd reflow
+bash build.sh install
+```
 
-Le tutoriel `docs/tutoriel.md` et la passerelle décrivent la chaîne de construction
-en prenant Templapp pour exemple ; ils valent tels quels pour Reflow.
+Le premier passage télécharge `android.jar` et crée une clé de signature dans
+`~/.android/debug.keystore`. Gardez-la : sans elle, Android refusera les mises à jour. Le
+[tutoriel](docs/tutoriel.md) explique chaque étape, avec Templapp pour exemple.
+
+**2. Préparer les outils de compilation.** Le script `passerelle/reflow-outils` réunit rustc, clang
+et lld dans `/sdcard/Reflow/outils.tar` (environ 430 Mo). Il prend ceux de Termux, qu'il faut donc y
+installer :
+
+```bash
+pkg install rust clang lld ndk-sysroot
+```
+
+Le script se lance depuis un Debian installé dans Termux, qui voit les dossiers de Termux
+([comment faire](passerelle/LISEZMOI.md)) :
+
+```bash
+bash passerelle/reflow-outils
+```
+
+**3. Au premier lancement**, accordez à Reflow l'accès à tous les fichiers. Puis, dans le panneau
+Modules, touchez « Compiler et charger » : Reflow déplie les outils dans son dossier privé et
+compile les modules. L'archive `outils.tar` peut alors être effacée.
+
+## Écrire un module
+
+Le plus court : dans l'Éditeur, menu Fichier, « Nouveau module ». À la main, un module est un
+dossier de `/sdcard/Reflow/modules/` qui contient :
+
+- `module.rs`, `module.c` ou `module.cpp` ;
+- `module.json`, facultatif : son titre, sa version, sa description, sa catégorie ;
+- `icone.svg`, facultative : son icône ;
+- `pieces/`, facultatif : des morceaux de code remplacés sans toucher aux données du module.
+
+Il décrit sa fenêtre par un texte, puis la remplit à chaque image :
+
+```rust
+noyau.decouper("colonnes(page interface 2, reglages interface 1)");
+
+// et dans `dessiner` :
+let ui = s.interface();
+ui.curseur_entier("Pas", &mut self.pas, 1, 10);
+if ui.bouton("Avancer") {
+    self.valeur += self.pas;
+}
+```
+
+Le [guide](modules/guide.md) donne un module complet en Rust et en C. Le
+[contrat](docs/contrat.md) décrit tout ce que le noyau et les modules se promettent.
+
+**Un module n'est pas isolé.** Il tourne dans Reflow, avec ses droits : tous les fichiers du
+stockage partagé, et le réseau. Ne compilez que du code en lequel vous avez confiance.
+
+## Ce que Reflow range dans `/sdcard/Reflow`
+
+| Fichier | Contenu |
+|---|---|
+| `modules/` | les sources des modules, le guide et le contrat |
+| `icones/` | les icônes, et `usages.txt` qui dit où chacune sert ; à changer librement |
+| `interface.txt` | les réglages : thème, tailles, clavier |
+| `espace.txt` | l'état des modules et la disposition des fenêtres |
+| `atelier.txt` | le compte rendu de la dernière compilation |
+
+Un script, `passerelle/reflow-pilote`, commande aussi Reflow depuis Debian : ouvrir un module,
+toucher l'écran, faire une capture. Ce pilotage est coupé tant qu'on ne l'arme pas dans le panneau
+Interface.
+
+## Licence
+
+Reflow est sous licence [PolyForm Noncommercial 1.0.0](LICENSE.md) : libre à utiliser, modifier et
+partager, sauf à des fins commerciales. Elle est tirée de
+[Templapp](https://github.com/s1pierro/templapp), un modèle d'application du même auteur.
+
+Une partie des icônes vient de collections libres, qui gardent leur propre licence : voir les
+[crédits](CREDITS.md).

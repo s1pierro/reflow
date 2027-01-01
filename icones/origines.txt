@@ -1,4 +1,5 @@
 # D'où vient chaque icône du jeu de départ : son nom dans dev-rust/icons, au nommage d'Iconify.
+# Crédits et licences : CREDITS.md.
 # « dessin » : converti du dessin que le noyau en faisait.
 types/fichier = dessin
 lieux/dossier = dessin
