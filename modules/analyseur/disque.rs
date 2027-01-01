@@ -9,6 +9,9 @@ pub const SECTEUR: usize = 2048;
 /// Au-delà, la table des fichiers est abîmée.
 const FICHIERS_MAX: usize = 20_000;
 
+/// Où l'on pose ses disques.
+const JEUX: &str = "/storage/emulated/0/Reflow/jeux";
+
 pub struct Fichier {
     /// Son chemin sur le disque : `CMR2/GAME.OVR`.
     pub nom: String,
@@ -142,5 +145,29 @@ impl Disque {
             }
         }
         Ok(())
+    }
+}
+
+/// Les disques et les exécutables de `Reflow/jeux`.
+pub fn images() -> Vec<PathBuf> {
+    let mut l = Vec::new();
+    chercher(Path::new(JEUX), 0, &mut l);
+    l.sort();
+    l
+}
+
+/// Un `.bin` ne se montre que sans `.cue`.
+fn chercher(d: &Path, fond: usize, r: &mut Vec<PathBuf>) {
+    let l: Vec<PathBuf> = fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let finit = |p: &Path, e: &str| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(e));
+    let cue = l.iter().any(|p| finit(p, "cue"));
+    for p in &l {
+        if p.is_dir() {
+            if fond < 3 {
+                chercher(p, fond + 1, r);
+            }
+        } else if ["cue", "iso", "img", "exe", "psexe"].iter().any(|e| finit(p, e)) || !cue && finit(p, "bin") {
+            r.push(p.clone());
+        }
     }
 }

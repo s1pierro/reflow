@@ -165,6 +165,26 @@ impl Instruction {
         Some(r).filter(|r| *r != 0)
     }
 
+    /// A-t-elle besoin de ce registre ?
+    pub fn lit(self, r: u8) -> bool {
+        use Op::*;
+        let (s, t) = match self.op {
+            Sll | Srl | Sra | Mtc0 | Mtc2 | Ctc2 => (false, true),
+            Lui | J | Jal | Syscall | Break | Mfhi | Mflo | Mfc0 | Rfe | Mfc2 | Cfc2 | Gte | Inconnue => (false, false),
+            Sllv | Srlv | Srav | Mult | Multu | Div | Divu | Add | Addu | Sub | Subu | And | Or | Xor | Nor | Slt | Sltu | Beq | Bne => (true, true),
+            Lwl | Lwr | Sb | Sh | Swl | Sw | Swr => (true, true),
+            _ => (true, false),
+        };
+        r != 0 && (s && self.rs() == r || t && self.rt() == r)
+    }
+
+    /// Son résultat n'arrive-t-il dans le registre qu'après l'instruction suivante, qui voit encore
+    /// l'ancienne valeur ?
+    pub fn tardive(self) -> bool {
+        use Op::*;
+        self.rt() != 0 && matches!(self.op, Lb | Lh | Lw | Lbu | Lhu | Mfc0 | Mfc2 | Cfc2)
+    }
+
     /// Réserve-t-elle de la place sur la pile, comme au début de la plupart des fonctions ?
     pub fn prologue(self) -> bool {
         matches!(self.op, Op::Addiu | Op::Addi) && self.rs() == SP && self.rt() == SP && self.nombre() < 0

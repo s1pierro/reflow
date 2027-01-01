@@ -15,8 +15,6 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
-/// Où l'on pose ses disques.
-const JEUX: &str = "/storage/emulated/0/Reflow/jeux";
 /// Combien de lignes à la fois.
 const PAGE: usize = 200;
 /// Combien d'appels un menu montre.
@@ -52,22 +50,6 @@ fn libelle(f: &Fonction) -> String {
         f.nom.clone()
     } else {
         format!("{} · {:08x}", f.nom, f.debut)
-    }
-}
-
-/// Les disques et les exécutables d'un dossier. Un `.bin` ne se montre que sans `.cue`.
-fn chercher(d: &Path, fond: usize, r: &mut Vec<PathBuf>) {
-    let l: Vec<PathBuf> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    let finit = |p: &Path, e: &str| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(e));
-    let cue = l.iter().any(|p| finit(p, "cue"));
-    for p in &l {
-        if p.is_dir() {
-            if fond < 3 {
-                chercher(p, fond + 1, r);
-            }
-        } else if ["cue", "iso", "img", "exe", "psexe"].iter().any(|e| finit(p, e)) || !cue && finit(p, "bin") {
-            r.push(p.clone());
-        }
     }
 }
 
@@ -227,9 +209,7 @@ impl Analyseur {
         if !self.message.is_empty() {
             ui.paragraphe(&self.message);
         }
-        let mut l = Vec::new();
-        chercher(Path::new(JEUX), 0, &mut l);
-        l.sort();
+        let l = disque::images();
         if l.is_empty() {
             ui.paragraphe("Posez l'image d'un disque de PlayStation, un .cue et ses .bin, dans le dossier Reflow/jeux. Ou ouvrez-la depuis l'Explorateur.");
             return;

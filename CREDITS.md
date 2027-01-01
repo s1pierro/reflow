@@ -16,6 +16,7 @@ quels ; Reflow les affiche dans la couleur du thème.
 | [Open Iconic](https://github.com/iconic/open-iconic) | Waybury (Iconic) | [MIT](licences/open-iconic.txt) | 1 |
 | [Lucide](https://github.com/lucide-icons/lucide) | Lucide Icons and Contributors | [ISC](licences/lucide.txt) | 1 |
 | [Material Icons](https://github.com/google/material-design-icons) | Google | [Apache 2.0](licences/apache-2.0.txt) | 1 |
+| [Material Design Icons](https://github.com/Templarian/MaterialDesign) | Pictogrammers | [Apache 2.0](licences/apache-2.0.txt) | 1 |
 | [Carbon](https://github.com/carbon-design-system/carbon) | IBM Corp., 2015 | [Apache 2.0](licences/apache-2.0.txt) | 1 |
 | [Font Awesome Free](https://fontawesome.com) | Fonticons, Inc. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [texte joint](licences/font-awesome.txt) | 7 |
 | [IconaMoon](https://github.com/dariushhpg1/IconaMoon) | Dariush Habibpour | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 2 |
@@ -54,6 +55,7 @@ quels ; Reflow les affiche dans la couleur du thème.
 | `modules/explorateur/icone.svg` | folder-tree | Font Awesome Free |
 | `modules/pannes/icone.svg` | fire | Font Awesome Free |
 | `modules/analyseur/icone.svg` | microchip | Font Awesome Free |
+| `modules/traducteur/icone.svg` | import-export-bold | Material Design Icons |
 | `icones/actions/arret.svg` | player-stop-fill | IconaMoon |
 | `icones/types/son.svg` | file-audio | IconaMoon |
 

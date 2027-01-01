@@ -1,0 +1,9 @@
+{
+  "titre": "Traducteur PS1",
+  "version": "1",
+  "description": "Traduire en C le code d'un jeu de PlayStation, pour que Reflow le compile.",
+  "categorie": "Outils",
+  "auteur": "",
+  "licence": "",
+  "reflow": "2.7"
+}

@@ -3,7 +3,8 @@
 //! On part de l'entrée du programme et on suit tous ses chemins : branches, appels, tables de
 //! sauts. Ce qui n'est appelé que par une adresse gardée en mémoire se retrouve ensuite, par ces
 //! adresses, puis en cherchant les débuts de fonction restés de côté. Le résultat est donc une
-//! bonne estimation, pas une certitude.
+//! bonne estimation, pas une certitude. Le module `traducteur` s'en sert aussi.
+#![allow(dead_code)]
 use crate::disque::{Disque, Fichier};
 use crate::mips::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -45,7 +46,7 @@ pub struct Fonction {
     confiees: BTreeSet<u32>,
     circuits: u8,
     /// Où arrivent ses branches.
-    reperes: BTreeSet<u32>,
+    pub reperes: BTreeSet<u32>,
 }
 
 impl Fonction {
@@ -110,7 +111,7 @@ impl<'a> Vue<'a> {
         self.ici.mot(a).or_else(|| self.tronc?.mot(a))
     }
 
-    fn lire(&self, a: u32) -> Option<Instruction> {
+    pub fn lire(&self, a: u32) -> Option<Instruction> {
         self.mot(a).map(Instruction::decoder)
     }
 
@@ -139,7 +140,7 @@ impl<'a> Vue<'a> {
     }
 
     /// La valeur d'un registre juste avant cette adresse, si elle est écrite dans le programme.
-    fn constante(&self, avant: u32, r: u8, debut: u32, fond: u8) -> Option<u32> {
+    pub fn constante(&self, avant: u32, r: u8, debut: u32, fond: u8) -> Option<u32> {
         if r == 0 {
             return Some(0);
         }
@@ -170,7 +171,7 @@ impl<'a> Vue<'a> {
     }
 
     /// Les destinations d'un saut par une table : `lw r, table(indice)`, puis `jr r`.
-    fn table(&self, saut: u32, r: u8, debut: u32) -> Option<Vec<u32>> {
+    pub fn table(&self, saut: u32, r: u8, debut: u32) -> Option<Vec<u32>> {
         let avant = |de: u32, r: u8| (1..24).map(|k| de.wrapping_sub(4 * k)).take_while(|a| *a >= debut).find_map(|a| self.lire(a).filter(|i| i.ecrit() == Some(r)).map(|i| (a, i)));
         let (a, charge) = avant(saut, r).filter(|(_, i)| i.op == Op::Lw)?;
         let (b, somme) = avant(a, charge.rs()).filter(|(_, i)| i.op == Op::Addu)?;
@@ -180,6 +181,24 @@ impl<'a> Vue<'a> {
         let n = combien.filter(|n| (1..=1024).contains(n)).unwrap_or(512) as u32;
         let t: Vec<u32> = (0..n).map_while(|k| self.mot(base.wrapping_add(4 * k))).take_while(|c| c % 4 == 0 && self.ici.contient(*c) && c.abs_diff(saut) < 0x1_0000).collect();
         Some(t).filter(|t| !t.is_empty())
+    }
+
+    /// Ce saut est-il un retour ? Une fonction peut garder son adresse de retour dans un autre
+    /// registre que `ra`, et revenir par là.
+    pub fn retour(&self, a: u32, r: u8, debut: u32) -> bool {
+        let (mut garde, mut perdu) = (false, false);
+        for i in (debut..a).step_by(4).filter_map(|x| self.lire(x)) {
+            let copie = match i.op {
+                Op::Addu | Op::Or => i.rs() == RA && i.rt() == 0 || i.rs() == 0 && i.rt() == RA,
+                Op::Addiu | Op::Ori => i.rs() == RA && i.nombre() == 0,
+                _ => false,
+            };
+            if i.ecrit() == Some(r) {
+                garde = copie && !perdu;
+            }
+            perdu |= i.ecrit() == Some(RA) || matches!(i.op, Op::Jal | Op::Jalr | Op::Bltzal | Op::Bgezal);
+        }
+        garde
     }
 
     /// Suit tous les chemins d'une fonction.
@@ -232,6 +251,7 @@ impl<'a> Vue<'a> {
                         break;
                     }
                     Suite::SautRegistre(RA) => break,
+                    Suite::SautRegistre(r) if self.retour(a, r, debut) => break,
                     Suite::SautRegistre(r) => {
                         match self.constante(a, r, debut, 0) {
                             // Le système de la console s'appelle par trois adresses fixes
