@@ -9,7 +9,9 @@
  *
  * La console arrondit la place de chaque coin, et les formes tremblent quand elles bougent. Le
  * calcul 3D note donc ici la place exacte à côté de l'arrondie, et le tracé la retrouve par elle :
- * deux formes qui partagent un coin retrouvent la même, et restent jointes. */
+ * deux formes qui partagent un coin retrouvent la même, et restent jointes. La profondeur du coin est
+ * notée aussi : la console ne s'en sert pas pour les textures, qui ondulent ; ici elles suivent la
+ * perspective. */
 #define OUVRIERS 6
 /* En mots ; une puissance de deux */
 #define FILE_ (1u << 20)
@@ -24,13 +26,17 @@
 #define MEMOIRE 3
 /* Plus loin de l'arrondie, en points, ce n'est plus un arrondi */
 #define ECART 8
+/* En deçà de ce rapport entre ses coins, la profondeur d'une forme ne change rien de visible */
+#define RELIEF 1.01f
 
-enum { G_FORME, G_EXACTE, G_TRAIT, G_REGLAGE, G_REMPLIR, G_COPIER, G_RECU, G_REGARDER, G_PHOTO, G_TOUT };
+enum { G_FORME, G_EXACTE, G_PROFONDE, G_TRAIT, G_REGLAGE, G_REMPLIR, G_COPIER, G_RECU, G_REGARDER, G_PHOTO, G_TOUT };
 
 typedef struct { int32_t x1, y1, x2, y2; } Cadre;
 
-/* `place` : l'arrondie. Les écarts sont en 256es de point. */
-typedef struct { uint32_t place, photo; int16_t x, y; } Exact;
+/* `place` : l'arrondie. Les écarts sont en 256es de point. `proches` : l'inverse de la profondeur, de
+ * la dernière notée à la plus ancienne ; plusieurs objets peuvent passer par le même point. */
+#define OBJETS 3
+typedef struct { uint32_t place; int16_t x, y; float proches[OBJETS]; uint32_t photos[OBJETS]; } Exact;
 
 typedef struct Grand Grand;
 typedef struct { Grand *g; pthread_t fil; uint32_t rang, reglages[8]; _Atomic uint32_t lu; } Ouvrier;
@@ -142,39 +148,88 @@ static void grand_texture(Grand *g, const uint32_t *e, uint32_t page, uint32_t p
 static Exact *grand_exact(Grand *g, uint32_t place) { return &g->exacts[(place >> 16 & (IH - 1)) * IL + (place & (IL - 1))]; }
 
 /* Un coin vient d'être calculé : sa place arrondie, et l'exacte. Hors de portée, rien n'est exact. */
-static void grand_noter(Grand *g, uint32_t place, double x, double y) {
+static void grand_noter(Grand *g, uint32_t place, double x, double y, double fond) {
     place &= 0x07ff07ff;
     Exact *e = grand_exact(g, place);
     x -= t_11bits(place);
     y -= t_11bits(place >> 16);
     if (!(fabs(x) < ECART && fabs(y) < ECART)) {
-        if (e->place == place) e->photo = g->demandees - MEMOIRE - 1;
+        if (e->place == place) e->photos[0] = g->demandees - MEMOIRE - 1;
         return;
     }
-    *e = (Exact){ place, g->demandees, (int16_t)lrint(x * 256), (int16_t)lrint(y * 256) };
+    const float p = (float)(1 / fond);
+    int k = 0;
+    if (e->place != place) for (int q = 0; q < OBJETS; q++) e->photos[q] = g->demandees - MEMOIRE - 1;
+    /* Le même coin revient souvent : il reprend sa ligne. Un autre prend celle du plus ancien. */
+    while (k < OBJETS - 1 && !(fabsf(e->proches[k] - p) < p * 0.01f)) k++;
+    for (; k; k--) {
+        e->proches[k] = e->proches[k - 1];
+        e->photos[k] = e->photos[k - 1];
+    }
+    e->proches[0] = p;
+    e->photos[0] = g->demandees;
+    e->place = place;
+    e->x = (int16_t)lrint(x * 256);
+    e->y = (int16_t)lrint(y * 256);
+}
+
+/* Parmi les profondeurs possibles de chaque coin, celles qui vont ensemble : les moins éloignées les
+ * unes des autres. Rend la plus lointaine et la plus proche. */
+static void grand_choisir(const Grand *g, const Exact *const *coins, uint32_t n, float *proches, float *loin, float *pres) {
+    *loin = 1;
+    *pres = INFINITY;
+    for (uint32_t a = 0; a < n; a++) for (int b = 0; b < OBJETS; b++) {
+        /* Si celle-ci était la plus lointaine */
+        if (g->demandees - coins[a]->photos[b] > MEMOIRE) continue;
+        const float bas = coins[a]->proches[b];
+        float haut = bas, choix[4] = { 0 };
+        for (uint32_t k = 0; k < n && haut < INFINITY; k++) {
+            float c = INFINITY;
+            for (int q = 0; q < OBJETS; q++) {
+                const float p = coins[k]->proches[q];
+                if (g->demandees - coins[k]->photos[q] <= MEMOIRE && p >= bas && p < c) c = p;
+            }
+            choix[k] = c;
+            haut = fmaxf(haut, c);
+        }
+        if (haut / bas >= *pres / *loin) continue;
+        *loin = bas;
+        *pres = haut;
+        memcpy(proches, choix, sizeof choix);
+    }
 }
 
 static void grand_polygone(Grand *g, const uint32_t *e, const uint32_t *m, uint32_t n) {
     const uint32_t op = m[0] >> 24, coins = op & 8 ? 4 : 3, texture = op >> 2 & 1, pas = 1 + texture + (op >> 4 & 1);
     Cadre c = { 4096, 4096, -4096, -4096 }, t = { 255, 255, 0, 0 };
     uint32_t ecarts[4] = { 0 };
-    bool exact = false;
+    bool exact = false, profonde = texture;
+    float proches[4] = { 0 }, loin = 1, pres = 1;
+    const Exact *connus[4];
     for (uint32_t k = 0; k < coins; k++) {
         const uint32_t v = m[1 + k * pas], s = texture ? m[2 + k * pas] : 0;
         const int32_t x = t_11bits(v) + t_11bits(e[5]), y = t_11bits(v >> 16) + t_11bits(e[5] >> 11), u = (int32_t)(s & 255), w = (int32_t)(s >> 8 & 255);
         const Exact *f = grand_exact(g, v);
-        if (f->place == (v & 0x07ff07ff) && g->demandees - f->photo <= MEMOIRE) {
+        if (f->place == (v & 0x07ff07ff) && g->demandees - f->photos[0] <= MEMOIRE) {
             ecarts[k] = (uint16_t)f->x | (uint32_t)(uint16_t)f->y << 16;
             exact = true;
-        }
+            connus[k] = f;
+        } else profonde = false;
         c = (Cadre){ x < c.x1 ? x : c.x1, y < c.y1 ? y : c.y1, x > c.x2 ? x : c.x2, y > c.y2 ? y : c.y2 };
         t = (Cadre){ u < t.x1 ? u : t.x1, w < t.y1 ? w : t.y1, u > t.x2 ? u : t.x2, w > t.y2 ? w : t.y2 };
     }
     if (texture) grand_texture(g, e, m[2 + pas] >> 16, m[2] >> 16, t.x1, t.y1, t.x2, t.y2);
     if (exact) {
-        grand_ouvrir(g, G_EXACTE, n + 4);
+        if (profonde) grand_choisir(g, connus, coins, proches, &loin, &pres);
+        profonde = profonde && pres > loin * RELIEF;
+        grand_ouvrir(g, profonde ? G_PROFONDE : G_EXACTE, n + (profonde ? 8 : 4));
         for (uint32_t k = 0; k < n; k++) grand_mot(g, m[k]);
         for (uint32_t k = 0; k < 4; k++) grand_mot(g, ecarts[k]);
+        if (profonde) for (uint32_t k = 0; k < 4; k++) {
+            uint32_t v;
+            memcpy(&v, &proches[k], 4);
+            grand_mot(g, v);
+        }
         grand_fermer(g);
         c = (Cadre){ c.x1 - ECART, c.y1 - ECART, c.x2 + ECART, c.y2 + ECART };
     } else grand_mots(g, G_FORME, m, n);
@@ -347,14 +402,15 @@ static void grand_faire(Grand *g, Ouvrier *o, uint32_t sorte, uint32_t ou, uint3
     /* Ses réglages lui reviendront avec la prochaine toile, seul moment où l'équipe change */
     if (sorte <= G_REMPLIR && (int32_t)o->rang >= equipe) return;
     const Toile t = { g->points, g->fond, o->reglages, (int32_t)o->rang, equipe, g->fois };
-    uint32_t m[16] = { 0 };
-    for (uint32_t k = 0; k < n && k < 16; k++) m[k] = g->file[(ou + k) & (FILE_ - 1)];
+    uint32_t m[20] = { 0 };
+    for (uint32_t k = 0; k < n && k < 20; k++) m[k] = g->file[(ou + k) & (FILE_ - 1)];
     switch (sorte) {
     case G_FORME:
-        if (m[0] >> 29 == 1) tracer_polygone(&t, m, NULL);
+        if (m[0] >> 29 == 1) tracer_polygone(&t, m, NULL, NULL);
         else tracer_rectangle(&t, m);
         break;
-    case G_EXACTE: tracer_polygone(&t, m, m + n - 4); break;
+    case G_EXACTE: tracer_polygone(&t, m, m + n - 4, NULL); break;
+    case G_PROFONDE: tracer_polygone(&t, m, m + n - 8, m + n - 4); break;
     case G_TRAIT: {
         Coin a = { 0 }, b = { 0 };
         t_teinte(&a, m[1]);

@@ -3,8 +3,8 @@
  * Il se fait sur une « toile » : la mémoire d'image de la console, ou la même en plusieurs fois plus
  * large et plus haut (`grand.c`), où chaque point d'origine devient un carré de points. */
 
-/* `fx`, `fy` : la place en 128es de point, pour la haute définition */
-typedef struct { int32_t x, y, r, v, b, u, w, fx, fy; } Coin;
+/* `fx`, `fy` : la place en 128es de point, pour la haute définition. `p` : l'inverse de la profondeur. */
+typedef struct { int32_t x, y, r, v, b, u, w, fx, fy; float p; } Coin;
 
 /* Où l'on trace, et les réglages du moment. `textures` est toujours à la taille d'origine. À
  * plusieurs, chacun ne trace que ses bandes de 16 lignes. */
@@ -202,8 +202,35 @@ static inline int32_t t_bord_fin(const Coin *a, const Coin *b, int32_t y) {
     return t_plafond((int64_t)(b->fx - a->fx) * (y * 128 + 64 - a->fy) + (a->fx - 64) * h, 128 * h);
 }
 
-/* `exact` : au moins un de ses coins n'est pas arrondi */
-static void tracer_triangle_fin(const Trace *t, const Coin *a, const Coin *b, const Coin *c, bool exact) {
+/* Une ligne dont la texture suit la perspective : la place dans la texture ne change pas du même
+ * pas partout. Elle est calculée tous les quelques points, et va tout droit entre deux. */
+static void t_ligne_profonde(const Trace *t, int32_t y, int32_t x1, int32_t x2, uint32_t v[5], const uint32_t pas[5], const double q[3], const double qx[3], const int32_t bornes[4]) {
+    const int32_t n = 4 * t->fois;
+    uint32_t p[5] = { pas[0], pas[1], pas[2] };
+    int32_t ici[2], la[2];
+#define PLACE(vers, k) do { \
+        const double z = 65536 / (q[0] + qx[0] * (k)); \
+        vers[0] = borner((int32_t)((q[1] + qx[1] * (k)) * z) + 32768, bornes[0], bornes[1]); \
+        vers[1] = borner((int32_t)((q[2] + qx[2] * (k)) * z) + 32768, bornes[2], bornes[3]); \
+    } while (0)
+    PLACE(ici, 0);
+    for (int32_t x = x1; x <= x2; x += n) {
+        const int32_t f = x + n - 1 < x2 ? x + n - 1 : x2, l = x + n <= x2 ? n : f - x;
+        PLACE(la, x - x1 + l);
+        v[3] = (uint32_t)ici[0];
+        v[4] = (uint32_t)ici[1];
+        p[3] = l ? (uint32_t)((la[0] - ici[0]) / l) : 0;
+        p[4] = l ? (uint32_t)((la[1] - ici[1]) / l) : 0;
+        t_ligne(t, y, x, f, v, p);
+        for (int k = 0; k < 3; k++) v[k] += pas[k] * (uint32_t)n;
+        ici[0] = la[0];
+        ici[1] = la[1];
+    }
+#undef PLACE
+}
+
+/* `exact` : au moins un de ses coins n'est pas arrondi. `profond` : la profondeur de tous est connue. */
+static void tracer_triangle_fin(const Trace *t, const Coin *a, const Coin *b, const Coin *c, bool exact, bool profond) {
     /* La console renonce aux formes trop grandes : c'est elle qui juge, sur ses coins à elle */
     if (grand3(a->y, b->y, c->y) - petit3(a->y, b->y, c->y) > 511 * t->fois || grand3(a->x, b->x, c->x) - petit3(a->x, b->x, c->x) > 1023 * t->fois) return;
     const Coin *x;
@@ -224,6 +251,14 @@ static void tracer_triangle_fin(const Trace *t, const Coin *a, const Coin *b, co
      * en tient compte. Si tous le sont, le milieu du carré prend la couleur du point d'origine. */
     const double decale = exact ? 0.5 : -(t->fois - 1) / 2.0;
     const int32_t u1 = petit3(a->u, b->u, c->u) * 65536, u2 = grand3(a->u, b->u, c->u) * 65536 + 65535, w1 = petit3(a->w, b->w, c->w) * 65536, w2 = grand3(a->w, b->w, c->w) * 65536 + 65535;
+    /* À l'écran, l'inverse de la profondeur change du même pas partout, et la texture multipliée par lui aussi */
+    double qx[3] = { 0 }, qy[3] = { 0 };
+    const double QA[3] = { a->p, (double)a->u * a->p, (double)a->w * a->p }, QB[3] = { b->p, (double)b->u * b->p, (double)b->w * b->p }, QC[3] = { c->p, (double)c->u * c->p, (double)c->w * c->p };
+    if (profond) for (int n = 0; n < 3; n++) {
+        qx[n] = ((QB[n] - QA[n]) * (c->fy - a->fy) - (QC[n] - QA[n]) * (b->fy - a->fy)) * 128 / (double)aire;
+        qy[n] = ((QC[n] - QA[n]) * (b->fx - a->fx) - (QB[n] - QA[n]) * (c->fx - a->fx)) * 128 / (double)aire;
+    }
+    const float loin = fminf(a->p, fminf(b->p, c->p)), pres = fmaxf(a->p, fmaxf(b->p, c->p));
     const bool coude = aire < 0;
     int32_t debut = t_plafond(a->fy - 64, 128), fin = t_plafond(c->fy - 64, 128) - 1;
     if (debut < t->haut) debut = t->haut;
@@ -241,6 +276,15 @@ static void tracer_triangle_fin(const Trace *t, const Coin *a, const Coin *b, co
         uint32_t v[5];
         const double ex = x1 + decale - a->fx / 128.0, ey = y + decale - a->fy / 128.0;
         for (int n = 0; n < 5; n++) v[n] = (uint32_t)(int64_t)(A[n] * 65536.0 + 32768 + dx[n] * ex + dy[n] * ey);
+        if (profond) {
+            double q[3];
+            for (int n = 0; n < 3; n++) q[n] = QA[n] + qx[n] * ex + qy[n] * ey;
+            /* Au bord, un point peut tomber juste à côté de la forme : jamais plus près ni plus loin que ses coins */
+            if (q[0] >= loin * 0.5f && q[0] + qx[0] * (x2 - x1) >= loin * 0.5f && q[0] <= pres * 2 && q[0] + qx[0] * (x2 - x1) <= pres * 2) {
+                t_ligne_profonde(t, y, x1, x2, v, pas, q, qx, (const int32_t[]){ u1, u2, w1, w2 });
+                continue;
+            }
+        }
         /* Au bord d'une forme, un point peut tomber hors de sa texture : il prend celui d'à côté */
         if (t->texture) {
             while (x1 < x2 && ((int32_t)v[3] < u1 || (int32_t)v[3] > u2 || (int32_t)v[4] < w1 || (int32_t)v[4] > w2)) {
@@ -275,8 +319,9 @@ static void t_place(const Toile *o, Coin *c, uint32_t v) {
     c->y = (t_11bits(v >> 16) + t_11bits(o->reglages[5] >> 11)) * o->fois;
 }
 
-/* `ecarts` : ce que l'arrondi a retiré à chaque coin, ou NULL */
-static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *ecarts) {
+/* `ecarts` : ce que l'arrondi a retiré à chaque coin, ou NULL. `proches` : l'inverse de la
+ * profondeur de chacun, ou NULL. */
+static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *ecarts, const uint32_t *proches) {
     const uint32_t op = m[0] >> 24;
     const int combien = op & 8 ? 4 : 3;
     const bool lisse = op & 16, texture = op & 4;
@@ -288,6 +333,7 @@ static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *e
         t_place(o, &c[n], *m++);
         c[n].fx = c[n].x * 128 + (ecarts ? (int16_t)ecarts[n] * o->fois / 2 : 0);
         c[n].fy = c[n].y * 128 + (ecarts ? (int16_t)(ecarts[n] >> 16) * o->fois / 2 : 0);
+        if (proches) memcpy(&c[n].p, &proches[n], 4);
         if (!texture) continue;
         c[n].u = *m & 255;
         c[n].w = *m >> 8 & 255;
@@ -299,7 +345,7 @@ static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *e
     Trace t = tracer_regler(o, op, palette);
     t.trame = o->reglages[1] >> 9 & 1 && (lisse || (texture && !t.brute));
     for (int n = 0; n < combien - 2; n++) {
-        if (t.fois > 1) tracer_triangle_fin(&t, &c[n], &c[n + 1], &c[n + 2], ecarts);
+        if (t.fois > 1) tracer_triangle_fin(&t, &c[n], &c[n + 1], &c[n + 2], ecarts, proches);
         else tracer_triangle(&t, &c[n], &c[n + 1], &c[n + 2]);
     }
 }
