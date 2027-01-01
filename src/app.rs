@@ -21,6 +21,7 @@ use crate::son;
 use crate::ui::{id, sub_id, Id};
 use crate::widgets::{Body, Cx, Entete, Icon, Scrolls, Theme, ACCENTS};
 use std::path::PathBuf;
+use std::time::Instant;
 
 /// Les panneaux de l'application.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -81,6 +82,8 @@ pub struct App {
     pub dossier: Option<PathBuf>,
     /// Le dossier privé de l'application, et l'atelier qui y compile les modules.
     pub interne: Option<PathBuf>,
+    /// Le dossier dont les icônes sont lues, et la dernière fois qu'on l'a regardé.
+    icones: (PathBuf, Option<Instant>),
     pub atelier: Atelier,
     /// Les modules chargés et leurs exemplaires.
     pub noyau: Noyau,
@@ -149,6 +152,7 @@ impl App {
             fichier_reglages: None,
             dossier: None,
             interne: None,
+            icones: Default::default(),
             atelier: Atelier::default(),
             noyau: Noyau::default(),
             fenetres: Fenetres::default(),
@@ -306,10 +310,15 @@ impl App {
     }
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
+        self.suivre_icones();
         cx.text.renouveler();
         cx.theme = self.theme;
         cx.ui.reglages_gestes = self.gestes;
         self.mettre_en_place();
+        // Une fenêtre fermée ne laisse pas son défilement à celle qui prendra son numéro
+        for f in std::mem::take(&mut self.noyau.fermees) {
+            cx.ui.oublier(f, &mut self.scrolls);
+        }
         // La barre de l'application, tout en bas
         // Une fenêtre en plein écran la cache, et les panneaux aussi : ils reviennent après elle
         let plein = self.fenetres.plein();
@@ -580,6 +589,15 @@ impl App {
     /// Où l'atelier travaille ; rien tant qu'Android n'a pas donné les dossiers.
     pub fn lieux(&self) -> Option<Lieux> {
         Some(Lieux { interne: self.interne.clone()?, programmes: crate::atelier::dossier_programmes()?, partage: self.dossier.clone()? })
+    }
+
+    /// Les icônes du dossier de Reflow ; il change quand l'accès aux fichiers est donné.
+    fn suivre_icones(&mut self) {
+        let (Some(partage), Some(interne)) = (&self.dossier, &self.interne) else { return };
+        if self.icones.0 != *partage {
+            self.icones = (partage.clone(), None);
+        }
+        crate::icones::suivre(partage, interne, &mut self.icones.1);
     }
 
     /// Tous les modules, ou un seul.

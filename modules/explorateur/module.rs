@@ -7,6 +7,7 @@
 #[path = "../contrat.rs"]
 mod contrat;
 use contrat::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -56,14 +57,22 @@ const ACTIONS: [&str; 4] = ["Copier", "Déplacer", "Renommer", "Supprimer"];
 struct Entree {
     nom: OsString,
     dossier: bool,
-    /// Lues seulement pour trier.
-    taille: u64,
+    /// Lue quand sa ligne se montre, ou pour trier.
+    taille: Cell<Option<u64>>,
     date: Option<SystemTime>,
 }
 
 impl Entree {
     fn dit(&self) -> String {
         self.nom.to_string_lossy().into_owned()
+    }
+
+    /// Sa taille, pour un fichier. `p` : son chemin.
+    fn pese(&self, p: &Path) -> String {
+        if self.taille.get().is_none() && !self.dossier {
+            self.taille.set(fs::metadata(p).ok().map(|m| m.len()));
+        }
+        self.taille.get().filter(|_| !self.dossier).map_or(String::new(), taille)
     }
 }
 
@@ -405,7 +414,7 @@ impl Explorateur {
                     }
                     let dossier = e.file_type().is_ok_and(|t| t.is_dir());
                     let m = if self.tri > 0 { e.metadata().ok() } else { None };
-                    self.entrees.push(Entree { nom, dossier, taille: m.as_ref().map_or(0, |m| m.len()), date: m.and_then(|m| m.modified().ok()) });
+                    self.entrees.push(Entree { nom, dossier, taille: Cell::new(m.as_ref().map(|m| m.len())), date: m.and_then(|m| m.modified().ok()) });
                 }
             }
         }
@@ -688,7 +697,9 @@ impl Explorateur {
                 genre = Some(e.dossier);
                 ui.section(if e.dossier { "Dossiers" } else { "Fichiers" });
             }
-            if ui.ligne(&e.dit(), !e.dossier && self.choisi.as_ref() == Some(&e.nom)) {
+            let p = self.dossier.join(&e.nom);
+            let icone = self.noyau.icone_de(&p.to_string_lossy(), e.dossier);
+            if ui.ligne_icone(&icone, &e.dit(), &e.pese(&p), !e.dossier && self.choisi.as_ref() == Some(&e.nom)) {
                 touche = Some((e.nom.clone(), e.dossier));
             }
             vues += 1;
@@ -762,7 +773,7 @@ impl Explorateur {
 impl Module for Explorateur {
     const NOM: &'static str = "explorateur";
     const TITRE: &'static str = "Explorateur";
-    const VERSION: &'static str = "2";
+    const VERSION: &'static str = "3";
 
     fn creer(noyau: Noyau, etat: &Etat) -> Option<Explorateur> {
         let racine = Path::new(RACINE);

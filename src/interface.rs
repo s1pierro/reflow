@@ -144,26 +144,6 @@ impl Dessin<'_, '_> {
     }
 }
 
-pub fn icone(nom: &str) -> Icon {
-    match nom {
-        "liste" => Icon::List,
-        "reglages" => Icon::Sliders,
-        "fermer" => Icon::Close,
-        "menu" => Icon::Menu,
-        "plus" => Icon::Plus,
-        "dossier" => Icon::Dossier,
-        "fichier" => Icon::Fichier,
-        "haut" => Icon::Haut,
-        "modules" => Icon::Pixels,
-        "horloge" => Icon::Horloge,
-        "lecture" => Icon::Lecture,
-        "pause" => Icon::Pause,
-        "son" => Icon::Son,
-        "muet" => Icon::Muet,
-        _ => Icon::Help,
-    }
-}
-
 /// Le nombre de décimales d'un curseur : assez pour une centaine de crans, pas plus que le
 /// doigt ne sait viser.
 fn decimales(min: f64, max: f64) -> usize {
@@ -211,7 +191,7 @@ extern "C" fn bouton(s: *const TableSurface, libelle: Texte) -> bool {
 
 extern "C" fn bouton_icone(s: *const TableSurface, nom: Texte, libelle: Texte) -> bool {
     avec(s, false, |d| {
-        let i = icone(&unsafe { nom.lire() });
+        let i = Icon::nommee(&unsafe { nom.lire() });
         poser_bouton(d, Some(i), libelle)
     })
 }
@@ -320,6 +300,17 @@ extern "C" fn ligne(s: *const TableSurface, libelle: Texte, choisie: bool) -> bo
         let l = unsafe { libelle.lire() };
         let (k, y) = (d.id("ligne", &l), d.corps.y);
         let touche = d.cx.row(&mut d.corps, k, &l, None, choisie);
+        d.noter("ligne", &l, y);
+        touche
+    })
+}
+
+extern "C" fn ligne_icone(s: *const TableSurface, icone: Texte, libelle: Texte, detail: Texte, choisie: bool) -> bool {
+    avec(s, false, |d| {
+        let (i, l, t) = unsafe { (icone.lire(), libelle.lire(), detail.lire()) };
+        let (k, y) = (d.id("ligne", &l), d.corps.y);
+        let i = (!i.is_empty()).then(|| Icon::nommee(&i));
+        let touche = d.cx.row_icone(&mut d.corps, k, i, &l, &t, choisie);
         d.noter("ligne", &l, y);
         touche
     })
@@ -508,6 +499,7 @@ pub static TABLE: TableInterface = TableInterface {
     grand_texte,
     texte_long,
     texte_aller,
+    ligne_icone,
 };
 
 /// Dessine la surface `nom` dans `r` : `appel` la prête au module, qui la remplit. Rend ses

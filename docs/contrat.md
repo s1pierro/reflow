@@ -335,6 +335,7 @@ la même signature : chaque exemplaire reçoit la sienne.
 - **Depuis la 1.0** : rangée, champ de texte, menu, question à confirmer.
 - **Depuis la 1.4** : grand texte.
 - **Depuis la 1.9** : texte long.
+- **Depuis la 2.3** : ligne avec icône et détail.
 
 ### Ce qui s'ajoute à la 1.0
 
@@ -838,6 +839,34 @@ typedef struct {
 } ReflowAtelier;
 ```
 
+## 12. Les icônes
+
+Une icône est un fichier SVG de `Reflow/icones`, rangé par usage comme dans Gnome : `actions`,
+`types`, `lieux`, `etats`, `modules`. Son nom est son chemin sans `.svg` : `actions/copier`.
+
+- **`usages.txt`** dit laquelle sert à quoi : le type d'un fichier d'après son nom
+  (`[extensions]`), l'icône d'un type (`[types]`, du plus précis au plus général : `text/x-rust`,
+  `text/*`, `*`), d'un dossier (`[lieux]`), d'un bouton (`[actions]`), d'un module (`[modules]`).
+- **Sans ligne dans ce fichier**, un usage trouve l'icône du même nom, dans `actions`, `lieux` puis
+  `etats`. Sans fichier non plus, Reflow la dessine si elle la connaît ; sinon, c'est un point
+  d'interrogation.
+- **Une seule couleur**, celle du thème. Les couleurs et les animations du fichier ne comptent pas.
+- **Un module** garde sa mosaïque tant qu'aucune icône n'est à son nom.
+- **Un changement se voit en quelques secondes**, dans toutes les fenêtres, sans APK ni
+  compilation.
+- **Le jeu de départ** vient avec Reflow. Une nouvelle version ne remplace que les fichiers restés
+  tels qu'elle les avait posés, et ne remet pas ceux qu'on a effacés.
+
+La pièce du système `reflow.icones` donne l'icône d'un fichier ou d'un dossier, sans l'ouvrir.
+L'interface commune gagne `ligne_icone`, une ligne avec une icône devant et un détail à droite.
+
+```c
+typedef struct {
+    uint32_t contrat, taille;
+    void (*fichier)(const ReflowNoyau *noyau, ReflowTexte chemin, bool dossier, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+} ReflowIcones;
+```
+
 ## L'ordre d'écriture
 
 Une version par étape, chacune essayée sur la tablette avant la suivante. Jusqu'à la 1.0, le
@@ -865,5 +894,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.0 | 10 | ouvrir un fichier avec un autre module ; coller depuis le clavier | de l'explorateur à l'éditeur |
 | 2.1 | suite du 3 | un texte long qui prend toute la place va jusqu'aux bords ; le clavier flottant laisse de la place à la barre Couper, Copier, Coller, et la ligne touchée ne saute plus | l'éditeur, sans zone morte |
 | 2.2 | 11 | compiler un module depuis un autre, et lire ses erreurs ; placer le curseur d'un texte long | écrire un module sans quitter l'éditeur |
+| 2.3 | 12 | les icônes en fichiers et leurs usages ; une ligne avec icône et détail ; une fenêtre fermée n'a plus de défilement à laisser à la suivante | changer une icône, l'explorateur |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

@@ -179,6 +179,8 @@ pub struct Ui {
     pub saisie: Saisie,
     /// Les textes longs : leur curseur, leur défilement, leur découpage.
     pub longs: HashMap<Id, crate::texte_long::Etat>,
+    /// Les surfaces déjà dessinées, et l'exemplaire de chacune.
+    pub surfaces: HashMap<Id, Id>,
     pub dessus: crate::dessus::Etat,
     /// Le cadre de la fenêtre qui se dessine, en Free flow : rien n'en sort (`Cx::clip`).
     pub socle: Option<Rect>,
@@ -212,6 +214,7 @@ impl Ui {
             agite: false,
             saisie: Saisie::default(),
             longs: HashMap::new(),
+            surfaces: HashMap::new(),
             dessus: Default::default(),
             socle: None,
             appuis: Vec::new(),
@@ -563,6 +566,18 @@ impl Ui {
         self.moteurs.retain(|id, m| m.apercu().is_some() || zones.iter().any(|r| r.id == *id));
         // Un texte long qui n'est plus dessiné ne garde que sa place
         self.longs.iter_mut().filter(|(id, _)| !zones.iter().any(|r| r.id == **id)).for_each(|(_, e)| e.alleger());
+    }
+
+    /// Oublie où en étaient les surfaces d'un exemplaire fermé.
+    pub fn oublier(&mut self, exemplaire: Id, defilements: &mut crate::widgets::Scrolls) {
+        let (surfaces, longs) = (&mut self.surfaces, &mut self.longs);
+        surfaces.retain(|s, e| {
+            if *e == exemplaire {
+                defilements.remove(s);
+                longs.retain(|_, t| t.surface != *s);
+            }
+            *e != exemplaire
+        });
     }
 }
 

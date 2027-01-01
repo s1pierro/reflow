@@ -159,6 +159,7 @@ valeur vient de changer.
 | `grand_texte` | un résultat, une heure : ce qui se lit de loin, à gauche, au centre ou à droite |
 | `bouton`, `bouton_icone` | une action |
 | `ligne` | une ligne de liste, choisie ou non |
+| `ligne_icone` | la même, avec une icône devant et un détail à droite |
 | `interrupteur` | oui ou non |
 | `onglets`, `menu` | un choix : tous visibles, ou dans une liste qui se déplie |
 | `curseur`, `curseur_entier` | une valeur entre deux bornes |
@@ -212,6 +213,19 @@ Un autre module peut faire de même : `noyau.module_de(&chemin)` rend le module 
 `noyau.compiler(&module)` le compile, en réponse à une touche, et `noyau.compilation(&module)` dit
 où il en est, avec ses erreurs. `ui.texte_aller(debut, fin)`, juste avant `texte_long`, y place le
 curseur. En C, `reflow_atelier(noyau)` et `ui->texte_aller`.
+
+## Les icônes
+
+Elles sont dans `Reflow/icones`, en SVG, et `usages.txt` dit laquelle sert à quoi. Un module donne
+un usage, `enregistrer`, ou un nom, `actions/copier` :
+
+```rust
+ui.bouton_icone("enregistrer", "Enregistrer");
+let icone = noyau.icone_de("/storage/emulated/0/Music/chant.mp3", false);
+ui.ligne_icone(&icone, "chant.mp3", "4,2 Mo", false);
+```
+
+Pour donner une icône à votre module, posez-la dans `Reflow/icones/modules`, à son nom.
 
 ## Continuer sans fenêtre
 

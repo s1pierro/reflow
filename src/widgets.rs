@@ -2,6 +2,7 @@
 //! listes défilantes. Mode immédiat : chaque image redécrit l'interface.
 
 use crate::draw::{Color, DrawList, Rect};
+use crate::icones;
 use crate::text::Text;
 use crate::ui::{sub_id, Id, Sense, Ui};
 use std::collections::HashMap;
@@ -131,6 +132,54 @@ pub enum Icon {
     /// Un haut-parleur, et le même barré d'une croix.
     Son,
     Muet,
+    /// Celle d'un fichier de `Reflow/icones`, par son rang.
+    Svg(u32),
+}
+
+/// Celles que le noyau sait dessiner, et l'usage qui leur donne un autre dessin.
+const NOMS_ICONES: [(&str, Icon); 24] = [
+    ("liste", Icon::List),
+    ("reglages", Icon::Sliders),
+    ("aide", Icon::Help),
+    ("fermer", Icon::Close),
+    ("menu", Icon::Menu),
+    ("plus", Icon::Plus),
+    ("majuscule", Icon::Maj),
+    ("effacer", Icon::Effacer),
+    ("entree", Icon::Entree),
+    ("baisser", Icon::Baisser),
+    ("coller", Icon::Coller),
+    ("dossier", Icon::Dossier),
+    ("fichier", Icon::Fichier),
+    ("haut", Icon::Haut),
+    ("modules", Icon::Pixels),
+    ("maison", Icon::Maison),
+    ("scinder-colonnes", Icon::ScinderColonnes),
+    ("scinder-lignes", Icon::ScinderLignes),
+    ("plein-ecran", Icon::PleinEcran),
+    ("horloge", Icon::Horloge),
+    ("lecture", Icon::Lecture),
+    ("pause", Icon::Pause),
+    ("son", Icon::Son),
+    ("muet", Icon::Muet),
+];
+
+impl Icon {
+    /// L'icône que demande un module : d'abord un fichier, puis le dessin du noyau, sinon un
+    /// point d'interrogation.
+    pub fn nommee(nom: &str) -> Icon {
+        let dessin = || NOMS_ICONES.iter().find(|n| n.0 == nom).map_or(Icon::Help, |n| n.1);
+        icones::nommee(nom).map_or_else(dessin, Icon::Svg)
+    }
+
+    /// Le fichier qui la remplace.
+    fn fichier(self) -> Option<u32> {
+        match self {
+            Icon::Svg(i) => Some(i),
+            Icon::Module(m) => icones::module(m),
+            i => icones::nommee(NOMS_ICONES.iter().find(|n| n.1 == i)?.0),
+        }
+    }
 }
 
 /// Ce que montre la ligne d'une rubrique, en plus du chevron.
@@ -325,7 +374,12 @@ impl Cx<'_> {
         let (cx, cy, u) = (r.cx(), r.cy(), r.w.min(r.h) / 24.0);
         let t = 2.2 * u;
         let p = |x: f32, y: f32| [cx + x * u, cy + y * u];
+        if icon.fichier().is_some_and(|i| self.text.icone(self.dl, r, i, color)) {
+            return;
+        }
         match icon {
+            // Son fichier vient de disparaître
+            Icon::Svg(_) => {}
             Icon::List => {
                 for y in [-6.0, 0.0, 6.0] {
                     self.dl.rrect(Rect::new(cx - 8.5 * u - 1.3 * u, cy + (y - 1.3) * u, 2.6 * u, 2.6 * u), 1.3 * u, color);
@@ -809,6 +863,48 @@ impl Cx<'_> {
         self.label(x, r.cy(), label, 16.0, if selected { c.accent } else { c.texte });
         b.y += r.h;
         clicked
+    }
+
+    /// Une ligne avec une icône et un détail à droite. Le libellé trop long se coupe avant lui.
+    pub fn row_icone(&mut self, b: &mut Body, id: Id, icone: Option<Icon>, label: &str, detail: &str, selected: bool) -> bool {
+        let r = b.bande((self.theme.ligne * self.dp).round());
+        let c = self.couleurs();
+        let clicked = self.ui.click(id, r, Some(b.id));
+        if self.ui.pressed(id) || selected {
+            self.dl.rrect(r.inset(2.0 * self.dp), self.theme.rayon(r.h) * 0.45, c.puce);
+        }
+        let mut x = b.x;
+        if let Some(i) = icone {
+            let s = (22.0 * self.dp).round();
+            self.icon(Rect::new(x, r.cy() - s / 2.0, s, s), i, c.accent);
+            x += s + 12.0 * self.dp;
+        }
+        let mut droite = b.x + b.w;
+        if !detail.is_empty() {
+            self.text_right(droite, r.cy(), detail, 13.0, c.pale);
+            droite -= self.measure(detail, 13.0) + 12.0 * self.dp;
+        }
+        let label = self.abreger(label, 16.0, droite - x);
+        self.label(x, r.cy(), &label, 16.0, if selected { c.accent } else { c.texte });
+        b.y += r.h;
+        clicked
+    }
+
+    /// `s`, ou son début suivi de « … » s'il dépasse `w`.
+    fn abreger(&mut self, s: &str, size: f32, w: f32) -> String {
+        if self.measure(s, size) <= w {
+            return s.to_string();
+        }
+        let (px, mut reste, mut t) = (self.px(size), w - self.measure("…", size), String::new());
+        for ch in s.chars() {
+            reste -= self.text.avance(ch, px, false);
+            if reste < 0.0 {
+                break;
+            }
+            t.push(ch);
+        }
+        t.truncate(t.trim_end().len());
+        t + "…"
     }
 
     pub fn toggle(&mut self, b: &mut Body, id: Id, label: &str, value: &mut bool) {

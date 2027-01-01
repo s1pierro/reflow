@@ -152,6 +152,14 @@ pub struct TableAtelier {
     pub resultat: extern "C" fn(*const TableNoyau, Texte, *mut u32, Ecrire, *mut c_void) -> u32,
 }
 
+/// La pièce du système `reflow.icones`.
+#[repr(C)]
+pub struct TableIcones {
+    pub contrat: u32,
+    pub taille: u32,
+    pub fichier: extern "C" fn(*const TableNoyau, Texte, bool, Ecrire, *mut c_void),
+}
+
 /// Où en est la compilation d'un module.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub enum Etape {
@@ -219,6 +227,7 @@ pub struct TableInterface {
     pub grand_texte: extern "C" fn(*const TableSurface, Texte, u32),
     pub texte_long: extern "C" fn(*const TableSurface, Texte, Texte, u32, u32, Option<Ecrire>, *mut c_void) -> bool,
     pub texte_aller: extern "C" fn(*const TableSurface, usize, usize),
+    pub ligne_icone: extern "C" fn(*const TableSurface, Texte, Texte, Texte, bool) -> bool,
 }
 
 /// Les options d'un texte long, à additionner : numéroter les lignes ; des lettres toutes de
@@ -571,6 +580,15 @@ impl Noyau {
             _ => Etape::Rien,
         };
         Compilation { passage, etape }
+    }
+    /// L'icône d'un fichier, d'après son type, ou d'un dossier : le nom à donner à `ligne_icone` ou
+    /// à `bouton_icone`. Le fichier n'est pas ouvert, et peut ne pas exister.
+    pub fn icone_de(&self, chemin: &str, dossier: bool) -> String {
+        let mut s = String::new();
+        if let Some(t) = unsafe { ((self.table().piece)(self.0, Texte::de("reflow.icones")) as *const TableIcones).as_ref() } {
+            (t.fichier)(self.0, Texte::de(chemin), dossier, ajouter_texte, &raw mut s as *mut c_void)
+        }
+        s
     }
     /// De quoi confier maillages, images et nuanceurs au processeur graphique.
     pub fn graphique(&self) -> Graphique {
@@ -947,8 +965,10 @@ impl Interface<'_> {
     pub fn bouton(&self, libelle: &str) -> bool {
         (self.table().bouton)(self.s, Texte::de(libelle))
     }
-    /// Les icônes : `liste`, `reglages`, `aide`, `fermer`, `menu`, `plus`, `dossier`,
-    /// `fichier`, `haut`, `modules`, `horloge`, `lecture`, `pause`, `son`, `muet`.
+    /// Une icône est celle d'un usage, `enregistrer`, ou un fichier de `Reflow/icones`,
+    /// `actions/copier`. Toujours là : `liste`, `reglages`, `aide`, `fermer`, `menu`, `plus`,
+    /// `dossier`, `fichier`, `haut`, `modules`, `horloge`, `lecture`, `pause`, `son`, `muet`.
+    /// Un nom inconnu montre un point d'interrogation.
     pub fn bouton_icone(&self, icone: &str, libelle: &str) -> bool {
         (self.table().bouton_icone)(self.s, Texte::de(icone), Texte::de(libelle))
     }
@@ -964,6 +984,11 @@ impl Interface<'_> {
     /// Une ligne de liste, mise en évidence si elle est choisie.
     pub fn ligne(&self, libelle: &str, choisie: bool) -> bool {
         (self.table().ligne)(self.s, Texte::de(libelle), choisie)
+    }
+    /// La même, avec une icône devant et un détail à droite ; vides, rien. Trop long, le libellé
+    /// finit par « … ».
+    pub fn ligne_icone(&self, icone: &str, libelle: &str, detail: &str, choisie: bool) -> bool {
+        (self.table().ligne_icone)(self.s, Texte::de(icone), Texte::de(libelle), Texte::de(detail), choisie)
     }
     pub fn onglets(&self, noms: &[&str], choisi: &mut usize) -> bool {
         let t: Vec<Texte> = noms.iter().map(|n| Texte::de(n)).collect();

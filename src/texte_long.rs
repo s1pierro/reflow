@@ -197,6 +197,8 @@ impl Mise {
 /// Ce qui dure d'une image à l'autre, pour un texte long.
 #[derive(Default)]
 pub struct Etat {
+    /// La surface où il est.
+    pub surface: Id,
     defil: f32,
     /// La sélection va de l'une à l'autre ; égales, il n'y a que le curseur.
     ancre: usize,
@@ -369,6 +371,7 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
     };
 
     let mut e = cx.ui.longs.remove(&k).unwrap_or_default();
+    e.surface = b.id();
     let focus = cx.ui.saisie.cible == Some(k);
     if cx.ui.saisie.lache == Some(k) {
         cx.ui.saisie.lache = None;

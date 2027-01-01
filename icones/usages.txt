@@ -1,0 +1,115 @@
+# Quelle icône sert à quoi, dans Reflow.
+#
+# Une icône est un fichier SVG de ce dossier. Son nom est son chemin, sans « .svg » :
+# actions/copier. Sa couleur ne compte pas, c'est le thème qui donne la sienne.
+#
+# Ajouter ou remplacer un fichier suffit souvent : « enregistrer » trouve tout seul
+# actions/enregistrer.svg. Ce fichier sert à choisir une autre icône. Une ligne par usage,
+# « usage = icône » ; tout ce qui suit # est ignoré. Les changements se voient en quelques
+# secondes, sans rien compiler.
+
+# ---- Les fichiers ----
+# Le nom entier d'un fichier, ou ce qui suit un de ses points, donne son type.
+[extensions]
+txt = text/plain
+md = text/markdown
+log = text/plain
+csv = text/csv
+html = text/html
+htm = text/html
+css = text/css
+xml = text/xml
+ini = text/x-ini
+rs = text/x-rust
+c = text/x-c
+h = text/x-c
+cpp = text/x-c++
+hpp = text/x-c++
+java = text/x-java
+kt = text/x-kotlin
+py = text/x-python
+js = text/javascript
+ts = text/typescript
+lua = text/x-lua
+sh = text/x-shellscript
+glsl = text/x-glsl
+json = application/json
+toml = application/toml
+yaml = application/yaml
+yml = application/yaml
+svg = image/svg+xml
+png = image/png
+jpg = image/jpeg
+jpeg = image/jpeg
+gif = image/gif
+webp = image/webp
+heic = image/heic
+bmp = image/bmp
+mp3 = audio/mpeg
+ogg = audio/ogg
+opus = audio/ogg
+flac = audio/flac
+wav = audio/wav
+m4a = audio/mp4
+mp4 = video/mp4
+mkv = video/x-matroska
+webm = video/webm
+mov = video/quicktime
+avi = video/x-msvideo
+glb = model/gltf-binary
+gltf = model/gltf+json
+obj = model/obj
+stl = model/stl
+step = model/step
+pdf = application/pdf
+zip = application/zip
+tar = application/x-tar
+gz = application/gzip
+xz = application/x-xz
+7z = application/x-7z-compressed
+apk = application/vnd.android.package-archive
+
+# Du plus précis au plus général : text/x-rust, puis text/*, puis *.
+[types]
+text/x-rust = types/code
+text/x-c = types/code
+text/x-c++ = types/code
+text/x-java = types/code
+text/x-kotlin = types/code
+text/x-python = types/code
+text/x-lua = types/code
+text/x-shellscript = types/code
+text/x-glsl = types/code
+text/javascript = types/code
+text/typescript = types/code
+text/html = types/code
+text/css = types/code
+audio/* = types/son
+video/* = types/video
+model/* = types/modele-3d
+* = types/fichier
+# En attendant une icône, ceux-ci prennent celle d'un fichier :
+#   text/* = types/texte
+#   image/* = types/image
+#   application/pdf = types/pdf
+#   application/zip = types/archive
+
+# ---- Les dossiers ----
+# « dossier », pour tous ; et un dossier précis, depuis la racine du stockage.
+[lieux]
+dossier = lieux/dossier
+/Reflow/modules = lieux/arborescence
+
+# ---- Les boutons ----
+# Ce que demandent les modules et Reflow. Certains sont dessinés par Reflow tant qu'aucun
+# fichier ne les remplace : liste, reglages, aide, fermer, menu, haut, maison, plein-ecran,
+# scinder-colonnes, scinder-lignes, horloge, son, muet, majuscule, effacer, entree, baisser,
+# modules.
+[actions]
+# enregistrer = actions/enregistrer
+
+# ---- Les modules ----
+# Un module garde sa mosaïque tant qu'il n'a pas d'icône ici, ou un fichier à son nom :
+# modules/radio.svg.
+[modules]
+# radio = modules/radio

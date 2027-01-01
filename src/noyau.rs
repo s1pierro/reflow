@@ -169,6 +169,7 @@ extern "C" fn donner_piece(n: *const TableNoyau, nom: Texte) -> *const c_void {
         "reflow.applet" => return &raw const APPLETS as *const c_void,
         "reflow.fichiers" => return &raw const FICHIERS as *const c_void,
         "reflow.atelier" => return &raw const ATELIER as *const c_void,
+        "reflow.icones" => return &raw const crate::icones::TABLE as *const c_void,
         "reflow.interface" => return &raw const interface::TABLE as *const c_void,
         "reflow.graphique" => return &raw const graphique::TABLE as *const c_void,
         "reflow.reseau" => return &raw const reseau::TABLE as *const c_void,
@@ -618,6 +619,8 @@ pub struct Noyau {
     pub arret: Option<String>,
     /// Les modules à compiler, chacun seul, dès que l'atelier sera libre.
     pub a_compiler: Vec<String>,
+    /// Les exemplaires fermés depuis la dernière image (`id_de`).
+    pub fermees: Vec<Id>,
     /// Reflow s'est arrêtée dès son lancement, sans coupable connu : ne pas relancer les modules.
     prudent: bool,
 }
@@ -1137,7 +1140,7 @@ impl Noyau {
         let tous = self.modules.iter().flat_map(|m| m.exemplaires.iter().filter_map(move |e| Some((m, e.numero, e.vivant?))));
         tous.filter_map(|(m, n, v)| {
             let (icone, mot) = verrou(&v.service().applet).clone()?;
-            let icone = if icone.is_empty() { Icon::Module(id(&m.nom)) } else { interface::icone(&icone) };
+            let icone = if icone.is_empty() { Icon::Module(id(&m.nom)) } else { Icon::nommee(&icone) };
             Some(Applet { qui: (m.nom.clone(), n), icone, mot })
         })
         .collect()
@@ -1299,6 +1302,7 @@ impl Noyau {
                     continue;
                 }
                 let base = sub_id(id_de(c), id(&p.nom) as usize);
+                cx.ui.surfaces.insert(base, id_de(c));
                 let r = match (p.nature, v.table.dessiner) {
                     (Nature::Interface, Some(f)) => interface::dessiner(cx, scrolls, q, base, &p.nom, |s: *const TableSurface| v.pendant("le dessin", &p.nom, || f(v.corps, s))),
                     (Nature::Graphique, Some(f)) => {
@@ -1435,6 +1439,7 @@ impl Noyau {
             v.detruire();
         }
         self.module(nom).exemplaires.retain(|e| e.numero != numero);
+        self.fermees.push(id_de(&(nom.to_string(), numero)));
         Ok(())
     }
 

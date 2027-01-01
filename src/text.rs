@@ -21,6 +21,9 @@ pub struct Text {
     font: Option<fontdue::Font>,
     mono: Option<fontdue::Font>,
     glyphs: HashMap<(char, u32, bool), Glyph>,
+    /// Les icônes des fichiers, par rang et par côté ; et le jeu dont elles viennent.
+    icones: HashMap<(u32, usize), Option<Glyph>>,
+    jeu: u32,
     pub atlas: Vec<u8>,
     pub dirty: bool,
     shelf: (usize, usize, usize), // x, y, hauteur de la rangée courante
@@ -41,15 +44,18 @@ impl Text {
             })
         };
         let (font, mono) = (charger(&FONTS), charger(&MONO));
-        Text { font, mono, glyphs: HashMap::new(), atlas: vec![0; ATLAS * ATLAS], dirty: true, shelf: (1, 1, 0), plein: false, images: 0, generation: 0 }
+        Text { font, mono, glyphs: HashMap::new(), icones: HashMap::new(), jeu: 0, atlas: vec![0; ATLAS * ATLAS], dirty: true, shelf: (1, 1, 0), plein: false, images: 0, generation: 0 }
     }
 
     /// À chaque image, avant de dessiner : vide l'atlas s'il est plein. Les tailles et les
     /// caractères qui ne servent plus rendent ainsi leur place.
     pub fn renouveler(&mut self) {
         self.images = self.images.saturating_add(1);
+        let jeu = crate::icones::version();
         // Une seule image qui n'y tiendrait pas ne doit pas le vider sans fin
-        if self.plein && self.images > 60 {
+        if (self.plein && self.images > 60) || self.jeu != jeu {
+            self.jeu = jeu;
+            self.icones.clear();
             self.glyphs.clear();
             self.atlas.fill(0);
             (self.shelf, self.plein, self.images, self.dirty) = ((1, 1, 0), false, 0, true);
@@ -65,6 +71,14 @@ impl Text {
         let font = if mono { self.mono.as_ref().or(self.font.as_ref()) } else { self.font.as_ref() };
         let (m, bitmap) = font?.rasterize(c, px);
         let (w, h) = (m.width, m.height);
+        let (uv0, uv1) = self.loger(w, h, &bitmap)?;
+        let g = Glyph { rect: Rect::new(m.xmin as f32, -(m.ymin as f32) - h as f32, w as f32, h as f32), uv0, uv1, advance: m.advance_width };
+        self.glyphs.insert(key, g);
+        Some(g)
+    }
+
+    /// Donne sa place à une image dans l'atlas, et rend ses deux coins.
+    fn loger(&mut self, w: usize, h: usize, bitmap: &[u8]) -> Option<([f32; 2], [f32; 2])> {
         let (mut x, mut y, mut row) = self.shelf;
         if x + w + 1 >= ATLAS {
             (x, y, row) = (1, y + row + 1, 0);
@@ -83,14 +97,33 @@ impl Text {
         self.shelf = (x + w + 1, y, row.max(h));
         self.dirty = true;
         let t = ATLAS as f32;
-        let g = Glyph {
-            rect: Rect::new(m.xmin as f32, -(m.ymin as f32) - h as f32, w as f32, h as f32),
-            uv0: [x as f32 / t, y as f32 / t],
-            uv1: [(x + w) as f32 / t, (y + h) as f32 / t],
-            advance: m.advance_width,
+        Some(([x as f32 / t, y as f32 / t], [(x + w) as f32 / t, (y + h) as f32 / t]))
+    }
+
+    /// Dessine l'icône de ce rang au milieu de `r`, aussi grande qu'il le permet. Faux si son
+    /// fichier n'est plus là.
+    pub fn icone(&mut self, dl: &mut DrawList, r: Rect, rang: u32, color: Color) -> bool {
+        // Au quart de l'atlas, une icône y laisse encore de la place aux lettres
+        let n = (r.w.min(r.h).round().max(1.0) as usize).min(ATLAS / 4);
+        let g = match self.icones.get(&(rang, n)) {
+            Some(g) => *g,
+            None => {
+                let image = crate::icones::image(rang, n);
+                let connue = image.is_some();
+                let g = image.and_then(|i| self.loger(n, n, &i)).map(|(uv0, uv1)| Glyph { rect: Rect::new(0.0, 0.0, n as f32, n as f32), uv0, uv1, advance: 0.0 });
+                // Sans place, elle manque jusqu'à ce que `renouveler` lui en fasse
+                if connue && g.is_none() {
+                    return true;
+                }
+                self.icones.insert((rang, n), g);
+                g
+            }
         };
-        self.glyphs.insert(key, g);
-        Some(g)
+        if let Some(g) = g {
+            let cote = r.w.min(r.h).round();
+            dl.glyph(Rect::new((r.cx() - cote / 2.0).round(), (r.cy() - cote / 2.0).round(), cote, cote), g.uv0, g.uv1, color);
+        }
+        g.is_some()
     }
 
     pub fn measure(&mut self, s: &str, px: f32) -> f32 {

@@ -147,8 +147,9 @@ typedef struct {
     void (*section)(const ReflowSurface *s, ReflowTexte titre);
     void (*paragraphe)(const ReflowSurface *s, ReflowTexte texte);
     bool (*bouton)(const ReflowSurface *s, ReflowTexte libelle);
-    /* Les icônes : liste, reglages, aide, fermer, menu, plus, dossier, fichier, haut, modules,
-     * horloge, lecture, pause, son, muet */
+    /* Une icône est celle d'un usage, enregistrer, ou un fichier de Reflow/icones, actions/copier.
+     * Toujours là : liste, reglages, aide, fermer, menu, plus, dossier, fichier, haut, modules,
+     * horloge, lecture, pause, son, muet. Un nom inconnu montre un point d'interrogation. */
     bool (*bouton_icone)(const ReflowSurface *s, ReflowTexte icone, ReflowTexte libelle);
     bool (*interrupteur)(const ReflowSurface *s, ReflowTexte libelle, bool *valeur);
     bool (*curseur)(const ReflowSurface *s, ReflowTexte libelle, double *valeur, double min, double max);
@@ -190,6 +191,9 @@ typedef struct {
      * octets, et l'amène à l'écran. Égaux, le curseur s'y met et sa ligne se voit. À appeler une
      * fois, pas à chaque image. */
     void (*texte_aller)(const ReflowSurface *s, size_t debut, size_t fin);
+    /* Une `ligne` avec une icône devant et un détail à droite ; vides, rien. Trop long, le libellé
+     * finit par « … ». */
+    bool (*ligne_icone)(const ReflowSurface *s, ReflowTexte icone, ReflowTexte libelle, ReflowTexte detail, bool choisie);
 } ReflowInterface;
 
 /* Les options d'un texte long, à additionner : numéroter les lignes ; des lettres toutes de même
@@ -406,6 +410,15 @@ typedef struct {
     uint32_t (*resultat)(const ReflowNoyau *noyau, ReflowTexte module, uint32_t *passage, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
 } ReflowAtelier;
 
+/* `reflow.icones` : quelle icône pour un fichier */
+typedef struct {
+    uint32_t contrat, taille;
+    /* Le nom de l'icône d'un fichier, d'après son type, ou d'un dossier, à donner à `ligne_icone`
+     * ou à `bouton_icone`. Le fichier n'est pas ouvert, et peut ne pas exister. `ecrire` est
+     * appelée une fois. */
+    void (*fichier)(const ReflowNoyau *noyau, ReflowTexte chemin, bool dossier, void (*ecrire)(void *sortie, ReflowTexte t), void *sortie);
+} ReflowIcones;
+
 /* Le seul symbole cherché : l'un dans un module, l'autre dans une pièce */
 const ReflowModule *reflow_module(void);
 const ReflowPiece *reflow_piece(void);
@@ -458,6 +471,10 @@ static inline const ReflowFichiers *reflow_fichiers(const ReflowNoyau *noyau) {
 
 static inline const ReflowAtelier *reflow_atelier(const ReflowNoyau *noyau) {
     return (const ReflowAtelier *)noyau->piece(noyau, reflow_texte("reflow.atelier"));
+}
+
+static inline const ReflowIcones *reflow_icones(const ReflowNoyau *noyau) {
+    return (const ReflowIcones *)noyau->piece(noyau, reflow_texte("reflow.icones"));
 }
 
 /* Copie un texte dans `tampon`, avec un zéro final ; trop long, il est coupé entre deux
