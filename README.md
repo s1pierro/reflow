@@ -9,8 +9,8 @@ le code d'un module, on le recompile, et il est remplacé sans fermer sa fenêtr
 L'APK ne contient qu'un noyau d'environ un mégaoctet et les sources des modules. Un module s'écrit
 en Rust, en C ou en C++, dans l'Éditeur de Reflow ou avec l'outil de son choix.
 
-Le projet est jeune et se construit sur une seule tablette (arm64, Android 16). Il n'y a pas encore
-d'APK à télécharger : il faut [la construire](#installer).
+Le projet est jeune, et n'a été essayé que sur une seule tablette (arm64, Android 16). Pour s'en
+servir, il suffit de [télécharger deux fichiers](#installer).
 
 ## Ce que fait le noyau
 
@@ -44,11 +44,29 @@ Ils servent aussi d'exemples. Leurs sources sont posées dans `/sdcard/Reflow/mo
 
 ## Installer
 
-Il faut une tablette ou un téléphone arm64, sous Android 8 ou plus récent, et
-[Termux](https://f-droid.org/packages/com.termux/). Termux sert à construire l'APK et à préparer les
-outils de compilation ; Reflow n'en a plus besoin ensuite.
+Il faut une tablette ou un téléphone arm64, sous Android 8 ou plus récent, et 1,1 Go de libre le
+temps de l'installation. Reflow en garde ensuite un peu moins de la moitié.
 
-**1. Construire l'APK**, dans Termux :
+1. **Téléchargez** l'APK et `outils.tar` (430 Mo) depuis la
+   [dernière version publiée](https://github.com/s1pierro/reflow/releases/latest). L'archive
+   contient les compilateurs : sans elle, Reflow s'ouvre sur un bureau vide.
+2. **Installez l'APK.** Android demande d'abord d'autoriser l'installation depuis votre navigateur
+   ou votre gestionnaire de fichiers.
+3. **Ouvrez Reflow** et accordez-lui l'accès à tous les fichiers : ses réglages et les sources des
+   modules sont dans le dossier `Reflow` du stockage partagé.
+4. **Déplacez `outils.tar`** dans ce dossier `Reflow`, avec votre gestionnaire de fichiers.
+5. Dans Reflow, touchez l'icône en bas à gauche, puis **Modules**, puis **« Compiler et charger »**.
+   Le bouton dit où en est l'installation. Les modules apparaissent ensuite dans le menu démarrer.
+
+Vous pouvez alors effacer `outils.tar` : Reflow en garde le contenu dans son dossier privé. Les
+licences de ces outils sont dans l'archive, dossier `licences`.
+
+## Construire Reflow soi-même
+
+Utile pour modifier le noyau ; écrire des modules n'en demande pas tant. Tout se fait sur la
+tablette, avec [Termux](https://f-droid.org/packages/com.termux/).
+
+**L'APK**, dans Termux :
 
 ```bash
 pkg install rust aapt apksigner zip unzip curl git openjdk-21 d8
@@ -58,27 +76,24 @@ bash build.sh install
 ```
 
 Le premier passage télécharge `android.jar` et crée une clé de signature dans
-`~/.android/debug.keystore`. Gardez-la : sans elle, Android refusera les mises à jour. Le
-[tutoriel](docs/tutoriel.md) explique chaque étape, avec Templapp pour exemple.
+`~/.android/debug.keystore`. Gardez-la : sans elle, Android refusera les mises à jour. Il refusera
+de même d'installer votre APK par-dessus celle qui est publiée, signée d'une autre clé : il faut
+d'abord désinstaller celle-ci. Le [tutoriel](docs/tutoriel.md) explique chaque étape, avec Templapp
+pour exemple.
 
-**2. Préparer les outils de compilation.** Le script `passerelle/reflow-outils` réunit rustc, clang
-et lld dans `/sdcard/Reflow/outils.tar` (environ 430 Mo). Il prend ceux de Termux, qu'il faut donc y
-installer :
+**Les outils de compilation**, si vous ne voulez pas de l'archive publiée. Le script
+`passerelle/reflow-outils` les prend dans Termux et écrit `/sdcard/Reflow/outils.tar` :
 
 ```bash
 pkg install rust clang lld ndk-sysroot
 ```
 
-Le script se lance depuis un Debian installé dans Termux, qui voit les dossiers de Termux
+Il se lance depuis un Debian installé dans Termux, qui voit les dossiers de Termux
 ([comment faire](passerelle/LISEZMOI.md)) :
 
 ```bash
 bash passerelle/reflow-outils
 ```
-
-**3. Au premier lancement**, accordez à Reflow l'accès à tous les fichiers. Puis, dans le panneau
-Modules (en bas du menu démarrer), touchez « Compiler et charger » : Reflow déplie les outils dans son dossier privé et
-compile les modules. L'archive `outils.tar` peut alors être effacée.
 
 ## Écrire un module
 
