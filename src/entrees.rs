@@ -50,6 +50,8 @@ struct Place {
     appuis: u32,
     /// Ce que lisent les modules.
     image: Manette,
+    /// Pour la manette simulée : à qui était la place (sa clé et son nom), si elle existait déjà.
+    avant: Option<(String, String)>,
 }
 
 impl Place {
@@ -128,6 +130,37 @@ fn debrancher(p: &mut Place) {
     p.relacher();
     p.appareil = None;
     BRANCHEES.store(true, Relaxed);
+}
+
+/// La manette simulée prend une place comme une autre, mais retient à qui elle était.
+fn brancher_essai(l: &mut Vec<Place>) -> Option<usize> {
+    if let Some(i) = l.iter().position(|p| p.appareil == Some(ESSAI)) {
+        return Some(i);
+    }
+    let avant: Vec<_> = l.iter().map(|p| (p.cle.clone(), p.nom.clone())).collect();
+    let i = brancher(l, ESSAI, "pilote", "Manette d'essai", "zg")?;
+    l[i].avant = avant.into_iter().nth(i);
+    Some(i)
+}
+
+/// Elle s'en va sans laisser de trace : chaque joueur a le numéro qu'il aurait eu sans elle.
+fn retirer_essai(l: &mut Vec<Place>) {
+    let Some(i) = l.iter().position(|p| p.appareil == Some(ESSAI)) else { return };
+    BRANCHEES.store(true, Relaxed);
+    match l[i].avant.take() {
+        // Elle avait ouvert cette place : ceux d'après avancent
+        None => {
+            l.remove(i);
+        }
+        // Celle qui était là est revenue entre-temps, plus loin : elle reprend sa place
+        Some((cle, nom)) => match l.iter().position(|p| !cle.is_empty() && p.cle == cle) {
+            Some(j) => {
+                l.swap(i, j);
+                l.remove(j);
+            }
+            None => l[i] = Place { cle, nom, ..Place::default() },
+        },
+    }
 }
 
 /// Les manettes que voit Android.
@@ -350,13 +383,13 @@ pub fn texte() -> String {
 
 /// `manette essai [boutons…] [gx=…] [gy=…] [dx=…] [dy=…] [g=…] [d=…] [bref]` : une manette simulée,
 /// dans l'état dit, qui lâche le reste ; `bref` lâche tout aussitôt. `manette retirer` la
-/// débranche. Rend vrai si un bouton fait « Retour ».
+/// débranche et libère sa place. Rend vrai si un bouton fait « Retour ».
 pub fn piloter(m: &[String]) -> Result<bool, String> {
     let mut l = manettes();
     let retour = match m.first().map(|s| s.as_str()) {
         None => false,
         Some("retirer") => {
-            l.iter_mut().filter(|p| p.appareil == Some(ESSAI)).for_each(debrancher);
+            retirer_essai(&mut l);
             false
         }
         Some("essai") => {
@@ -381,7 +414,7 @@ pub fn piloter(m: &[String]) -> Result<bool, String> {
                     return Err(format!("« {mot} » : un de{}", nommer(u32::MAX)));
                 }
             }
-            let i = brancher(&mut l, ESSAI, "pilote", "Manette d'essai", "zg").ok_or("toutes les places sont prises")?;
+            let i = brancher_essai(&mut l).ok_or("toutes les places sont prises")?;
             let (p, mut retour) = (&mut l[i], false);
             let mut aller = |voulus: u32, axes: Manette| {
                 let change = voulus ^ p.touches;
@@ -423,6 +456,35 @@ mod tests {
         recevoir_liste(&mut l, "9\ty\tz\tDeux\n");
         recevoir_liste(&mut l, "9\ty\tz\tDeux\n15\tz\t\tTrois\n");
         assert_eq!((l[0].appareil, l[0].droit_r, l[0].progressives), (Some(15), true, false));
+    }
+
+    #[test]
+    fn la_manette_d_essai_rend_sa_place() {
+        let qui = |l: &Vec<Place>| l.iter().map(|p| p.appareil).collect::<Vec<_>>();
+        // Arrivée la première : la vraie, derrière elle, redevient le joueur 1
+        let mut l = Vec::new();
+        brancher_essai(&mut l);
+        recevoir_liste(&mut l, "7\tx\tzg\tUne\n");
+        assert_eq!((brancher_essai(&mut l), qui(&l)), (Some(0), vec![Some(ESSAI), Some(7)]));
+        retirer_essai(&mut l);
+        assert_eq!(qui(&l), [Some(7)]);
+        // Après elle : rien ne bouge
+        brancher_essai(&mut l);
+        retirer_essai(&mut l);
+        retirer_essai(&mut l);
+        assert_eq!(qui(&l), [Some(7)]);
+        // À la place d'une absente, qui la retrouve, qu'elle revienne après ou pendant l'essai
+        recevoir_liste(&mut l, "7\tx\tzg\tUne\n9\ty\tz\tDeux\n");
+        recevoir_liste(&mut l, "9\ty\tz\tDeux\n");
+        brancher_essai(&mut l);
+        assert_eq!(qui(&l), [Some(ESSAI), Some(9)]);
+        retirer_essai(&mut l);
+        assert_eq!(qui(&l), [None, Some(9)]);
+        brancher_essai(&mut l);
+        recevoir_liste(&mut l, "9\ty\tz\tDeux\n12\tx\tzg\tUne\n");
+        assert_eq!(qui(&l), [Some(ESSAI), Some(9), Some(12)]);
+        retirer_essai(&mut l);
+        assert_eq!(qui(&l), [Some(12), Some(9)]);
     }
 
     #[test]
