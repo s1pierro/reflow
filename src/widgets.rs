@@ -191,6 +191,8 @@ pub struct Body {
     /// De combien les lignes bord à bord dépassent la colonne, de chaque côté.
     pub bord: f32,
     top: f32,
+    /// Où finit un élément qui va jusqu'au bas de la zone : rien à laisser dessous.
+    plein: Option<f32>,
     id: Id,
     rect: Rect,
 }
@@ -215,6 +217,19 @@ impl Body {
     /// La hauteur qui reste jusqu'au bas de la zone, sans la faire défiler.
     pub fn reste(&self, dp: f32) -> f32 {
         self.rect.h - (self.y - self.top) - 12.0 * dp
+    }
+
+    /// Tout ce qui reste de la zone, sans ses marges ; le haut aussi si rien n'est posé. Vrai si
+    /// un élément est déjà posé au-dessus.
+    pub fn jusqu_aux_bords(&self, dp: f32) -> (Rect, bool) {
+        let suite = self.y - self.top > 8.0 * dp + 0.5;
+        let haut = if suite { self.y } else { self.top };
+        (Rect::new(self.rect.x, haut, self.rect.w, self.top + self.rect.h - haut), suite)
+    }
+
+    /// L'élément qui finit en `y` va jusqu'au bas de la zone.
+    pub fn finir_au_bord(&mut self, y: f32) {
+        (self.y, self.plein) = (y, Some(y));
     }
 }
 
@@ -560,7 +575,7 @@ impl Cx<'_> {
         let off = (off - delta).clamp(0.0, (content - rect.h).max(0.0));
         self.clip(Some(rect));
         let pad = 14.0 * self.dp;
-        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp - off, bord: pad, top: rect.y - off, id, rect }
+        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp - off, bord: pad, top: rect.y - off, plein: None, id, rect }
     }
 
     /// Un corps posé sur une surface graphique : il ne défile pas, et laisse passer le doigt
@@ -568,12 +583,12 @@ impl Cx<'_> {
     pub fn calque(&mut self, id: Id, rect: Rect) -> Body {
         self.clip(Some(rect));
         let pad = 14.0 * self.dp;
-        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp, bord: 8.0 * self.dp, top: rect.y, id, rect }
+        Body { x: rect.x + pad, w: rect.w - 2.0 * pad, y: rect.y + 8.0 * self.dp, bord: 8.0 * self.dp, top: rect.y, plein: None, id, rect }
     }
 
     pub fn body_end(&mut self, b: Body, scrolls: &mut Scrolls) {
         self.clip(None);
-        let content = b.y - b.top + 12.0 * self.dp;
+        let content = b.y - b.top + if b.plein == Some(b.y) { 0.0 } else { 12.0 * self.dp };
         let off = b.rect.y - b.top;
         scrolls.insert(b.id, (off, content));
         if content > b.rect.h {

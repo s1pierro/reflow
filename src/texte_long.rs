@@ -207,6 +207,8 @@ pub struct Etat {
     montrer: bool,
     /// La place libre à la dernière image : le clavier la réduit.
     libre: (f32, f32),
+    /// Où était le clavier flottant, et la part choisie : au-dessus de lui (0) ou dessous (1).
+    cote: Option<(Rect, usize)>,
     /// L'écart entre le doigt et le bout de sélection qu'il tient, ou la poignée de défilement.
     tenue: Option<(f32, f32)>,
     ascenseur: Option<f32>,
@@ -301,14 +303,13 @@ impl Vue {
     }
 }
 
-/// Ce qui reste de `r` quand le clavier flottant `c` est dessus : au-dessus de lui ou dessous.
-fn degager(r: Rect, c: Rect) -> Rect {
+/// Ce qui reste de `r` au-dessus du clavier flottant `c`, et dessous, s'il en couvre une partie.
+fn degager(r: Rect, c: Rect) -> Option<[Rect; 2]> {
     let i = r.intersect(&c);
     if i.w <= 0.0 || i.h <= 0.0 {
-        return r;
+        return None;
     }
-    let (haut, bas) = (i.y - r.y, r.bottom() - i.bottom());
-    if haut >= bas { Rect::new(r.x, r.y, r.w, haut) } else { Rect::new(r.x, i.bottom(), r.w, bas) }
+    Some([Rect::new(r.x, r.y, r.w, i.y - r.y), Rect::new(r.x, i.bottom(), r.w, r.bottom() - i.bottom())])
 }
 
 /// Les identifiants des poignées, au début et à la fin de la sélection, et de l'ascenseur.
@@ -317,6 +318,10 @@ const ASCENSEUR: usize = 3;
 /// Les actions sur la sélection.
 const ACTIONS: usize = 10;
 const NOMS: [&str; 4] = ["Couper", "Copier", "Coller", "Tout"];
+/// La hauteur de leur barre, et son écart à la sélection, dessus et dessous, en dp.
+const BARRE: f32 = 40.0;
+const DESSUS: f32 = 6.0;
+const DESSOUS: f32 = 26.0;
 
 /// Un texte long demandé par un module. `lignes` : sa hauteur ; 0, tout ce qui reste de la
 /// surface.
@@ -326,6 +331,8 @@ pub struct Demande<'a> {
     pub texte: &'a str,
     pub lignes: u32,
     pub options: u32,
+    /// Il prend tout ce qui reste, marges comprises, et n'a pas de cadre.
+    pub bords: bool,
 }
 
 /// Dessine un texte long, et rend le nouveau texte s'il a changé. Ajoute à `touches` les actions
@@ -339,13 +346,23 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
     let marge = (cx.theme.marge * 0.4 * d).round();
 
     // Sa place
-    let h = match q.lignes {
-        0 => (b.reste(d) - marge - 1.0).max(3.0 * lh + 2.0 * pv),
-        n => n.min(500) as f32 * lh + 2.0 * pv,
-    };
-    let r = Rect::new(b.x, b.y + marge, b.w, h.floor());
-    b.y = r.bottom() + if q.lignes == 0 { 0.0 } else { (cx.theme.marge * 1.2 * d).round() };
     let zone = b.rect();
+    // Jusqu'aux bords, la dernière ligne garde dessous la place des poignées
+    let (r, bas, trait_haut) = if q.bords {
+        let (r, suite) = b.jusqu_aux_bords(d);
+        let bas = (20.0 * d).round();
+        let r = Rect::new(r.x, r.y, r.w, r.h.max(3.0 * lh + pv + bas).floor());
+        b.finir_au_bord(r.bottom());
+        (r, bas, suite)
+    } else {
+        let h = match q.lignes {
+            0 => (b.reste(d) - marge - 1.0).max(3.0 * lh + 2.0 * pv),
+            n => n.min(500) as f32 * lh + 2.0 * pv,
+        };
+        let r = Rect::new(b.x, b.y + marge, b.w, h.floor());
+        b.y = r.bottom() + if q.lignes == 0 { 0.0 } else { (cx.theme.marge * 1.2 * d).round() };
+        (r, pv, false)
+    };
 
     let mut e = cx.ui.longs.remove(&k).unwrap_or_default();
     let focus = cx.ui.saisie.cible == Some(k);
@@ -358,7 +375,7 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
     let nombre = connue.as_ref().map_or_else(|| retours(q.texte) + 1, |m| m.nombre);
     let numeros = if q.options & NUMEROS != 0 { (cx.mesure_mono("0", 12.0) * nombre.to_string().len().max(2) as f32 + 10.0 * d).round() } else { 0.0 };
     let gauche = r.x + pad + numeros;
-    let dedans = Rect::new(gauche, r.y + pv, (r.right() - pad - gauche).max(px), r.h - 2.0 * pv);
+    let dedans = Rect::new(gauche, r.y + pv, (r.right() - pad - gauche).max(px), r.h - pv - bas);
     let style = Style { px, mono, largeur: dedans.w, lettres: cx.text.generation };
     let mut m = match connue {
         Some(m) if m.style == style => m,
@@ -412,6 +429,7 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
         let p = vue.sous(cx.text, &m, x, y);
         let (ici, choisi) = (e.curseur == p, e.ancre != e.curseur);
         e.aller(p);
+        e.cote = None;
         if cx.ui.double_tapped(k) {
             (e.ancre, e.curseur) = m.mot(p).unwrap_or((p, p));
             e.barre = true;
@@ -428,7 +446,14 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
         let (a, z) = e.bouts();
         for (i, (ici, autre)) in [(a, z), (z, a)].into_iter().enumerate() {
             let (x, y) = vue.place(cx.text, &m, ici);
-            let prise = Rect::new(x - if i == 0 { 34.0 } else { 6.0 } * d, y + lh - 4.0 * d, 40.0 * d, 36.0 * d);
+            // Près d'un bord, elle reste assez large pour le doigt
+            let (x0, large) = if i == 0 {
+                let x0 = (x - 34.0 * d).max(zone.x);
+                (x0, (x + 6.0 * d - x0).max(28.0 * d))
+            } else {
+                ((x - 6.0 * d).min(zone.right() - 28.0 * d), 40.0 * d)
+            };
+            let prise = Rect::new(x0, y + lh - 4.0 * d, large, 36.0 * d);
             let Some(g) = cx.ui.drag(sub_id(k, POIGNEES + i), prise) else { continue };
             tenu = true;
             if e.tenue.is_none() {
@@ -462,12 +487,28 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
 
     // Le défilement : le curseur qui vient de bouger reste en vue, clavier compris
     let total = m.lignes.len() as f32 * lh;
-    let libre = if focus { degager(dedans, cx.ui.saisie.clavier) } else { dedans };
+    let clavier = cx.ui.saisie.clavier;
+    let libre = match degager(dedans, clavier).filter(|_| focus) {
+        Some(parts) => {
+            // Du côté de la ligne touchée, pour qu'elle ne saute pas, s'il y a de quoi écrire ;
+            // et du même côté tant que le clavier ne bouge pas
+            let milieu = vue.place(cx.text, &m, e.curseur).1 + lh / 2.0;
+            let garde = e.cote.filter(|c| c.0 == clavier).map(|c| c.1);
+            let i = garde.or_else(|| parts.iter().position(|p| p.contains(p.cx(), milieu)));
+            let i = i.filter(|&i| parts[i].h >= 3.0 * lh).unwrap_or((parts[1].h > parts[0].h) as usize);
+            e.cote = Some((clavier, i));
+            parts[i]
+        }
+        None => {
+            e.cote = None;
+            dedans
+        }
+    };
     let libre = if libre.h < lh { dedans } else { libre };
     if focus && e.libre != (libre.y - r.y, libre.h) {
         (e.libre, e.montrer) = ((libre.y - r.y, libre.h), true);
     }
-    let (haut, bas) = (libre.y - dedans.y, dedans.bottom() - libre.bottom());
+    let (haut, cache) = (libre.y - dedans.y, dedans.bottom() - libre.bottom());
     if cx.ui.saisie.hauteur != zone.h && focus {
         e.montrer = true;
     }
@@ -476,7 +517,7 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
         let y = m.ligne(e.curseur) as f32 * lh;
         e.defil = e.defil.max(y + lh - libre.h - haut).min(y - haut);
     }
-    let (mini, maxi) = (-haut, (total - dedans.h + bas).max(-haut));
+    let (mini, maxi) = (-haut, (total - dedans.h + cache).max(-haut));
     // Une poignée à droite, dès que le texte est long
     let hp = (dedans.h * dedans.h / total.max(1.0)).max(32.0 * d).min(dedans.h);
     let course = (dedans.h - hp).max(1.0);
@@ -501,6 +542,10 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
     let s = &mut cx.ui.saisie;
     if demande {
         (s.demande, s.hauteur, s.ancre) = (Some(k), 0.0, Some(Rect::new(r.x, yc, r.w, lh)));
+        // Une ligne au bord du texte n'a de place pour sa barre que d'un côté : la lui laisser
+        let barre = (DESSUS + BARRE + lh / d + DESSOUS + BARRE) * d;
+        let (y0, y1) = ((r.bottom() - barre).max(r.y).min(yc), (r.y + barre).min(r.bottom()).max(yc + lh));
+        s.aise = Some(Rect::new(r.x, y0, r.w, y1 - y0));
     }
     if focus {
         s.vu = true;
@@ -517,15 +562,22 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
 
     // Le cadre, puis les lignes qui se voient
     let rayon = cx.theme.rayon(cx.commande()) * 0.4;
-    cx.dl.rrect(r, rayon, if focus { col.accent } else { col.ligne });
-    cx.dl.rrect(r.inset(if focus { 2.0 } else { 1.0 } * d), (rayon - d).max(0.0), col.surface);
-    cx.clip(Some(Rect::new(r.x, dedans.y, r.w, dedans.h).intersect(&zone)));
+    let fil = d.max(1.0);
+    if !q.bords {
+        cx.dl.rrect(r, rayon, if focus { col.accent } else { col.ligne });
+        cx.dl.rrect(r.inset(if focus { 2.0 } else { 1.0 } * d), (rayon - d).max(0.0), col.surface);
+    } else if trait_haut {
+        cx.dl.rrect(Rect::new(r.x, r.y, r.w, fil), 0.0, col.ligne);
+    }
+    // Sans cadre, les lignes se voient jusqu'aux bords
+    let (sur, sous) = if q.bords { (pv - if trait_haut { fil } else { 0.0 }, bas) } else { (0.0, 0.0) };
+    cx.clip(Some(Rect::new(r.x, dedans.y - sur, r.w, dedans.h + sur + sous).intersect(&zone)));
     if m.texte.is_empty() {
         cx.text_at(dedans.x, dedans.y + lh / 2.0, q.vide, 16.0, col.pale);
     }
     let base = lh / 2.0 + cx.text.center_offset(px);
-    let premiere = (e.defil / lh).floor().max(0.0) as usize;
-    let derniere = (((e.defil + dedans.h) / lh).ceil().max(0.0) as usize).min(m.lignes.len());
+    let premiere = ((e.defil - sur) / lh).floor().max(0.0) as usize;
+    let derniere = (((e.defil + dedans.h + sous) / lh).ceil().max(0.0) as usize).min(m.lignes.len());
     for i in premiere.min(derniere)..derniere {
         let (l, y) = (m.lignes[i], dedans.y + i as f32 * lh - e.defil);
         if numeros > 0.0 && (i == 0 || m.lignes[i - 1].numero != l.numero) {
@@ -567,7 +619,8 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
         for (i, (x, y)) in bouts.into_iter().enumerate().filter(|(_, p)| p.1 > dedans.y - lh / 2.0 && p.1 < dedans.bottom() - lh / 2.0) {
             let c = 16.0 * d;
             cx.dl.rrect(Rect::new(x - d, y, 2.0 * d, lh + 4.0 * d), d, col.accent);
-            cx.dl.rrect(Rect::new(x - if i == 0 { c - d } else { d }, y + lh + 2.0 * d, c, c), c / 2.0, col.accent);
+            let x = if i == 0 { (x - c + d).max(zone.x) } else { (x + d).min(zone.right() - c) };
+            cx.dl.rrect(Rect::new(x, y + lh + 2.0 * d, c, c), c / 2.0, col.accent);
         }
     }
     if !tenu && (a < z || e.barre) {
@@ -575,20 +628,22 @@ pub fn dessiner(cx: &mut Cx, b: &mut Body, q: Demande, touches: &mut Vec<(&'stat
         let textes: Vec<(usize, f32)> = actions.map(|i| (i, cx.measure(NOMS[i], 15.0))).collect();
         let large: f32 = textes.iter().map(|t| t.1).sum();
         let bord = (24.0 * d).min(((r.w - 8.0 * d - large) / textes.len() as f32).max(4.0 * d));
-        let (w, h) = (large + bord * textes.len() as f32, (40.0 * d).round());
+        let (w, h) = (large + bord * textes.len() as f32, (BARRE * d).round());
         let [(x0, y0), (x1, y1)] = bouts;
         let milieu = if y0 == y1 { (x0 + x1) / 2.0 } else { dedans.cx() };
-        let dessous = y1 + lh + if a < z { 26.0 } else { 6.0 } * d;
-        let y = if y0 - h - 6.0 * d >= r.y {
-            y0 - h - 6.0 * d
-        } else if dessous >= r.y && dessous + h <= libre.bottom() {
+        // Ce que le clavier laisse voir, marges comprises
+        let (ciel, sol) = (if haut > 0.0 { libre.y } else { r.y }, if cache > 0.0 { libre.bottom() } else { r.bottom() });
+        let dessus = y0 - h - DESSUS * d;
+        let dessous = y1 + lh + if a < z { DESSOUS } else { DESSUS } * d;
+        let y = if dessus >= ciel {
+            dessus
+        } else if dessous >= ciel && dessous + h <= sol {
             dessous
         } else {
-            libre.y + 4.0 * d
+            ciel + 4.0 * d
         };
-        // Elle reste dans ce que le clavier laisse voir
-        let y = y.min(libre.bottom() - h - 4.0 * d).max(r.y);
-        let barre = Rect::new((milieu - w / 2.0).min(r.right() - w - 4.0 * d).max(r.x), y, w, h);
+        let y = y.min(sol - h - 4.0 * d).max(r.y);
+        let barre = Rect::new((milieu - w / 2.0).min(r.right() - w - 4.0 * d).max(r.x + 4.0 * d), y, w, h);
         cx.ui.region_add(sub_id(k, ACTIONS - 1), barre, Sense::Sink);
         cx.dl.shadow(Rect::new(barre.x, barre.y + 2.0 * d, w, h), 8.0 * d, 10.0 * d, col.ombre);
         cx.dl.rrect(barre.inset(-d), 9.0 * d, col.ligne);

@@ -363,7 +363,8 @@ la même hauteur à tous les paliers, et même vide : ce qui suit ne bouge pas.
 Un texte de plusieurs lignes, pour des notes ou du code. Le module garde le texte ; le curseur, la
 sélection et le défilement sont au noyau, qui les retient tant que Reflow est ouvert.
 
-- **Sa hauteur** se compte en lignes ; à zéro, il prend tout ce qui reste de la surface.
+- **Sa hauteur** se compte en lignes ; à zéro, il prend tout ce qui reste de la surface, jusqu'à ses
+  bords et sans cadre. Dans une rangée ou un calque, il garde son cadre et ses marges.
 - **Deux options** : les numéros de ligne, et la chasse fixe. En chasse fixe, Entrée garde les
   espaces du début de la ligne.
 - **Toucher** place le curseur et ouvre le clavier. Glisser fait défiler ; un texte de plus de deux
@@ -833,5 +834,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 1.8 | suite du 6 | la notification permanente : continuer hors de l'écran | la radio dans une autre application, tablette en veille |
 | 1.9 | suite du 3 | le texte long, le presse-papiers | un éditeur de texte |
 | 2.0 | 10 | ouvrir un fichier avec un autre module ; coller depuis le clavier | de l'explorateur à l'éditeur |
+| 2.1 | suite du 3 | un texte long qui prend toute la place va jusqu'aux bords ; le clavier flottant laisse de la place à la barre Couper, Copier, Coller, et la ligne touchée ne saute plus | l'éditeur, sans zone morte |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.

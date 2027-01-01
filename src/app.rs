@@ -348,7 +348,7 @@ impl App {
         if flottant {
             // Le champ d'essai, lui, a déjà dit où il est
             if self.clavier.cible != Some(ESSAI) {
-                self.clavier.ancre = cx.ui.saisie.ancre;
+                (self.clavier.ancre, self.clavier.aise) = (cx.ui.saisie.ancre, cx.ui.saisie.aise);
             }
             let zone = self.clavier.placer(cx);
             self.frappes(cx, zone, dt);

@@ -127,6 +127,8 @@ pub struct Saisie {
     pub demande: Option<Id>,
     /// Sa place à l'écran : le clavier flottant se pose à côté.
     pub ancre: Option<Rect>,
+    /// Autour de lui, la place à laisser libre si l'écran le permet.
+    pub aise: Option<Rect>,
     /// Il a été dessiné à cette image : sinon, il n'existe plus.
     pub vu: bool,
     /// Entrée : il rend le clavier.

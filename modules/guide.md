@@ -174,8 +174,8 @@ valeur vient de changer.
   bouton : le geste en cours serait perdu.
 - Reflow choisit les couleurs et les tailles, d'après les réglages de l'utilisateur.
 - Un champ vide montre son libellé ; rempli, il ne montre plus que son texte.
-- `ui.texte_long("Notes", &mut self.texte, 0, 0)` prend toute la place qui reste : mettez-le en
-  dernier. Le troisième nombre est sa hauteur en lignes, le quatrième ses options : `NUMEROS`,
+- `ui.texte_long("Notes", &mut self.texte, 0, 0)` prend toute la place qui reste,
+  jusqu'aux bords : mettez-le en dernier. Le troisième nombre est sa hauteur en lignes, le quatrième ses options : `NUMEROS`,
   `CHASSE_FIXE`, ou les deux. En C, `reflow_texte_long`, dans un tampon.
 
 ## Un seul exemplaire

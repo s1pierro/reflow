@@ -387,7 +387,9 @@ extern "C" fn texte_long(s: *const TableSurface, libelle: Texte, texte: Texte, l
         let octets = if texte.debut.is_null() { &[] as &[u8] } else { unsafe { std::slice::from_raw_parts(texte.debut, texte.taille) } };
         let t = String::from_utf8_lossy(octets);
         let (k, y, mut touches) = (d.id("texte", &l), d.corps.y, Vec::new());
-        let r = crate::texte_long::dessiner(d.cx, &mut d.corps, crate::texte_long::Demande { cle: k, vide: &l, texte: &t, lignes, options }, &mut touches);
+        // Seul sur sa ligne, il peut prendre la place des marges
+        let bords = lignes == 0 && d.rangee.is_none() && !d.calque;
+        let r = crate::texte_long::dessiner(d.cx, &mut d.corps, crate::texte_long::Demande { cle: k, vide: &l, texte: &t, lignes, options, bords }, &mut touches);
         d.noter("texte", &l, y);
         d.elements.extend(touches.into_iter().map(|(nom, rect)| Element { surface: String::new(), sorte: "bouton", libelle: nom.into(), rect }));
         r
