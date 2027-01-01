@@ -46,3 +46,4 @@ modules/notes/icone.svg = lucide--audio-lines
 modules/pannes/icone.svg = fa7-solid--fire
 lieux/accueil.svg = oi--grid-four-up
 modules/minuteur/icone.svg = dessinée pour Reflow
+modules/jeu/icone.svg = dessinée pour Reflow
