@@ -17,6 +17,7 @@
 #include "image.c"
 #include "calcul.c"
 #include "manettes.c"
+#include "cartes.c"
 
 #define MEMOIRE 0x200000
 /* Retours en arrière entre deux regards à l'horloge : c'est là qu'arrivent les interruptions */
@@ -28,6 +29,8 @@
 #define LIGNES 4000
 #define DERNIERES 60
 #define EVENEMENTS 32
+/* Une place libre, dans la mémoire du système */
+#define PERIPHERIQUES 0x80001000u
 
 enum { SYSTEME_ = 1, SERVICE, LECTURE, ECRITURE, CALCUL, COMMANDE, TRANSFERT, MORCEAU, DESSIN };
 
@@ -66,8 +69,7 @@ typedef struct {
     float photo_rapport;
     bool photo_neuve;
     uint64_t photos;
-    /* Le programme a demandé une carte mémoire : à qui répondre qu'il n'y en a pas */
-    uint32_t sans_carte;
+    Carte carte;
     /* La dernière interruption dont le programme s'est occupé */
     double servie;
     Prises prises;
@@ -245,13 +247,20 @@ static void du_systeme(Console *c, uint32_t table, uint32_t n) {
     /* Les caches n'existent pas ici, et la réserve de mémoire reste au programme */
     case 0xa039: case 0xa044: break;
     case 0xb007: case 0xb008: case 0xb009: case 0xb00b: case 0xb00c: case 0xb00d: break;
-    case 0xb032: case 0xb042: avec_texte = true; v = n == 0x32 ? 0xffffffffu : 0; fait = false; break;
-    case 0xb033: case 0xb034: case 0xb036: v = 0xffffffffu; fait = false; break;
+    /* Les fichiers : seules les cartes mémoire en ont, le disque se lit par ses circuits */
+    case 0xb032: avec_texte = true; v = carte_ouvrir(&m->carte, c, x, y); fait = ~v; break;
+    case 0xb033: v = carte_placer(&m->carte, x, y, z); fait = ~v; break;
+    case 0xb034: v = carte_passer(&m->carte, c, x, y, z, false); fait = ~v; break;
     case 0xb035:
-        /* Ce que le programme écrit pour qui le met au point */
-        fait = x == 1;
-        v = fait ? z : 0xffffffffu;
+        /* En 1, ce que le programme écrit pour qui le met au point */
+        v = x == 1 ? z : carte_passer(&m->carte, c, x, y, z, true);
+        fait = ~v;
         break;
+    case 0xb036: v = carte_lacher(&m->carte, x); fait = ~v; break;
+    case 0xb041: avec_texte = true; v = carte_refaire(&m->carte, c, x); break;
+    case 0xb042: avec_texte = true; v = carte_premier(&m->carte, c, x, y); break;
+    case 0xb043: v = carte_suivant(&m->carte, c, x); break;
+    case 0xb045: avec_texte = true; v = carte_effacer(&m->carte, c, x); break;
     /* Les tables du système, là où elles sont sur la console : des programmes vont y corriger le
      * système lui-même. Sans lui, leurs corrections tombent dans une mémoire que rien ne lit. */
     case 0xb056: v = 0x674; break;
@@ -282,15 +291,16 @@ static void du_systeme(Console *c, uint32_t table, uint32_t n) {
         m->efface[x & 3] = y;
         break;
     case 0xb05b: break;
-    /* Une carte mémoire : la réponse arrive plus tard, et c'est qu'il n'y en a pas */
-    case 0xa0ab: case 0xa0ac: m->sans_carte = 0xf4000001; v = 1; break;
-    case 0xb04e: case 0xb04f: m->sans_carte = 0xf0000011; v = 1; break;
+    /* Une carte mémoire : la réponse arrive plus tard */
+    case 0xa070: case 0xb04a: case 0xb04b: case 0xb04c: case 0xb050: break;
+    case 0xa0ab: case 0xa0ac: carte_demander(&m->carte, x); v = 1; break;
+    case 0xb04e: case 0xb04f: carte_secteur(&m->carte, c, x, y, z, n == 0x4e); v = 1; break;
     default: fait = false;
     }
     if (table == 0xb0 && n >= 0x07 && n <= 0x0d) v = evenement(m, x, n, c);
     const uint32_t retour = r[ra];
     if (demander(c, SYSTEME_, table << 8 | n, table << 8 | n, !fait)) {
-        if (n == 0x35 && fait) noter(m, "il écrit « %s »", texte_en(c, y, z, t, sizeof t));
+        if (n == 0x35 && x == 1) noter(m, "il écrit « %s »", texte_en(c, y, z, t, sizeof t));
         else if (avec_texte) noter(m, "%s(\"%s\", %x) = %x, depuis %08x, dans f_%08x%s", nom, texte_en(c, x, 80, t, sizeof t), y, v, retour - 8, dans(c, retour - 8), fait ? "" : " ; sans effet");
         else noter(m, "%s(%x, %x, %x, %x) = %x, depuis %08x, dans f_%08x%s", nom, x, y, z, r[a3], v, retour - 8, dans(c, retour - 8), fait ? "" : " ; sans effet");
     }
@@ -659,11 +669,13 @@ static void interruption(Console *c) {
         }
         if (la & S_IMAGE) {
             livrer(c, 0xf2000003, 2);
-            if (m->sans_carte) {
-                const uint32_t classe = m->sans_carte;
-                m->sans_carte = 0;
-                livrer(c, classe, 0x100);
+            for (int i = 0; i < 2; i++) if (m->carte.reponses[i]) {
+                const uint32_t genre = m->carte.reponses[i];
+                m->carte.reponses[i] = 0;
+                livrer(c, i ? 0xf0000011 : 0xf4000001, genre);
             }
+            if (m->carte.panne) noter(m, "la carte mémoire ne se range pas sur la tablette");
+            m->carte.panne = false;
             if (m->efface[3]) m->circuits[0x70] &= (uint8_t)~S_IMAGE;
         }
         if (m->reprise) {
@@ -769,6 +781,13 @@ static void *tourner(void *x) {
         snprintf(t, sizeof t, "%s, lancé en %08x", TITRE, entree);
         ecrire_ligne(m, t);
         if (IMAGE_DISQUE[0] && m->lecteur.image < 0) ecrire_ligne(m, "L'image du disque ne s'ouvre pas.");
+        const char *const souci = JEU ? carte_mettre(&m->carte, DOSSIER "/donnees/carte1.mcr") : NULL;
+        if (souci) ecrire_ligne(m, souci);
+        /* La liste des périphériques du système : des programmes y cherchent celui des cartes */
+        ecrire32(c, 0x150, PERIPHERIQUES);
+        ecrire32(c, 0x154, 0x50);
+        ecrire32(c, PERIPHERIQUES, PERIPHERIQUES + 0x50);
+        memcpy(c->memoire + (PERIPHERIQUES & 0x1fffff) + 0x50, "bu", 3);
         if (!setjmp(m->sortie)) {
             appeler(c, entree);
             m->fini = true;
@@ -826,7 +845,7 @@ static void machine_lancer(Machine *m) {
     m->dit[0] = 0;
     m->reveil = m->ms = 0;
     m->dedans = false;
-    m->reprise = m->sans_carte = 0;
+    m->reprise = 0;
     memset(m->chaines, 0, sizeof m->chaines);
     for (int i = 0; i < 4; i++) m->efface[i] = 1;
     for (int i = 0; PIECES[i]; i++) {
@@ -850,6 +869,7 @@ static void machine_lancer(Machine *m) {
 static void machine_rendre(Machine *m) {
     machine_arreter(m);
     if (m->lecteur.image >= 0) close(m->lecteur.image);
+    carte_fermer(&m->carte);
     if (m->c) {
         free(m->c->memoire);
         free(m->c->fonctions);
@@ -864,7 +884,7 @@ static Machine *machine_neuve(const ReflowNoyau *noyau) {
     Machine *m = calloc(1, sizeof *m);
     if (!m) return NULL;
     m->noyau = noyau;
-    m->lecteur.image = -1;
+    m->lecteur.image = m->carte.fichier = -1;
     m->lecteur.son = &m->son;
     if (JEU) m->son.entree = reflow_son(noyau)->entree(noyau, reflow_texte("Console"));
     pthread_mutex_init(&m->verrou, NULL);
