@@ -127,7 +127,8 @@ impl<'a> Vue<'a> {
         (n >= 4 && (n == 60 || d.get(n) == Some(&0) || d.get(n) == Some(&b'\n'))).then(|| String::from_utf8_lossy(&d[..n]).into_owned())
     }
 
-    /// Une fonction peut-elle commencer là ? Elle réserve de la pile, ou suit la fin d'une autre.
+    /// Une fonction peut-elle commencer là ? Elle réserve de la pile, aussitôt ou presque, ou suit la
+    /// fin d'une autre.
     fn plausible(&self, a: u32) -> bool {
         if self.ici.mot(a).is_none_or(|m| m == NOP) {
             return false;
@@ -135,7 +136,20 @@ impl<'a> Vue<'a> {
         if self.lire(a).is_some_and(Instruction::prologue) || Some(a) == self.ici.base {
             return true;
         }
-        self.suit_une_fin(a)
+        self.suit_une_fin(a) || self.mene_a_la_pile(a)
+    }
+
+    /// Quelques instructions ordinaires, puis la réserve de pile ? La première fonction d'un morceau
+    /// peut commencer ainsi, juste après des données.
+    fn mene_a_la_pile(&self, a: u32) -> bool {
+        for k in 0..8 {
+            match self.lire(a + 4 * k).filter(|_| self.ici.contient(a + 4 * k)) {
+                Some(i) if i.prologue() => return true,
+                Some(i) if i.mot != NOP && i.op != Op::Inconnue && i.suite(a + 4 * k) == Suite::Suivante => {}
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Juste avant, y a-t-il un retour, son créneau, et parfois du vide ?

@@ -2,8 +2,9 @@
 //!
 //! Le résultat est un autre module, `ps1-…`, écrit à côté de celui-ci : ses pièces sont le code
 //! traduit, `modele.h` dit ce que fait chaque instruction, `console.c` lui répond et note ce qu'il
-//! demande, avec `lecteur.c` pour le disque, `image.c`, `tracer.c` et `video.c` pour l'écran, `calcul.c` pour la 3D, `manettes.c` ; `modele.c` est sa fenêtre. L'essai traduit un petit programme, `essai.c`, dont la
-//! tablette connaît les résultats.
+//! demande, avec `lecteur.c` pour le disque, `image.c`, `tracer.c` et `video.c` pour l'écran,
+//! `son.c` pour le son, `calcul.c` pour la 3D et `manettes.c` ; `modele.c` est sa fenêtre. L'essai
+//! traduit un petit programme, `essai.c`, dont la tablette connaît les résultats.
 //!
 //! L'analyse vient du module `analyseur`, dont il reprend les fichiers. Après un changement
 //! là-bas, changez quelque chose ici : Reflow ne recompile que ce dont le dossier a
