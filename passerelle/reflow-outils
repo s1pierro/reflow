@@ -3,10 +3,16 @@
 # bibliothèque standard de Rust et les en-têtes d'Android) à partir des paquets de Termux,
 # depuis Debian : /sdcard/Reflow/outils.tar, que Reflow déplie dans son dossier privé.
 # Une fois déplié, l'archive peut être effacée ; Reflow n'a plus besoin de Termux.
+# L'archive contient les licences de tout ce qu'elle réunit, et la liste des paquets d'origine.
 # Usage : reflow-outils [archive]
+#         reflow-outils --publier archive   pour la donner à d'autres : pose aussi à côté la
+#                                           source de libiconv, que demande sa licence (LGPL)
 set -euo pipefail
 P=/data/data/com.termux/files/usr
 CIBLE=aarch64-linux-android
+ICI=$(dirname "$(readlink -f "$0")")
+PUBLIER=
+if [ "${1:-}" = --publier ]; then PUBLIER=1; shift; : "${1:?quelle archive ?}"; fi
 SORTIE="${1:-/sdcard/Reflow/outils.tar}"
 D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
@@ -49,10 +55,69 @@ while read -r f; do
   ln -s "$f" "$D/include/$r"
 done < <(grep "^$P/include/" $P/var/lib/dpkg/info/ndk-sysroot.list | grep -vE "^$P/include/(x86_64-|i686-|riscv64-|arm-)" | while read -r f; do test -f "$f" && echo "$f"; done)
 
+# Les licences : celles que Termux installe, et celles de licences-outils/ qu'il n'a pas
+version() { awk -v p="$1" '$1=="Package:"{q=$2} q==p && $1=="Version:"{print $2; exit}' $P/var/lib/dpkg/status; }
+mkdir -p "$D/licences/rust"
+for f in COPYRIGHT.html COPYRIGHT-library.html LICENSE-APACHE LICENSE-MIT LICENSE-THIRD-PARTY licenses; do
+  lien $P/share/doc/rust/$f "$D/licences/rust/$f"
+done
+lien $P/share/doc/libllvm/LICENSE.TXT "$D/licences/llvm.txt"
+for n in libxml2 zlib libffi libandroid-execinfo; do lien $P/share/doc/$n/copyright "$D/licences/$n.txt"; done
+lien $P/share/LICENSES/LGPL-2.1.txt "$D/licences/libiconv.txt"
+for f in "$ICI"/licences-outils/*; do lien "$f" "$D/licences/$(basename "$f")"; done
+{
+  cat << FIN
+Ce que contient cette archive, d'où cela vient, et sous quelle licence
+======================================================================
+
+Les fichiers viennent des paquets de Termux (https://github.com/termux/termux-packages),
+pris tels quels. Chacun garde sa licence ; aucun ne fait partie du code de Reflow.
+
+FIN
+  ligne() { printf '%s\n  paquet : %s %s\n  licence : %s\n  texte : %s\n\n' "$1" "$2" "$(version "$2")" "$3" "$4"; }
+  ligne "rustc, librustc_driver et la bibliothèque standard de Rust" rust "MIT ou Apache 2.0, et celles des composants cités" "rust/"
+  ligne "clang, libclang-cpp, ses en-têtes" clang "Apache 2.0 avec l'exception LLVM" llvm.txt
+  ligne "libLLVM" libllvm "Apache 2.0 avec l'exception LLVM" llvm.txt
+  ligne "lld" lld "Apache 2.0 avec l'exception LLVM" llvm.txt
+  ligne "libbuiltins" libcompiler-rt "Apache 2.0 avec l'exception LLVM" llvm.txt
+  ligne "libc++_shared" libc++ "Apache 2.0 avec l'exception LLVM" llvm.txt
+  ligne "libunwind, les en-têtes de C++" ndk-sysroot "Apache 2.0 avec l'exception LLVM" llvm.txt
+  ligne "les en-têtes d'Android" ndk-sysroot "Apache 2.0, BSD, MIT, selon le fichier" "android-bionic.txt, apache-2.0.txt, et l'en-tête de chaque fichier"
+  ligne "les en-têtes du noyau Linux : include/linux, asm, asm-generic, drm, misc, mtd, rdma, scsi, sound, video, xen" ndk-sysroot \
+    "GPL 2 avec l'exception Linux-syscall-note, qui permet de s'en servir dans tout programme ; quelques-uns en LGPL, MIT ou BSD" "linux/"
+  cat << FIN
+  Android en a retiré les commentaires, donc les mentions de licence. Les originaux sont
+  dans les sources de Linux $(sed -n 's/#define LINUX_VERSION_MAJOR //p' $P/include/linux/version.h).$(sed -n 's/#define LINUX_VERSION_PATCHLEVEL //p' $P/include/linux/version.h) (https://git.kernel.org), la version nettoyée dans
+  https://android.googlesource.com/platform/bionic (libc/kernel).
+
+FIN
+  ligne "libxml2" libxml2 MIT libxml2.txt
+  ligne "libzstd" zstd "BSD (au choix avec la GPL 2)" zstd.txt
+  ligne "libz" zlib zlib zlib.txt
+  ligne "libffi" libffi MIT libffi.txt
+  ligne "libandroid-execinfo" libandroid-execinfo BSD libandroid-execinfo.txt
+  ligne "libiconv" libiconv "LGPL 2.1 ou suivante" libiconv.txt
+  cat << FIN
+  Sa source, libiconv-$(version libiconv).tar.gz, est proposée au même endroit que cette archive,
+  avec la recette de Termux. On peut remplacer lib/libiconv.so par une version modifiée.
+FIN
+} > "$D/licences/LISEZMOI.txt"
+if grep -q "^  paquet : [^ ]* $" "$D/licences/LISEZMOI.txt"; then echo "version d'un paquet introuvable" >&2; exit 1; fi
+
+if [ "$PUBLIER" ]; then
+  V=$(version libiconv); V=${V%%-*}
+  S=$(dirname "$SORTIE"); R="$D/recette"
+  curl -fsSL -o "$R" https://raw.githubusercontent.com/termux/termux-packages/master/packages/libiconv/build.sh
+  grep -q "^TERMUX_PKG_VERSION=\"$V\"" "$R" || { echo "la recette de Termux n'est plus celle de libiconv $V" >&2; exit 1; }
+  curl -fsSL -o "$S/libiconv-$V.tar.gz" "https://ftp.gnu.org/gnu/libiconv/libiconv-$V.tar.gz"
+  echo "$(sed -n 's/^TERMUX_PKG_SHA256=//p' "$R")  $S/libiconv-$V.tar.gz" | sha256sum -c --quiet
+  cp "$R" "$S/libiconv-$V-termux.sh"
+fi
+
 echo "$($P/bin/rustc --version | cut -d' ' -f1,2), clang ${CLANG##*-}, préparés le $(date '+%Y-%m-%d à %H:%M:%S')" > "$D/version.txt"
 # version.txt en premier : Reflow la lit sans parcourir l'archive
 rm -f "$SORTIE.partiel"
-tar --format=ustar --hard-dereference --owner=0 --group=0 -h -C "$D" -cf "$SORTIE.partiel" version.txt bin lib lier include
+tar --format=ustar --hard-dereference --owner=0 --group=0 -h -C "$D" -cf "$SORTIE.partiel" version.txt licences bin lib lier include
 mv "$SORTIE.partiel" "$SORTIE"
 echo "ok"
 cat "$D/version.txt"
