@@ -115,6 +115,9 @@ static uint32_t g_diviser(Calcul *k, uint32_t h, uint32_t z) {
     return q > 0x1ffff ? 0x1ffff : (uint32_t)q;
 }
 
+/* La haute définition, si elle est en marche */
+static Grand *calcul_grand(const Console *c);
+
 /* Place un point à l'écran ; le dernier donne aussi la part de brume */
 static void g_projeter(Calcul *k, int lequel, bool dernier) {
     Console *c = k->c;
@@ -138,6 +141,12 @@ static void g_projeter(Calcul *k, int lequel, bool dernier) {
     c->gd[G_SXY] = c->gd[G_SXY + 1];
     c->gd[G_SXY + 1] = c->gd[G_SXY + 2];
     c->gd[G_SXY + 2] = ((uint32_t)x & 0xffff) | (uint32_t)y << 16;
+    /* La même place, sans aucun arrondi ; trop près, la console ne calcule plus juste */
+    Grand *g = calcul_grand(c);
+    if (g && s[3] > 0) {
+        const double p = (double)(c->gc[G_H] & 0xffff) / (double)s[3];
+        grand_noter(g, c->gd[G_SXY + 2], (int32_t)c->gc[G_OFX] / 65536.0 + p * (double)s[1], (int32_t)c->gc[G_OFY] / 65536.0 + p * (double)s[2]);
+    }
     if (dernier) c->gd[G_IR] = (uint32_t)g_borner(k, g_mac0(k, q * bas16(c->gc[G_DQA]) + (int32_t)c->gc[G_DQB]) >> 12, 0, 0x1000, 12);
 }
 

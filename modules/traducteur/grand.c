@@ -5,7 +5,11 @@
  * aussi dans une file, que des fils de travail refont dans la grande image : chacun trace ses
  * bandes, et tous s'attendent autour de ce qui ne se partage pas (une image reçue, une copie, la
  * photo de l'écran). Les textures se lisent dans `fond`, à la taille d'origine ; si une forme se
- * sert de ce qui vient d'être tracé, `fond` est d'abord mis à jour. */
+ * sert de ce qui vient d'être tracé, `fond` est d'abord mis à jour.
+ *
+ * La console arrondit la place de chaque coin, et les formes tremblent quand elles bougent. Le
+ * calcul 3D note donc ici la place exacte à côté de l'arrondie, et le tracé la retrouve par elle :
+ * deux formes qui partagent un coin retrouvent la même, et restent jointes. */
 #define OUVRIERS 3
 /* En mots ; une puissance de deux */
 #define FILE_ (1u << 20)
@@ -14,16 +18,25 @@
 /* Combien de photos la grande image peut avoir de retard */
 #define RETARD 1
 #define SALES 6
+/* Les places exactes : une par point de 1024 × 512, oubliées au bout de quelques photos */
+#define EXACTS (IL * IH)
+#define MEMOIRE 3
+/* Plus loin de l'arrondie, en points, ce n'est plus un arrondi */
+#define ECART 8
 
-enum { G_FORME, G_TRAIT, G_REGLAGE, G_REMPLIR, G_COPIER, G_RECU, G_REGARDER, G_PHOTO, G_TOUT };
+enum { G_FORME, G_EXACTE, G_TRAIT, G_REGLAGE, G_REMPLIR, G_COPIER, G_RECU, G_REGARDER, G_PHOTO, G_TOUT };
 
 typedef struct { int32_t x1, y1, x2, y2; } Cadre;
+
+/* `place` : l'arrondie. Les écarts sont en 256es de point. */
+typedef struct { uint32_t place, photo; int16_t x, y; } Exact;
 
 typedef struct Grand Grand;
 typedef struct { Grand *g; pthread_t fil; uint32_t rang, reglages[8]; _Atomic uint32_t lu; } Ouvrier;
 struct Grand {
     uint16_t *points, *fond;
     uint32_t *file;
+    Exact *exacts;
     /* Ce que le programme a préparé, et ce que les ouvriers peuvent lire */
     uint32_t prepare;
     _Atomic uint32_t pret, arrives, tour, photos;
@@ -122,17 +135,45 @@ static void grand_texture(Grand *g, const uint32_t *e, uint32_t page, uint32_t p
     if (p < 2) grand_regarder(g, (Cadre){ (int32_t)(palette & 63) * 16, (int32_t)(palette >> 6 & 511), (int32_t)(palette & 63) * 16 + (p ? 255 : 15), (int32_t)(palette >> 6 & 511) });
 }
 
+static Exact *grand_exact(Grand *g, uint32_t place) { return &g->exacts[(place >> 16 & (IH - 1)) * IL + (place & (IL - 1))]; }
+
+/* Un coin vient d'être calculé : sa place arrondie, et l'exacte. Hors de portée, rien n'est exact. */
+static void grand_noter(Grand *g, uint32_t place, double x, double y) {
+    place &= 0x07ff07ff;
+    Exact *e = grand_exact(g, place);
+    x -= t_11bits(place);
+    y -= t_11bits(place >> 16);
+    if (!(fabs(x) < ECART && fabs(y) < ECART)) {
+        if (e->place == place) e->photo = g->demandees - MEMOIRE - 1;
+        return;
+    }
+    *e = (Exact){ place, g->demandees, (int16_t)lrint(x * 256), (int16_t)lrint(y * 256) };
+}
+
 static void grand_polygone(Grand *g, const uint32_t *e, const uint32_t *m, uint32_t n) {
     const uint32_t op = m[0] >> 24, coins = op & 8 ? 4 : 3, texture = op >> 2 & 1, pas = 1 + texture + (op >> 4 & 1);
     Cadre c = { 4096, 4096, -4096, -4096 }, t = { 255, 255, 0, 0 };
+    uint32_t ecarts[4] = { 0 };
+    bool exact = false;
     for (uint32_t k = 0; k < coins; k++) {
         const uint32_t v = m[1 + k * pas], s = texture ? m[2 + k * pas] : 0;
         const int32_t x = t_11bits(v) + t_11bits(e[5]), y = t_11bits(v >> 16) + t_11bits(e[5] >> 11), u = (int32_t)(s & 255), w = (int32_t)(s >> 8 & 255);
+        const Exact *f = grand_exact(g, v);
+        if (f->place == (v & 0x07ff07ff) && g->demandees - f->photo <= MEMOIRE) {
+            ecarts[k] = (uint16_t)f->x | (uint32_t)(uint16_t)f->y << 16;
+            exact = true;
+        }
         c = (Cadre){ x < c.x1 ? x : c.x1, y < c.y1 ? y : c.y1, x > c.x2 ? x : c.x2, y > c.y2 ? y : c.y2 };
         t = (Cadre){ u < t.x1 ? u : t.x1, w < t.y1 ? w : t.y1, u > t.x2 ? u : t.x2, w > t.y2 ? w : t.y2 };
     }
     if (texture) grand_texture(g, e, m[2 + pas] >> 16, m[2] >> 16, t.x1, t.y1, t.x2, t.y2);
-    grand_mots(g, G_FORME, m, n);
+    if (exact) {
+        grand_ouvrir(g, G_EXACTE, n + 4);
+        for (uint32_t k = 0; k < n; k++) grand_mot(g, m[k]);
+        for (uint32_t k = 0; k < 4; k++) grand_mot(g, ecarts[k]);
+        grand_fermer(g);
+        c = (Cadre){ c.x1 - ECART, c.y1 - ECART, c.x2 + ECART, c.y2 + ECART };
+    } else grand_mots(g, G_FORME, m, n);
     grand_salir(g, cadre_zone(e), c);
 }
 
@@ -283,9 +324,10 @@ static void grand_faire(Grand *g, Ouvrier *o, uint32_t sorte, uint32_t ou, uint3
     for (uint32_t k = 0; k < n && k < 16; k++) m[k] = g->file[(ou + k) & (FILE_ - 1)];
     switch (sorte) {
     case G_FORME:
-        if (m[0] >> 29 == 1) tracer_polygone(&t, m);
+        if (m[0] >> 29 == 1) tracer_polygone(&t, m, NULL);
         else tracer_rectangle(&t, m);
         break;
+    case G_EXACTE: tracer_polygone(&t, m, m + n - 4); break;
     case G_TRAIT: {
         Coin a = { 0 }, b = { 0 };
         t_teinte(&a, m[1]);
@@ -349,6 +391,7 @@ static void grand_rendre(Grand *g) {
     free(g->points);
     free(g->fond);
     free(g->file);
+    free(g->exacts);
     free(g);
 }
 
@@ -363,7 +406,11 @@ static Grand *grand_neuf(void (*montrer)(void *hote, const Ecran *e, const uint1
     g->points = calloc(4 * IL * IH, 2);
     g->fond = calloc(IL * IH, 2);
     g->file = malloc(FILE_ * sizeof *g->file);
-    if (g->points && g->fond && g->file) for (; g->fils < OUVRIERS; g->fils++) {
+    /* Partout une photo jamais prise : rien n'y est */
+    g->demandees = MEMOIRE + 1;
+    atomic_store(&g->photos, g->demandees);
+    g->exacts = calloc(EXACTS, sizeof *g->exacts);
+    if (g->points && g->fond && g->file && g->exacts) for (; g->fils < OUVRIERS; g->fils++) {
         Ouvrier *o = &g->ouvriers[g->fils];
         o->g = g;
         o->rang = (uint32_t)g->fils;

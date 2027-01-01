@@ -640,6 +640,8 @@ static const char *const NOMS_CALCULS[64] = {
 };
 static const char *calcul_nom(uint32_t n) { return NOMS_CALCULS[n & 63] ? NOMS_CALCULS[n & 63] : "inconnu"; }
 
+static Grand *calcul_grand(const Console *c) { return image_grand(&((Machine *)c->hote)->image); }
+
 static void gte(Console *c, uint32_t mot) {
     calculer(c, mot);
     const bool rien = !NOMS_CALCULS[mot & 63];

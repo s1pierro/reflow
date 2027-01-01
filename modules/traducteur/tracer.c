@@ -3,7 +3,8 @@
  * Il se fait sur une « toile » : la mémoire d'image de la console, ou la même en deux fois plus
  * large et deux fois plus haut (`grand.c`), où chaque point d'origine en vaut quatre. */
 
-typedef struct { int32_t x, y, r, v, b, u, w; } Coin;
+/* `fx`, `fy` : la place en 128es de point, pour la haute définition */
+typedef struct { int32_t x, y, r, v, b, u, w, fx, fy; } Coin;
 
 /* Où l'on trace, et les réglages du moment. `textures` est toujours à la taille d'origine. À
  * plusieurs, chacun ne trace que ses bandes de 16 lignes. */
@@ -164,40 +165,83 @@ static void tracer_triangle(const Trace *t, const Coin *a, const Coin *b, const 
     if (b->y < a->y) { x = a; a = b; b = x; }
     const int32_t gauche = petit3(a->x, b->x, c->x), droite = grand3(a->x, b->x, c->x);
     /* La console renonce aux formes trop grandes */
-    if (c->y == a->y || c->y - a->y > 511 << t->double_ || droite - gauche > 1023 << t->double_) return;
+    if (c->y == a->y || c->y - a->y > 511 || droite - gauche > 1023) return;
     const int64_t aire = (int64_t)(b->x - a->x) * (c->y - a->y) - (int64_t)(c->x - a->x) * (b->y - a->y);
     if (!aire) return;
     /* Comment chaque nombre change, d'un point à l'autre et d'une ligne à l'autre, en 65536es */
-    int64_t dx[5], dy[5], de[5];
+    int64_t dx[5], dy[5];
     uint32_t pas[5];
     const int32_t A[5] = { a->r, a->v, a->b, a->u, a->w }, B[5] = { b->r, b->v, b->b, b->u, b->w }, C[5] = { c->r, c->v, c->b, c->u, c->w };
     for (int n = 0; n < 5; n++) {
         dx[n] = ((int64_t)(B[n] - A[n]) * (c->y - a->y) - (int64_t)(C[n] - A[n]) * (b->y - a->y)) * 65536 / aire;
         dy[n] = ((int64_t)(C[n] - A[n]) * (b->x - a->x) - (int64_t)(B[n] - A[n]) * (c->x - a->x)) * 65536 / aire;
-        de[n] = (int64_t)A[n] * 65536 + 32768;
-        /* Quatre points pour un : chacun vise le milieu de son quart */
-        if (t->double_) de[n] -= (dx[n] + dy[n]) / 2;
         pas[n] = (uint32_t)dx[n];
     }
-    const int32_t u1 = petit3(a->u, b->u, c->u) * 65536, u2 = grand3(a->u, b->u, c->u) * 65536 + 65535, w1 = petit3(a->w, b->w, c->w) * 65536, w2 = grand3(a->w, b->w, c->w) * 65536 + 65535;
     /* Le coin du milieu est-il à gauche du grand côté ? */
     const bool coude = aire < 0;
     const int32_t debut = a->y > t->haut ? a->y : t->haut, fin = c->y - 1 < t->bas ? c->y - 1 : t->bas;
     for (int32_t y = debut; y <= fin; y++) {
-        if (t_ailleurs(t, y)) {
-            y |= 15;
-            continue;
-        }
         const int32_t grand = t_bord(a, c, y), petit = y < b->y ? t_bord(a, b, y) : t_bord(b, c, y);
         int32_t x1 = coude ? petit : grand, x2 = (coude ? grand : petit) - 1;
         if (x1 < t->gauche) x1 = t->gauche;
         if (x2 > t->droite) x2 = t->droite;
         if (x1 > x2) continue;
         uint32_t v[5];
-        for (int n = 0; n < 5; n++) v[n] = (uint32_t)(de[n] + dx[n] * (x1 - a->x) + dy[n] * (y - a->y));
-        /* Au bord d'une forme, le milieu d'un quart de point peut tomber hors de sa texture : ces
-         * points-là prennent celui d'à côté */
-        if (t->double_ && t->texture) {
+        for (int n = 0; n < 5; n++) v[n] = (uint32_t)((int64_t)A[n] * 65536 + 32768 + dx[n] * (x1 - a->x) + dy[n] * (y - a->y));
+        t_ligne(t, y, x1, x2, v, pas);
+    }
+}
+
+/* ---- Le même, en haute définition ---- */
+/* Ses coins sont en 128es de point : ils peuvent tomber entre deux. Un point est tracé si son milieu
+ * est dans la forme ; deux formes qui partagent un côté ne laissent donc ni trou ni double. */
+static inline int32_t t_plafond(int64_t n, int64_t d) { return (int32_t)(n >= 0 ? (n + d - 1) / d : -(-n / d)); }
+/* Le premier point à droite d'un côté, sur la ligne y */
+static inline int32_t t_bord_fin(const Coin *a, const Coin *b, int32_t y) {
+    const int64_t h = b->fy - a->fy;
+    return t_plafond((int64_t)(b->fx - a->fx) * (y * 128 + 64 - a->fy) + (a->fx - 64) * h, 128 * h);
+}
+
+/* `exact` : au moins un de ses coins n'est pas arrondi */
+static void tracer_triangle_fin(const Trace *t, const Coin *a, const Coin *b, const Coin *c, bool exact) {
+    /* La console renonce aux formes trop grandes : c'est elle qui juge, sur ses coins à elle */
+    if (grand3(a->y, b->y, c->y) - petit3(a->y, b->y, c->y) > 511 * 2 || grand3(a->x, b->x, c->x) - petit3(a->x, b->x, c->x) > 1023 * 2) return;
+    const Coin *x;
+    if (b->fy < a->fy) { x = a; a = b; b = x; }
+    if (c->fy < b->fy) { x = b; b = c; c = x; }
+    if (b->fy < a->fy) { x = a; a = b; b = x; }
+    const int64_t aire = (int64_t)(b->fx - a->fx) * (c->fy - a->fy) - (int64_t)(c->fx - a->fx) * (b->fy - a->fy);
+    if (!aire) return;
+    double dx[5], dy[5];
+    uint32_t pas[5];
+    const int32_t A[5] = { a->r, a->v, a->b, a->u, a->w }, B[5] = { b->r, b->v, b->b, b->u, b->w }, C[5] = { c->r, c->v, c->b, c->u, c->w };
+    for (int n = 0; n < 5; n++) {
+        dx[n] = ((double)(B[n] - A[n]) * (c->fy - a->fy) - (double)(C[n] - A[n]) * (b->fy - a->fy)) * (65536.0 * 128) / (double)aire;
+        dy[n] = ((double)(C[n] - A[n]) * (b->fx - a->fx) - (double)(B[n] - A[n]) * (c->fx - a->fx)) * (65536.0 * 128) / (double)aire;
+        pas[n] = (uint32_t)(int64_t)dx[n];
+    }
+    /* Un coin arrondi est en moyenne un point trop haut et trop à gauche : la texture en tient compte */
+    const double decale = exact ? 0.5 : -0.5;
+    const int32_t u1 = petit3(a->u, b->u, c->u) * 65536, u2 = grand3(a->u, b->u, c->u) * 65536 + 65535, w1 = petit3(a->w, b->w, c->w) * 65536, w2 = grand3(a->w, b->w, c->w) * 65536 + 65535;
+    const bool coude = aire < 0;
+    int32_t debut = t_plafond(a->fy - 64, 128), fin = t_plafond(c->fy - 64, 128) - 1;
+    if (debut < t->haut) debut = t->haut;
+    if (fin > t->bas) fin = t->bas;
+    for (int32_t y = debut; y <= fin; y++) {
+        if (t_ailleurs(t, y)) {
+            y |= 15;
+            continue;
+        }
+        const int32_t grand = t_bord_fin(a, c, y), petit = y * 128 + 64 < b->fy ? t_bord_fin(a, b, y) : t_bord_fin(b, c, y);
+        int32_t x1 = coude ? petit : grand, x2 = (coude ? grand : petit) - 1;
+        if (x1 < t->gauche) x1 = t->gauche;
+        if (x2 > t->droite) x2 = t->droite;
+        if (x1 > x2) continue;
+        uint32_t v[5];
+        const double ex = x1 + decale - a->fx / 128.0, ey = y + decale - a->fy / 128.0;
+        for (int n = 0; n < 5; n++) v[n] = (uint32_t)(int64_t)(A[n] * 65536.0 + 32768 + dx[n] * ex + dy[n] * ey);
+        /* Au bord d'une forme, un point peut tomber hors de sa texture : il prend celui d'à côté */
+        if (t->texture) {
             while (x1 < x2 && ((int32_t)v[3] < u1 || (int32_t)v[3] > u2 || (int32_t)v[4] < w1 || (int32_t)v[4] > w2)) {
                 const uint32_t ici[5] = { v[0], v[1], v[2], (uint32_t)borner((int32_t)v[3], u1, u2), (uint32_t)borner((int32_t)v[4], w1, w2) };
                 t_ligne(t, y, x1, x1, ici, pas);
@@ -230,7 +274,8 @@ static void t_place(const Toile *o, Coin *c, uint32_t v) {
     c->y = (t_11bits(v >> 16) + t_11bits(o->reglages[5] >> 11)) * (1 << o->double_);
 }
 
-static void tracer_polygone(const Toile *o, const uint32_t *m) {
+/* `ecarts` : ce que l'arrondi a retiré à chaque coin, ou NULL */
+static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *ecarts) {
     const uint32_t op = m[0] >> 24;
     const int combien = op & 8 ? 4 : 3;
     const bool lisse = op & 16, texture = op & 4;
@@ -240,6 +285,8 @@ static void tracer_polygone(const Toile *o, const uint32_t *m) {
         if (n && lisse) teinte = *m++;
         t_teinte(&c[n], teinte);
         t_place(o, &c[n], *m++);
+        c[n].fx = c[n].x * 128 + (ecarts ? (int16_t)ecarts[n] : 0);
+        c[n].fy = c[n].y * 128 + (ecarts ? (int16_t)(ecarts[n] >> 16) : 0);
         if (!texture) continue;
         c[n].u = *m & 255;
         c[n].w = *m >> 8 & 255;
@@ -250,8 +297,10 @@ static void tracer_polygone(const Toile *o, const uint32_t *m) {
     }
     Trace t = tracer_regler(o, op, palette);
     t.trame = o->reglages[1] >> 9 & 1 && (lisse || (texture && !t.brute));
-    tracer_triangle(&t, &c[0], &c[1], &c[2]);
-    if (combien == 4) tracer_triangle(&t, &c[1], &c[2], &c[3]);
+    for (int n = 0; n < combien - 2; n++) {
+        if (t.double_) tracer_triangle_fin(&t, &c[n], &c[n + 1], &c[n + 2], ecarts);
+        else tracer_triangle(&t, &c[n], &c[n + 1], &c[n + 2]);
+    }
 }
 
 static void tracer_rectangle(const Toile *o, const uint32_t *m) {

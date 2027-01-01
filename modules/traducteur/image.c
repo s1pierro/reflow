@@ -106,7 +106,7 @@ static int image_faire(Image *i) {
         return D_REMPLIR;
     case 1:
         if (g) grand_polygone(g, i->reglages, t, i->besoin);
-        tracer_polygone(&o, t);
+        tracer_polygone(&o, t, NULL);
         i->change = true;
         return D_TRIANGLES;
     case 2:
