@@ -963,11 +963,10 @@ impl Cx<'_> {
         b.y += r.h;
     }
 
-    /// Curseur. Il laisse à sa gauche une marge de la taille d'une pastille et de son
-    /// écart : le doigt y fait défiler la colonne, même quand les curseurs se suivent.
+    /// Curseur. Un toucher le place, un glissement de côté le tire ; vers le haut ou le bas, la
+    /// colonne défile.
     pub fn slider(&mut self, b: &mut Body, id: Id, label: &str, shown: &str, value: &mut f32, lo: f32, hi: f32) {
-        let marge = (self.commande() + self.ecart()).min(b.w * 0.4);
-        let r = Rect::new(b.x + marge, b.y, b.w - marge, (64.0 * self.dp * self.theme.texte.max(1.0)).round());
+        let r = Rect::new(b.x, b.y, b.w, (64.0 * self.dp * self.theme.texte.max(1.0)).round());
         let c = self.couleurs();
         let ty = r.y + 16.0 * self.dp * self.theme.texte;
         self.label(r.x, ty, label, 16.0, c.texte);
@@ -975,8 +974,8 @@ impl Cx<'_> {
         let track_y = r.bottom() - 20.0 * self.dp;
         let knob = 11.0 * self.dp;
         let (x0, x1) = (r.x + knob, r.right() - knob);
-        if let Some(d) = self.ui.drag(id, r) {
-            *value = lo + ((d.x - x0) / (x1 - x0)).clamp(0.0, 1.0) * (hi - lo);
+        if let Some(x) = self.ui.curseur(id, r, b.id) {
+            *value = lo + ((x - x0) / (x1 - x0)).clamp(0.0, 1.0) * (hi - lo);
         }
         let t = 4.0 * self.dp;
         let at = x0 + (*value - lo) / (hi - lo) * (x1 - x0);

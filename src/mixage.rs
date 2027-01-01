@@ -58,12 +58,14 @@ impl Table {
         let (d, c, k, y) = (cx.dp, cx.couleurs(), sub_id(ZONE, id(&v.cle) as usize), b.y);
         let mut neuve = v.voie;
         let shown = if v.voie.muet { "muet".to_string() } else { format!("{:.0} %", v.voie.volume * 100.0) };
+        // À gauche du curseur, la place du bouton muet
+        let marge = (cx.commande() + cx.ecart()).min(b.w * 0.4);
+        (b.x, b.w) = (b.x + marge, b.w - marge);
         cx.slider(b, sub_id(k, 0), &v.nom, &shown, &mut neuve.volume, 0.0, 1.0);
+        (b.x, b.w) = (b.x - marge, b.w + marge);
         neuve.volume = (neuve.volume * 100.0).round() / 100.0;
         // Bouger le curseur rend le son
         neuve.muet &= neuve.volume == v.voie.volume;
-        // Le bouton muet, dans la marge que le curseur laisse à gauche
-        let marge = (cx.commande() + cx.ecart()).min(b.w * 0.4);
         let case = Rect::new(b.x - b.bord, y, b.bord + marge, b.y - y);
         if cx.ui.click(sub_id(k, 1), case, Some(b.id())) {
             neuve.muet = !neuve.muet;

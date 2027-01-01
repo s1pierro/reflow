@@ -46,8 +46,11 @@ pub enum Sense {
     /// Un texte : appui bref ou long, ou glissement vers la zone `scroll`. Après l'appui long, le
     /// doigt pilote la zone `tenir`, sans se lever.
     Texte { scroll: Id, tenir: Id },
-    /// Le doigt pilote directement la zone (curseur, poignée).
+    /// Le doigt pilote directement la zone (poignée, ascenseur).
     Drag,
+    /// Un curseur : un toucher le place, un glissement de côté le tire ; vers le haut ou le bas, il
+    /// passe à la zone `scroll`, et le curseur ne bouge pas.
+    Curseur { scroll: Id },
     Scroll,
     /// Absorbe le doigt sans rien faire : le fond d'un panneau.
     Sink,
@@ -165,7 +168,7 @@ pub struct Ui {
     clip: Option<Rect>,
     pointers: Vec<Pointer>,
     clicks: Vec<Id>,
-    /// Où chaque clic de l'image s'est levé.
+    /// Où chaque clic de l'image s'est levé, et chaque curseur tiré.
     clic_pos: Vec<(Id, f32, f32)>,
     double_taps: Vec<Id>,
     appuis_longs: Vec<(Id, f32, f32)>,
@@ -250,7 +253,7 @@ impl Ui {
                 let owner = match self.hit(x, y) {
                     None => Owner::Workspace,
                     Some(r) => match r.sense {
-                        Sense::Click { .. } | Sense::Texte { .. } => Owner::Widget(r.id),
+                        Sense::Click { .. } | Sense::Texte { .. } | Sense::Curseur { .. } => Owner::Widget(r.id),
                         Sense::Drag => {
                             self.drags.insert(r.id, Drag { x, y, moved: false });
                             Owner::Widget(r.id)
@@ -347,6 +350,7 @@ impl Ui {
         zones.iter().map(|z| z.id).any(|k| {
             self.pointers.iter().any(|p| tient(p, k))
                 || self.clicks.contains(&k)
+                || self.clic_pos.iter().any(|c| c.0 == k)
                 || self.double_taps.contains(&k)
                 || self.appuis_longs.iter().any(|a| a.0 == k)
                 || self.drags.contains_key(&k)
@@ -392,14 +396,16 @@ impl Ui {
         let (sx, sy) = self.pointers[i].start;
         self.pointers[i].x = x;
         self.pointers[i].y = y;
-        if !self.pointers[i].slid && (x - sx).hypot(y - sy) > self.slop() {
-            self.pointers[i].slid = true;
-        }
+        // Le premier glissement dit la direction
+        let part = !self.pointers[i].slid && (x - sx).hypot(y - sy) > self.slop();
+        self.pointers[i].slid |= part;
         let slid = self.pointers[i].slid;
         match self.pointers[i].owner {
             Owner::Widget(w) => match self.region(w).map(|r| r.sense) {
                 Some(Sense::Click { scroll: Some(s) } | Sense::Texte { scroll: s, .. }) if slid => self.pointers[i].owner = Owner::Scroll(s),
-                Some(Sense::Drag) => {
+                Some(Sense::Curseur { scroll }) if part && (y - sy).abs() > (x - sx).abs() => self.pointers[i].owner = Owner::Scroll(scroll),
+                Some(Sense::Curseur { .. }) if !slid => {}
+                Some(Sense::Drag | Sense::Curseur { .. }) => {
                     self.drags.insert(w, Drag { x, y, moved: slid });
                 }
                 _ => {}
@@ -451,6 +457,10 @@ impl Ui {
         // Même si sa zone n'est pas encore déclarée : celle d'un appui long vient de naître
         self.drags.remove(&w);
         if p.slid {
+            // Un curseur tiré s'arrête où le doigt s'est levé, même entre deux images
+            if matches!(self.region(w).map(|r| r.sense), Some(Sense::Curseur { .. })) {
+                self.clic_pos.push((w, p.x, p.y));
+            }
             return;
         }
         self.clicks.push(w);
@@ -517,6 +527,12 @@ impl Ui {
     pub fn drag(&mut self, id: Id, rect: Rect) -> Option<Drag> {
         self.region_add(id, rect, Sense::Drag);
         self.drags.get(&id).copied()
+    }
+
+    /// Curseur : où le mettre, tant qu'un doigt le tire, ou quand un toucher vient de le placer.
+    pub fn curseur(&mut self, id: Id, rect: Rect, scroll: Id) -> Option<f32> {
+        self.region_add(id, rect, Sense::Curseur { scroll });
+        self.drags.get(&id).map(|d| d.x).or_else(|| self.clic_en(id).map(|c| c.0))
     }
 
     pub fn appuis(&self) -> &[(f32, f32)] {
@@ -641,7 +657,41 @@ mod tests {
     }
 
     #[test]
-    fn curseur_capture_son_doigt_hors_de_la_zone() {
+    fn un_curseur_se_tire_de_cote_et_laisse_defiler() {
+        const C: Id = id("curseur");
+        let r = Rect::new(10., 100., 100., 40.);
+        let mut u = Ui::new(1.0);
+        let image = |u: &mut Ui| {
+            u.region_add(SCROLL, Rect::new(0., 0., 300., 200.), Sense::Scroll);
+            let x = u.curseur(C, r, SCROLL);
+            u.end_frame();
+            x
+        };
+        image(&mut u);
+        // Vers le haut : la page défile, rien ne se règle
+        down(&mut u, 0, 50., 110.);
+        assert_eq!(image(&mut u), None);
+        u.event(Event::Move { id: 0, x: 52., y: 90. }, 0.1);
+        u.event(Event::Move { id: 0, x: 90., y: 70. }, 0.1);
+        assert_eq!((image(&mut u), u.take_scroll(SCROLL)), (None, -20.0));
+        u.event(Event::Up { id: 0 }, 0.2);
+        assert_eq!(image(&mut u), None);
+        // De côté : il suit le doigt, même sorti de sa zone, puis reste où il l'a laissé
+        down(&mut u, 0, 50., 110.);
+        u.event(Event::Move { id: 0, x: 70., y: 112. }, 0.3);
+        assert_eq!(image(&mut u), Some(70.));
+        u.event(Event::Move { id: 0, x: 80., y: 190. }, 0.3);
+        u.event(Event::Up { id: 0 }, 0.4);
+        assert_eq!((image(&mut u), image(&mut u), u.take_scroll(SCROLL)), (Some(80.), None, 0.0));
+        // Un toucher le place quand le doigt se lève
+        down(&mut u, 0, 30., 110.);
+        assert_eq!(image(&mut u), None);
+        u.event(Event::Up { id: 0 }, 0.5);
+        assert_eq!((image(&mut u), image(&mut u)), (Some(30.), None));
+    }
+
+    #[test]
+    fn une_poignee_capture_son_doigt_hors_de_la_zone() {
         let mut u = ui();
         down(&mut u, 0, 20., 110.);
         assert_eq!(u.drags.get(&SLIDER).map(|d| d.x), Some(20.));

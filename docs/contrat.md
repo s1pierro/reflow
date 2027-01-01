@@ -403,7 +403,9 @@ ordre. Un libellé qui change pendant que le doigt est posé fait perdre le gest
 valeur changeante dans un paragraphe, pas dans le nom d'un bouton.
 
 Un curseur s'arrête sur des valeurs rondes, une centaine environ entre ses bornes : ce qui est
-affiché est la valeur exacte. `curseur_entier` ne donne que des nombres entiers.
+affiché est la valeur exacte. `curseur_entier` ne donne que des nombres entiers. Un toucher le place
+quand le doigt se lève, un glissement de côté le tire ; vers le haut ou le bas, la page défile et la
+valeur ne change pas.
 
 ### Le potentiomètre rond
 
@@ -937,5 +939,6 @@ contrat peut encore bouger d'après les essais ; ensuite, il ne fait que grandir
 | 2.9 | hors contrat | le carnet et les deux compteurs d'essai ne sont plus fournis | un menu démarrer plus court |
 | 2.10 | suite du 6 | `arreter` : le bouton « Arrêter » de la notification ; les niveaux d'un jeu ne comptent plus dans son code | couper la radio depuis une autre application |
 | 2.11 | hors contrat | les crédits dans le panneau Préférences ; l'icône de Reflow pour le menu démarrer, où se rangent aussi les panneaux Modules et Préférences | savoir de qui viennent les icônes |
+| 2.12 | suite du 3 | un curseur ne se règle plus quand on fait défiler la page, et prend toute la largeur | parcourir les Préférences sans rien changer |
 
 Les pannes (0.8) passent avant la relance automatique des modules (0.9) : sinon un module fautif serait relancé à chaque démarrage, et Reflow ne s'ouvrirait plus.
