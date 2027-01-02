@@ -117,19 +117,15 @@ static uint32_t g_diviser(Calcul *k, uint32_t h, uint32_t z) {
 
 /* La haute définition, si elle est en marche */
 static Grand *calcul_grand(const Console *c);
-/* Le ciel et l'horizon suivent la vue : ils ne sont décalés que vers le haut ou le bas, le long de
- * leur propre axe. `m` : la matrice du moment. */
-static bool g_ciel(const Console *c, const int32_t *m) {
-    const double t[3] = { (int32_t)c->gc[G_PLACE], (int32_t)c->gc[G_PLACE + 1], (int32_t)c->gc[G_PLACE + 2] }, a[3] = { m[1], m[4], m[7] };
-    const double x = t[1] * a[2] - t[2] * a[1], y = t[2] * a[0] - t[0] * a[2], z = t[0] * a[1] - t[1] * a[0];
-    return x * x + y * y + z * z <= 1e-4 * (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]) * (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-}
+/* Le ciel et l'horizon suivent la vue : le jeu ne les décale que le long de la hauteur de l'écran, même
+ * quand la vue penche. Rien d'autre n'est posé exactement là. */
+static bool g_ciel(const Console *c) { return !c->gc[G_PLACE] && !c->gc[G_PLACE + 2]; }
 
 /* La vue est-elle élargie en 16/9 ? Ce qui est large de 4 n'occupe alors plus que 3. */
 static bool calcul_large(const Console *c);
 
 /* Les phares laissent-ils cet objet tel quel ? */
-static bool calcul_hors(const Console *c, const int32_t *m);
+static uint32_t calcul_hors(const Console *c, const int32_t *m);
 
 /* Un point de plus est calculé : l'occasion de voir où sont les phares */
 static void calcul_compter(const Console *c);
@@ -162,7 +158,7 @@ static void g_projeter(Calcul *k, int lequel, bool dernier) {
     /* La même place, sans aucun arrondi ; trop près, la console ne calcule plus juste */
     Grand *g = calcul_grand(c);
     if (g) {
-        const double p = s[3] > 0 ? (double)(c->gc[G_H] & 0xffff) / (double)s[3] : 0;
+        const double p = s[3] ? (double)(c->gc[G_H] & 0xffff) / (double)s[3] : 0;
         grand_noter(g, c->gd[G_SXY + 2], (int32_t)c->gc[G_OFX] / 65536.0 + p * (double)s[1] * (large ? 0.75 : 1), (int32_t)c->gc[G_OFY] / 65536.0 + p * (double)s[2], (double)s[3], calcul_hors(c, m));
         calcul_compter(c);
     }

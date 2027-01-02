@@ -87,7 +87,7 @@ typedef struct {
     uint32_t points_vus;
     /* La voiture et la vue qui la suit, et le dernier objet regardé : est-il hors des phares ? */
     uint32_t suivie, fiche, objet[8];
-    bool hors;
+    uint32_t hors;
     int montree;
     Grand *grand;
     Carte carte;
@@ -701,7 +701,7 @@ static const char *calcul_nom(uint32_t n) { return NOMS_CALCULS[n & 63] ? NOMS_C
 
 static bool calcul_large(const Console *c) { return ((Machine *)c->hote)->image.large; }
 static Grand *calcul_grand(const Console *c) { return image_grand(&((Machine *)c->hote)->image); }
-static bool calcul_hors(const Console *c, const int32_t *m) { return phares_hors(c->hote, m); }
+static uint32_t calcul_hors(const Console *c, const int32_t *m) { return phares_hors(c->hote, m); }
 static void calcul_compter(const Console *c) {
     Machine *m = c->hote;
     if (!(++m->points_vus & 63) && distance_connue()) phares_lire(m);

@@ -7,8 +7,13 @@
 typedef struct { int32_t x, y, r, v, b, u, w, fx, fy; float p; } Coin;
 
 /* Les phares d'une voiture. Un point de l'écran (X, Y), à la profondeur z, est à z·(k0·X + k1·Y + k2) - k3
- * d'elle : vers l'avant, sur le côté, et vers le haut. */
-typedef struct { uint32_t actifs; float axes[3][4]; } Phares;
+ * d'elle : vers l'avant, sur le côté, et vers le haut. `feu` : la force d'une flamme, de 0 à 1, et où elle est,
+ * à partir de la voiture elle aussi. */
+typedef struct { uint32_t actifs; float axes[3][4], feu, lieu[3]; } Phares;
+
+/* Le vrai plan d'un triangle : en un point de l'écran, l'inverse de sa profondeur est x·X + y·Y + un,
+ * toujours entre `bas` et `haut`. Il reste juste même si un coin est derrière la vue. */
+typedef struct { float x, y, un, bas, haut; } Plan;
 
 /* Où l'on trace, et les réglages du moment. `textures` est toujours à la taille d'origine. À
  * plusieurs, chacun ne trace que ses bandes de 16 lignes. */
@@ -32,6 +37,7 @@ typedef struct {
     uint16_t marque;
     /* Ce qui l'éclaire, ou NULL ; et où est le premier point de l'écran */
     const Phares *phares;
+    Plan plan;
     int32_t ecran_x, ecran_y;
 } Trace;
 
@@ -221,6 +227,13 @@ static inline int32_t t_bord_fin(const Coin *a, const Coin *b, int32_t y) {
 #define P_COTE2 0.34f
 #define P_HAUT1 0.30f
 #define P_HAUT2 0.60f
+/* Au loin, le jeu assombrit tout lui-même : ce faisceau y ajoute sa propre lumière. Elle monte entre les
+ * deux premières distances et se perd entre les deux autres. */
+#define P_PORTEE 0.32f
+#define P_PORTEE1 12.0f
+#define P_PORTEE2 38.0f
+#define P_PORTEE3 50.0f
+#define P_PORTEE4 88.0f
 /* Le second, faible, éclaire presque tout ce qui est devant, et s'épuise vite : de là à là. Tout près,
  * il est plus fort. */
 #define P_LARGE 0.40f
@@ -235,29 +248,79 @@ static inline int32_t t_bord_fin(const Coin *a, const Coin *b, int32_t y) {
 #define P_LOIN1 95.0f
 #define P_LOIN2 120.0f
 
+/* La flamme de l'échappement : sa force tout contre elle, la distance où il en reste la moitié, celle où
+ * il n'y a plus rien, et sa couleur */
+#define P_FEU 1.15f
+#define P_FEU1 1.1f
+#define P_FEU2 8.0f
+#define BLANC (128 * 65536.0f)
+static const float FEU[3] = { 128 * 65536.0f, 76 * 65536.0f, 26 * 65536.0f };
+
 static inline float t_monter(float a, float b, float v) {
     v = (v - a) / (b - a);
     v = v < 0 ? 0 : v > 1 ? 1 : v;
     return v * v * (3 - 2 * v);
 }
 
-/* La part de lumière d'un point, 1 étant celle du jeu. `q` : l'inverse de sa profondeur */
-static float t_eclairer(const Trace *t, float x, float y, double q) {
-    const float X = (x + 0.5f) / (float)t->fois - (float)t->ecran_x, Y = (y + 0.5f) / (float)t->fois - (float)t->ecran_y, z = (float)(1 / q);
+/* `part` : celle de la lumière du jeu qu'un point garde, 1 étant le tout. `feu`, `blanc` : ce que
+ * la flamme et les phares ajoutent, là où le jeu, lui, n'éclaire presque pas : derrière la voiture, et au loin. */
+typedef struct { float part, feu, blanc; } Lueur;
+
+static Lueur t_eclairer(const Trace *t, float x, float y) {
+    const float X = (x + 0.5f) / (float)t->fois - (float)t->ecran_x, Y = (y + 0.5f) / (float)t->fois - (float)t->ecran_y;
+    const float z = 1 / fminf(fmaxf(t->plan.x * X + t->plan.y * Y + t->plan.un, t->plan.bas), t->plan.haut);
     float d[3];
     for (int k = 0; k < 3; k++) {
         const float *a = t->phares->axes[k];
         d[k] = z * (a[0] * X + a[1] * Y + a[2]) - a[3];
     }
+    Lueur r = { .feu = 0, .blanc = 0 };
+    if (t->phares->feu > 0) {
+        const float *f = t->phares->lieu, a = d[0] - f[0], b = d[1] - f[1], c = d[2] - f[2];
+        const float w = a * a + b * b + c * c, reste = 1 - w / (P_FEU2 * P_FEU2);
+        if (reste > 0) r.feu = t->phares->feu * P_FEU * reste * reste / (1 + w / (P_FEU1 * P_FEU1));
+    }
     const float cote = fabsf(d[1]), haut = fabsf(d[2]), s = d[0] - P_NEZ;
     const float l = P_OMBRE + (1 - P_OMBRE) * t_monter(P_LOIN1, P_LOIN2, sqrtf(d[0] * d[0] + d[1] * d[1]));
-    if (s <= -4 || l >= P_PLEIN) return l;
+    r.part = l;
+    if (s <= -4 || l >= P_PLEIN) return r;
     const float bord = fmaxf(cote - P_ENTRE, 0), loin = sqrtf(s * s + bord * bord);
     const float route = s <= 0 ? 0 : t_monter(0, 1.5f, s) * (1 - t_monter(P_COTE1, P_COTE2, bord / (s + 1))) * (1 - t_monter(P_HAUT1, P_HAUT2, haut / (s + 3)));
     /* Un peu plus d'un demi-tour : il baisse doucement en passant sur les côtés */
     const float large = t_monter(-0.3f, 0.45f, s / (loin + 0.3f)) * (1 - t_monter(P_BOUT1, P_BOUT2, loin)) * (1 - t_monter(0.5f, 1.1f, haut / (loin + 3)));
     const float force = P_LARGE + P_PRES * (1 - t_monter(0, P_PRES2, loin));
-    return fmaxf(l, fminf(P_OMBRE + P_ROUTE * route + force * large, P_PLEIN));
+    r.blanc = P_PORTEE * route * t_monter(P_PORTEE1, P_PORTEE2, loin) * (1 - t_monter(P_PORTEE3, P_PORTEE4, loin));
+    r.part = fmaxf(l, fminf(P_OMBRE + P_ROUTE * route + force * large, P_PLEIN));
+    return r;
+}
+
+/* Un bout de ligne, éclairé de `a` à `b`, `l` points plus loin. `p` : le pas de la texture. */
+static void t_bout(const Trace *t, int32_t y, int32_t x1, int32_t x2, int32_t l, const uint32_t v[5], const uint32_t pas[5], const uint32_t p[5], Lueur a, Lueur b) {
+    uint32_t e[5] = { 0, 0, 0, v[3], v[4] }, d[5] = { 0, 0, 0, p[3], p[4] };
+    for (int k = 0; k < 3; k++) {
+        const float ici = (float)(int32_t)v[k] * a.part + FEU[k] * a.feu + BLANC * a.blanc, la = (float)(int32_t)(v[k] + pas[k] * (uint32_t)l) * b.part + FEU[k] * b.feu + BLANC * b.blanc;
+        e[k] = (uint32_t)(int32_t)ici;
+        d[k] = l ? (uint32_t)(int32_t)((la - ici) / (float)l) : 0;
+    }
+    t_ligne(t, y, x1, x2, e, d);
+}
+
+/* Une ligne dont la texture va tout droit, éclairée s'il le faut */
+static void t_ligne_droite(const Trace *t, int32_t y, int32_t x1, int32_t x2, const uint32_t v[5], const uint32_t pas[5]) {
+    if (!t->phares) {
+        t_ligne(t, y, x1, x2, v, pas);
+        return;
+    }
+    const int32_t n = 4 * t->fois;
+    uint32_t ici[5] = { v[0], v[1], v[2], v[3], v[4] };
+    Lueur a = t_eclairer(t, (float)x1, (float)y);
+    for (int32_t x = x1; x <= x2; x += n) {
+        const int32_t f = x + n - 1 < x2 ? x + n - 1 : x2, l = x + n <= x2 ? n : f - x;
+        const Lueur b = l ? t_eclairer(t, (float)(x + l), (float)y) : a;
+        t_bout(t, y, x, f, l, ici, pas, pas, a, b);
+        for (int k = 0; k < 5; k++) ici[k] += pas[k] * (uint32_t)n;
+        a = b;
+    }
 }
 
 /* Une ligne dont la texture suit la perspective : la place dans la texture ne change pas du même
@@ -272,7 +335,8 @@ static void t_ligne_profonde(const Trace *t, int32_t y, int32_t x1, int32_t x2, 
         vers[1] = borner((int32_t)((q[2] + qx[2] * (k)) * z) + 32768, bornes[2], bornes[3]); \
     } while (0)
     PLACE(ici, 0);
-    float lueur = t->phares ? t_eclairer(t, (float)x1, (float)y, q[0]) : 1;
+    Lueur lueur = { 1, 0, 0 };
+    if (t->phares) lueur = t_eclairer(t, (float)x1, (float)y);
     for (int32_t x = x1; x <= x2; x += n) {
         const int32_t f = x + n - 1 < x2 ? x + n - 1 : x2, l = x + n <= x2 ? n : f - x;
         PLACE(la, x - x1 + l);
@@ -282,14 +346,8 @@ static void t_ligne_profonde(const Trace *t, int32_t y, int32_t x1, int32_t x2, 
         p[4] = l ? (uint32_t)((la[1] - ici[1]) / l) : 0;
         if (t->phares) {
             /* La lumière aussi va tout droit entre deux places */
-            const float suite = t_eclairer(t, (float)(x + l), (float)y, q[0] + qx[0] * (x - x1 + l));
-            uint32_t e[5] = { 0, 0, 0, v[3], v[4] };
-            for (int k = 0; k < 3; k++) {
-                const float a = (float)(int32_t)v[k] * lueur, b = (float)(int32_t)(v[k] + pas[k] * (uint32_t)l) * suite;
-                e[k] = (uint32_t)(int32_t)a;
-                p[k] = l ? (uint32_t)(int32_t)((b - a) / (float)l) : 0;
-            }
-            t_ligne(t, y, x, f, e, p);
+            const Lueur suite = t_eclairer(t, (float)(x + l), (float)y);
+            t_bout(t, y, x, f, l, v, pas, p, lueur, suite);
             lueur = suite;
         } else t_ligne(t, y, x, f, v, p);
         for (int k = 0; k < 3; k++) v[k] += pas[k] * (uint32_t)n;
@@ -355,18 +413,11 @@ static void tracer_triangle_fin(const Trace *t, const Coin *a, const Coin *b, co
                 continue;
             }
         }
-        if (t->phares) {
-            const float l = t_eclairer(t, (float)(x1 + x2) / 2, (float)y, pres);
-            for (int n = 0; n < 3; n++) {
-                v[n] = (uint32_t)(int32_t)((float)(int32_t)v[n] * l);
-                pas[n] = (uint32_t)(int32_t)((float)dx[n] * l);
-            }
-        }
         /* Au bord d'une forme, un point peut tomber hors de sa texture : il prend celui d'à côté */
         if (t->texture) {
             while (x1 < x2 && ((int32_t)v[3] < u1 || (int32_t)v[3] > u2 || (int32_t)v[4] < w1 || (int32_t)v[4] > w2)) {
                 const uint32_t ici[5] = { v[0], v[1], v[2], (uint32_t)borner((int32_t)v[3], u1, u2), (uint32_t)borner((int32_t)v[4], w1, w2) };
-                t_ligne(t, y, x1, x1, ici, pas);
+                t_ligne_droite(t, y, x1, x1, ici, pas);
                 x1++;
                 for (int n = 0; n < 5; n++) v[n] += pas[n];
             }
@@ -375,13 +426,13 @@ static void tracer_triangle_fin(const Trace *t, const Coin *a, const Coin *b, co
                 const int32_t u = (int32_t)(v[3] + pas[3] * (uint32_t)(f - x1)), w = (int32_t)(v[4] + pas[4] * (uint32_t)(f - x1));
                 if (u >= u1 && u <= u2 && w >= w1 && w <= w2) break;
                 const uint32_t ici[5] = { v[0] + pas[0] * (uint32_t)(f - x1), v[1] + pas[1] * (uint32_t)(f - x1), v[2] + pas[2] * (uint32_t)(f - x1), (uint32_t)borner(u, u1, u2), (uint32_t)borner(w, w1, w2) };
-                t_ligne(t, y, f, f, ici, pas);
+                t_ligne_droite(t, y, f, f, ici, pas);
                 f--;
             }
             x2 = f;
             if (x1 > x2) continue;
         }
-        t_ligne(t, y, x1, x2, v, pas);
+        t_ligne_droite(t, y, x1, x2, v, pas);
     }
 }
 
@@ -397,8 +448,9 @@ static void t_place(const Toile *o, Coin *c, uint32_t v) {
 }
 
 /* `ecarts` : ce qui manque à chaque coin, en 256es de point, ou NULL. `proches` : l'inverse de la
- * profondeur de chacun, ou NULL. `eclaire` : les phares comptent. */
-static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *ecarts, const uint32_t *proches, bool eclaire) {
+ * profondeur de chacun, ou NULL. `plans` : ceux de ses triangles, si les phares
+ * comptent, ou NULL. */
+static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *ecarts, const uint32_t *proches, const uint32_t *plans) {
     const uint32_t op = m[0] >> 24;
     const int combien = op & 8 ? 4 : 3;
     const bool lisse = op & 16, texture = op & 4;
@@ -421,7 +473,7 @@ static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *e
     }
     Trace t = tracer_regler(o, op, palette);
     t.trame = o->reglages[1] >> 9 & 1 && (lisse || (texture && !t.brute));
-    if (eclaire && o->phares && o->phares->actifs && t.fois > 1) {
+    if (plans && o->phares && o->phares->actifs && t.fois > 1) {
         t.phares = o->phares;
         t.ecran_x = t_11bits(o->reglages[5]);
         t.ecran_y = t_11bits(o->reglages[5] >> 11);
@@ -430,6 +482,7 @@ static void tracer_polygone(const Toile *o, const uint32_t *m, const uint32_t *e
         t.brute = false;
     }
     for (int n = 0; n < combien - 2; n++) {
+        if (t.phares) memcpy(&t.plan, plans + 5 * n, sizeof t.plan);
         if (t.fois > 1) tracer_triangle_fin(&t, &c[n], &c[n + 1], &c[n + 2], ecarts, proches);
         else tracer_triangle(&t, &c[n], &c[n + 1], &c[n + 2]);
     }
