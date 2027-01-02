@@ -186,7 +186,11 @@ static const Note *grand_trouver(Grand *g, uint32_t place, float *proches, int *
         proches[(*combien)++] = e[k].proche;
     }
     if (trouve) return trouve;
-    /* Au bord du comptable, des coins sans rapport ont la même place : au moindre doute, celle de la console */
+    /* Trop près de la vue, la console pose un coin n'importe où à l'écran, parfois sur un coin de
+     * l'affichage, qui n'a rien à voir : on ne croit que ceux de la limite, où l'affichage ne va pas */
+    const int32_t x = t_11bits(place), y = t_11bits(place >> 16);
+    if (x != -1024 && x != 1023 && y != -1024 && y != 1023) return NULL;
+    /* Là, des coins sans rapport ont la même place : au moindre doute, celle de la console */
     for (int k = 0; k < OBJETS; k++) if (grand_fraiche(g, &e[k], place)) {
         if (!trouve || (int32_t)(e[k].photo - trouve->photo) > 0) {
             trouve = &e[k];
