@@ -99,7 +99,7 @@ static void image_toucher(Image *i, uint32_t x1, uint32_t y1, uint32_t x2, uint3
 /* Une forme ne sort pas de la zone permise */
 static void image_toucher_zone(Image *i) { image_toucher(i, i->reglages[3] & 1023, i->reglages[3] >> 10 & 511, i->reglages[4] & 1023, i->reglages[4] >> 10 & 511); }
 
-static Toile image_toile(Image *i) { return (Toile){ i->points, i->points, i->reglages, 0, 1, 1 }; }
+static Toile image_toile(Image *i) { return (Toile){ i->points, i->points, i->reglages, 0, 1, 1, NULL }; }
 /* La haute définition, si elle est en marche */
 static Grand *image_grand(const Image *i) { return i->grand && i->grand->actif ? i->grand : NULL; }
 
@@ -136,7 +136,7 @@ static int image_faire(Image *i) {
         return D_REMPLIR;
     case 1:
         if (g) grand_polygone(g, i->reglages, t, i->besoin);
-        tracer_polygone(&o, t, NULL, NULL);
+        tracer_polygone(&o, t, NULL, NULL, false);
         image_toucher_zone(i);
         return D_TRIANGLES;
     case 2:

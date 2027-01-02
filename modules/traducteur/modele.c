@@ -12,6 +12,7 @@
 #define DEFINITION "definition = "
 #define LARGE ", 16/9"
 #define LOIN ", loin"
+#define PHARES ", phares"
 
 struct ReflowExemplaire {
     const ReflowNoyau *noyau;
@@ -24,6 +25,8 @@ struct ReflowExemplaire {
     size_t format;
     /* 0 : celle du jeu ; 1 : plus loin */
     size_t distance;
+    /* 0 : la nuit du jeu ; 1 : de vrais phares */
+    size_t nuit;
     char retenu[40];
     /* L'écran de la console : un carré, et l'image qu'on y pose */
     uint32_t carre;
@@ -48,11 +51,13 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
         if (r && r < sizeof reste) memcpy(reste, etat.debut + d.taille + 1, r);
         e->format = strstr(reste, LARGE) != NULL;
         e->distance = strstr(reste, LOIN) != NULL;
+        e->nuit = strstr(reste, PHARES) != NULL;
     }
     if (e->m) {
         atomic_store(&e->m->definition, (int)e->definition + 1);
         atomic_store(&e->m->large, e->format == 1);
         atomic_store(&e->m->loin, e->distance == 1);
+        atomic_store(&e->m->nuit, e->nuit == 1);
     }
     if (JEU) {
         ReflowPoint p[4];
@@ -68,7 +73,7 @@ static ReflowExemplaire *creer(const ReflowNoyau *noyau, ReflowTexte etat) {
 }
 
 static ReflowTexte retenu(ReflowExemplaire *e) {
-    snprintf(e->retenu, sizeof e->retenu, DEFINITION "%d%s%s", (int)e->definition + 1, e->format ? LARGE : "", e->distance ? LOIN : "");
+    snprintf(e->retenu, sizeof e->retenu, DEFINITION "%d%s%s%s", (int)e->definition + 1, e->format ? LARGE : "", e->distance ? LOIN : "", e->nuit ? PHARES : "");
     return T(e->retenu);
 }
 
@@ -183,11 +188,18 @@ static void dessiner(ReflowExemplaire *e, const ReflowSurface *s) {
             e->noyau->retenir(e->noyau, retenu(e));
         }
         if (distance_connue()) {
-            const ReflowTexte distances[2] = { REFLOW_T("Origine"), REFLOW_T("Loin") };
+            const ReflowTexte distances[2] = { REFLOW_T("Origine"), REFLOW_T("Loin") }, nuits[2] = { REFLOW_T("Origine"), REFLOW_T("Phares") };
             ui->rangee(s, PARTS, 3);
             ui->paragraphe(s, T("Distance"));
             if (ui->onglets(s, distances, 2, &e->distance)) {
                 atomic_store(&m->loin, e->distance == 1);
+                e->noyau->retenir(e->noyau, retenu(e));
+            }
+            ui->paragraphe(s, T(""));
+            ui->rangee(s, PARTS, 3);
+            ui->paragraphe(s, T("Nuit"));
+            if (ui->onglets(s, nuits, 2, &e->nuit)) {
+                atomic_store(&m->nuit, e->nuit == 1);
                 e->noyau->retenir(e->noyau, retenu(e));
             }
             ui->paragraphe(s, T(""));

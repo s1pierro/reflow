@@ -81,6 +81,13 @@ typedef struct {
     /* Voir plus loin que le jeu d'origine ; les distances voulues par le jeu, et celles mises à leur place */
     atomic_bool loin;
     struct { uint32_t origine[2], mise[2]; } distance;
+    /* De vrais phares la nuit ; où ils sont, et combien de points ont été calculés */
+    atomic_bool nuit;
+    Phares phares;
+    uint32_t points_vus;
+    /* La voiture et la vue qui la suit, et le dernier objet regardé : est-il hors des phares ? */
+    uint32_t suivie, fiche, objet[8];
+    bool hors;
     int montree;
     Grand *grand;
     Carte carte;
@@ -459,6 +466,7 @@ static void photographier(Machine *m) {
 }
 
 #include "distance.c"
+#include "phares.c"
 
 static void avancer(Machine *m) {
     if (JEU && distance_connue()) distance_suivre(m);
@@ -543,7 +551,8 @@ static void transferer(Console *c, uint32_t voie) {
     } else if (voie == 0) {
         for (uint32_t k = 0; k < n; k++) video_ecrire(&m->video, lire32(c, (a + 4 * k) & 0x1ffffc));
     } else if (voie == 2 && genre == 2) {
-        /* Une liste d'affichage : chaque maillon dit sa taille et le suivant */
+        /* Une liste d'affichage : chaque maillon dit sa taille et le suivant. Elle vient d'être calculée. */
+        if (image_grand(&m->image)) grand_phares(image_grand(&m->image), &m->phares);
         for (uint32_t k = 0; k < 0x40000; k++) {
             const uint32_t tete = lire32(c, a);
             for (uint32_t j = 1; j <= tete >> 24; j++, n++) dessin(c, lire32(c, (a + 4 * j) & 0x1ffffc));
@@ -692,6 +701,11 @@ static const char *calcul_nom(uint32_t n) { return NOMS_CALCULS[n & 63] ? NOMS_C
 
 static bool calcul_large(const Console *c) { return ((Machine *)c->hote)->image.large; }
 static Grand *calcul_grand(const Console *c) { return image_grand(&((Machine *)c->hote)->image); }
+static bool calcul_hors(const Console *c, const int32_t *m) { return phares_hors(c->hote, m); }
+static void calcul_compter(const Console *c) {
+    Machine *m = c->hote;
+    if (!(++m->points_vus & 63) && distance_connue()) phares_lire(m);
+}
 
 static void gte(Console *c, uint32_t mot) {
     calculer(c, mot);

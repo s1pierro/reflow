@@ -25,6 +25,8 @@
 #define EXACTS_BITS 17
 #define EXACTS (1u << EXACTS_BITS)
 #define MEMOIRE 3
+/* Pour l'ombre, un coin derrière la vue est juste devant elle */
+#define DERRIERE 6.4e-6f
 /* Plus loin de l'arrondie, en points, ce n'est plus un arrondi */
 #define ECART 8
 /* Une vraie place plus lointaine, en points, ne sert plus à rien */
@@ -32,20 +34,20 @@
 /* En deçà de ce rapport entre ses coins, la profondeur d'une forme ne change rien de visible */
 #define RELIEF 1.01f
 
-enum { G_FORME, G_EXACTE, G_PROFONDE, G_TRAIT, G_REGLAGE, G_REMPLIR, G_COPIER, G_RECU, G_REGARDER, G_PHOTO, G_TOUT };
+enum { G_FORME, G_EXACTE, G_PROFONDE, G_ECLAIREE, G_TRAIT, G_REGLAGE, G_PHARES, G_REMPLIR, G_COPIER, G_RECU, G_REGARDER, G_PHOTO, G_TOUT };
 
 typedef struct { int32_t x1, y1, x2, y2; } Cadre;
 
 /* Un coin calculé. `place` : celle de la console. `x`, `y` : ce qu'il faut y ajouter pour avoir la vraie,
  * en 256es de point. `proche` : l'inverse de la profondeur, ou 0 derrière la vue. `loin` : la console
- * l'a mis ailleurs qu'à sa vraie place, faute de savoir compter jusque-là. */
-typedef struct { uint32_t place; int32_t x, y; float proche; uint32_t photo : 31, loin : 1; } Note;
+ * l'a mis ailleurs qu'à sa vraie place, faute de savoir compter jusque-là. `hors` : les phares ne l'éclairent pas. */
+typedef struct { uint32_t place; int32_t x, y; float proche; uint32_t photo : 30, hors : 1, loin : 1; } Note;
 /* Plusieurs objets peuvent passer par le même point : de la dernière note à la plus ancienne */
 #define OBJETS 4
 typedef struct { Note notes[OBJETS]; } Exact;
 
 typedef struct Grand Grand;
-typedef struct { Grand *g; pthread_t fil; uint32_t rang, reglages[8]; _Atomic uint32_t lu; } Ouvrier;
+typedef struct { Grand *g; pthread_t fil; uint32_t rang, reglages[8]; Phares phares; _Atomic uint32_t lu; } Ouvrier;
 struct Grand {
     /* `fois` : en combien de fois plus grand. Un ouvrier change de toile quand la file y arrive. */
     uint16_t *points, *fond;
@@ -53,6 +55,9 @@ struct Grand {
     struct { uint16_t *_Atomic points; int32_t fois; } neuve;
     uint32_t *file;
     Exact *exacts;
+    /* Les phares sont allumés ; et la profondeur de la dernière forme sûre */
+    bool phares;
+    float fond_suivi;
     /* Ce que le programme a préparé, et ce que les ouvriers peuvent lire */
     uint32_t prepare;
     _Atomic uint32_t pret, arrives, tour, photos;
@@ -155,9 +160,9 @@ static Exact *grand_exact(Grand *g, uint32_t place) { return &g->exacts[((place 
 static bool grand_fraiche(const Grand *g, const Note *n, uint32_t place) { return n->place == place && g->demandees - n->photo <= MEMOIRE; }
 
 /* Un coin vient d'être calculé : sa place pour la console, et la vraie. `fond` : 0 ou moins derrière la vue. */
-static void grand_noter(Grand *g, uint32_t place, double x, double y, double fond) {
+static void grand_noter(Grand *g, uint32_t place, double x, double y, double fond, bool hors) {
     place &= 0x07ff07ff;
-    Note *e = grand_exact(g, place)->notes, n = { .place = place, .photo = g->demandees, .loin = true };
+    Note *e = grand_exact(g, place)->notes, n = { .place = place, .photo = g->demandees & 0x3fffffff, .hors = hors, .loin = true };
     if (fond > 0 && fabs(x) < PORTEE && fabs(y) < PORTEE) {
         x -= t_11bits(place);
         y -= t_11bits(place >> 16);
@@ -205,6 +210,18 @@ static const Note *grand_trouver(Grand *g, uint32_t place, float *proches, int *
     return trouve;
 }
 
+/* Un coin trop près de la vue, ou derrière elle, que `grand_trouver` n'a pas voulu croire. `sur` : il est le seul à cette place. */
+static const Note *grand_approcher(Grand *g, uint32_t place, bool *sur) {
+    place &= 0x07ff07ff;
+    const Note *e = grand_exact(g, place)->notes, *trouve = NULL;
+    *sur = true;
+    for (int k = 0; k < OBJETS; k++) if (grand_fraiche(g, &e[k], place)) {
+        if (!trouve || (int32_t)(e[k].photo - trouve->photo) > 0) trouve = &e[k];
+        else if (e[k].photo == trouve->photo) *sur = false;
+    }
+    return trouve;
+}
+
 /* Parmi les profondeurs possibles de chaque coin, celles qui vont ensemble : les moins éloignées les
  * unes des autres. Rend la plus lointaine et la plus proche. */
 static void grand_choisir(float connus[4][OBJETS], const int *combien, uint32_t n, float *proches, float *loin, float *pres) {
@@ -227,6 +244,81 @@ static void grand_choisir(float connus[4][OBJETS], const int *combien, uint32_t 
     }
 }
 
+/* `vue`, `axes` : les axes de la vue (côté, haut, avant) et de la voiture (avant, côté, haut), dans le
+ * monde. `place` : où la vue voit la voiture. `etire` : ce que la vue étire. Puis ce que sait le
+ * calcul 3D : la distance de l'écran, son milieu, et ce que retire le 16/9. */
+static void phares_regler(Phares *p, double vue[3][3], double axes[3][3], const double *place, const double *etire, double h, double ofx, double ofy, double large) {
+    /* Les profondeurs sont notées en 4096es de 128es d'unité */
+    const double unite = 1 / (4096.0 * 128);
+    if (h < 1 || fabs(etire[0]) < 0.01 || fabs(etire[1]) < 0.01 || fabs(etire[2]) < 0.01) return;
+    for (int k = 0; k < 3; k++) {
+        double v[3] = { 0 }, d = 0;
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) v[j] += axes[k][i] * vue[j][i];
+        }
+        for (int j = 0; j < 3; j++) d += v[j] * place[j];
+        const double x = v[0] / (h * large * etire[0]) * unite, y = v[1] / (h * etire[1]) * unite;
+        p->axes[k][0] = (float)x;
+        p->axes[k][1] = (float)y;
+        p->axes[k][2] = (float)(v[2] / etire[2] * unite - x * ofx - y * ofy);
+        p->axes[k][3] = (float)d;
+        /* Le haut est du côté du haut de l'écran */
+        if (k == 2 && v[1] * etire[1] > 0) for (int i = 0; i < 4; i++) p->axes[k][i] = -p->axes[k][i];
+    }
+    p->actifs = 1;
+}
+
+/* Un objet est-il une pièce de la voiture ? Elle est placée près de son milieu, et tourne avec elle ; le
+ * décor est posé droit dans le monde, et n'a alors que les axes de la vue. `m`, `t` : ce que le jeu a
+ * donné au calcul 3D, où 1 vaut 16384 et une unité 128. */
+static bool phares_piece(const int32_t *m, const int32_t *t, double vue[3][3], const double *place, const double *etire) {
+    double loin = 0, tourne = 0;
+    for (int k = 0; k < 3; k++) {
+        if (fabs(etire[k]) < 0.01) return false;
+        const double d = t[k] / (128 * etire[k]) - place[k];
+        loin += d * d;
+        for (int i = 0; i < 3; i++) {
+            const double a = m[3 * k + i] / (16384 * etire[k]) - vue[k][i];
+            tourne += a * a;
+        }
+    }
+    return loin < 9 && tourne > 2e-5;
+}
+
+/* Où sont les phares, pour tout ce qui suit */
+static void grand_phares(Grand *g, const Phares *p) {
+    if (!p->actifs && !g->phares) return;
+    uint32_t m[sizeof *p / 4];
+    memcpy(m, p, sizeof m);
+    g->phares = p->actifs;
+    g->fond_suivi = 0;
+    grand_mots(g, G_PHARES, m, sizeof m / 4);
+}
+
+/* Les phares éclairent-ils cette forme ? Il faut sa profondeur. Le jeu finit lui-même certains arbres :
+ * un ou deux de leurs coins n'ont pas de note, mais tout l'arbre est à la même distance. Un coin de
+ * l'affichage peut tomber sur une note : on ne croit que ce qui va avec la forme d'avant, le jeu
+ * dessinant du plus loin au plus près. */
+static bool grand_eclairer(Grand *g, const int *combien, float connus[4][OBJETS], uint32_t coins, uint32_t hors, float *proches) {
+    float p[4][OBJETS], choix[4], loin, pres;
+    int c[4];
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < coins; k++) if (combien[k]) {
+        memcpy(p[n], connus[k], sizeof p[n]);
+        c[n++] = combien[k];
+    }
+    if (n < 2 || hors == n) return false;
+    grand_choisir(p, c, n, choix, &loin, &pres);
+    if (n == coins) {
+        memcpy(proches, choix, sizeof choix);
+        g->fond_suivi = loin;
+        return true;
+    }
+    if (pres > loin * 1.03f || !(loin > g->fond_suivi * 0.7f && loin < g->fond_suivi * 1.4f)) return false;
+    for (uint32_t k = 0; k < 4; k++) proches[k] = loin;
+    return true;
+}
+
 static void grand_polygone(Grand *g, const uint32_t *e, const uint32_t *m, uint32_t n) {
     const uint32_t op = m[0] >> 24, coins = op & 8 ? 4 : 3, texture = op >> 2 & 1, pas = 1 + texture + (op >> 4 & 1);
     Cadre c = { 4096, 4096, -4096, -4096 }, t = { 255, 255, 0, 0 };
@@ -235,6 +327,9 @@ static void grand_polygone(Grand *g, const uint32_t *e, const uint32_t *m, uint3
     float proches[4] = { 0 }, loin = 1, pres = 1;
     float connus[4][OBJETS];
     int combien[4];
+    uint32_t hors = 0, notes = 0;
+    const Note *approches[4] = { NULL };
+    bool surs[4];
     for (uint32_t k = 0; k < coins; k++) {
         const uint32_t v = m[1 + k * pas], s = texture ? m[2 + k * pas] : 0;
         const int32_t x = t_11bits(v) + t_11bits(e[5]), y = t_11bits(v >> 16) + t_11bits(e[5] >> 11), u = (int32_t)(s & 255), w = (int32_t)(s >> 8 & 255);
@@ -243,19 +338,43 @@ static void grand_polygone(Grand *g, const uint32_t *e, const uint32_t *m, uint3
             ecarts[2 * k] = f->x;
             ecarts[2 * k + 1] = f->y;
             exact = true;
+            hors += f->hors;
             if (f->loin) {
                 const int32_t a = x + (f->x >> 8), b = y + (f->y >> 8);
                 c = (Cadre){ a < c.x1 ? a : c.x1, b < c.y1 ? b : c.y1, a > c.x2 ? a : c.x2, b > c.y2 ? b : c.y2 };
             }
-        } else profonde = false;
+        } else {
+            profonde = false;
+            if (g->phares) approches[k] = grand_approcher(g, v, &surs[k]);
+        }
+        notes += f || approches[k];
         c = (Cadre){ x < c.x1 ? x : c.x1, y < c.y1 ? y : c.y1, x > c.x2 ? x : c.x2, y > c.y2 ? y : c.y2 };
         t = (Cadre){ u < t.x1 ? u : t.x1, w < t.y1 ? w : t.y1, u > t.x2 ? u : t.x2, w > t.y2 ? w : t.y2 };
     }
     if (texture) grand_texture(g, e, m[2 + pas] >> 16, m[2] >> 16, t.x1, t.y1, t.x2, t.y2);
+    /* Ce qui ajoute de la lumière en est une : un feu, un reflet. L'ombre ne l'atteint pas. */
+    const bool lueur = op >> 1 & 1 && ((texture ? m[2 + pas] >> 16 : e[1]) >> 5 & 3) == 1;
+    /* L'ombre demande la profondeur de tous. Si chacun a une note, ce n'est pas l'affichage. */
+    if (g->phares && notes == coins) for (uint32_t k = 0; k < coins; k++) {
+        const Note *f = approches[k];
+        if (!f) continue;
+        exact = true;
+        hors += f->hors;
+        combien[k] = 1;
+        connus[k][0] = f->proche > 0 ? f->proche : DERRIERE;
+        if (!surs[k] || !(f->proche > 0)) continue;
+        ecarts[2 * k] = f->x;
+        ecarts[2 * k + 1] = f->y;
+        const uint32_t v = m[1 + k * pas];
+        const int32_t a = t_11bits(v) + t_11bits(e[5]) + (f->x >> 8), b = t_11bits(v >> 16) + t_11bits(e[5] >> 11) + (f->y >> 8);
+        c = (Cadre){ a < c.x1 ? a : c.x1, b < c.y1 ? b : c.y1, a > c.x2 ? a : c.x2, b > c.y2 ? b : c.y2 };
+    }
     if (exact) {
         if (profonde) grand_choisir(connus, combien, coins, proches, &loin, &pres);
         profonde = profonde && pres > loin * RELIEF;
-        grand_ouvrir(g, profonde ? G_PROFONDE : G_EXACTE, n + (profonde ? 12 : 8));
+        const bool eclairee = g->phares && !lueur && grand_eclairer(g, combien, connus, coins, hors, proches);
+        profonde |= eclairee;
+        grand_ouvrir(g, eclairee ? G_ECLAIREE : profonde ? G_PROFONDE : G_EXACTE, n + (profonde ? 12 : 8));
         for (uint32_t k = 0; k < n; k++) grand_mot(g, m[k]);
         for (uint32_t k = 0; k < 8; k++) grand_mot(g, (uint32_t)ecarts[k]);
         if (profonde) for (uint32_t k = 0; k < 4; k++) {
@@ -434,16 +553,16 @@ static void grand_faire(Grand *g, Ouvrier *o, uint32_t sorte, uint32_t ou, uint3
     const int32_t equipe = grand_equipe(g);
     /* Ses réglages lui reviendront avec la prochaine toile, seul moment où l'équipe change */
     if (sorte <= G_REMPLIR && (int32_t)o->rang >= equipe) return;
-    const Toile t = { g->points, g->fond, o->reglages, (int32_t)o->rang, equipe, g->fois };
+    const Toile t = { g->points, g->fond, o->reglages, (int32_t)o->rang, equipe, g->fois, &o->phares };
     uint32_t m[24] = { 0 };
     for (uint32_t k = 0; k < n && k < 24; k++) m[k] = g->file[(ou + k) & (FILE_ - 1)];
     switch (sorte) {
     case G_FORME:
-        if (m[0] >> 29 == 1) tracer_polygone(&t, m, NULL, NULL);
+        if (m[0] >> 29 == 1) tracer_polygone(&t, m, NULL, NULL, false);
         else tracer_rectangle(&t, m);
         break;
-    case G_EXACTE: tracer_polygone(&t, m, m + n - 8, NULL); break;
-    case G_PROFONDE: tracer_polygone(&t, m, m + n - 12, m + n - 4); break;
+    case G_EXACTE: tracer_polygone(&t, m, m + n - 8, NULL, false); break;
+    case G_PROFONDE: case G_ECLAIREE: tracer_polygone(&t, m, m + n - 12, m + n - 4, sorte == G_ECLAIREE); break;
     case G_TRAIT: {
         Coin a = { 0 }, b = { 0 };
         t_teinte(&a, m[1]);
@@ -454,6 +573,7 @@ static void grand_faire(Grand *g, Ouvrier *o, uint32_t sorte, uint32_t ou, uint3
         break;
     }
     case G_REGLAGE: o->reglages[m[0] & 7] = m[1]; break;
+    case G_PHARES: memcpy(&o->phares, m, sizeof o->phares); break;
     case G_REMPLIR: {
         const uint32_t z = (uint32_t)g->fois, x = z * (m[0] & 0xffff), y = z * (m[0] >> 16), l = z * (m[1] & 0xffff), h = z * (m[1] >> 16), il = z * IL;
         for (uint32_t b = 0; b < h; b++) {
